@@ -14,8 +14,8 @@ const Meaning = @import("keymap.zig").Meaning;
 const PollList = @import("poll_list.zig").PollList;
 const Surroundings = @import("surroundings.zig").Surroundings;
 const now_ns = @import("clock.zig").now_ns;
-const window_of = @import("pointer.zig").window_of;
-const windows_max = @import("event.zig").windows_max;
+const Over = @import("popups.zig").Over;
+const Shows = @import("popups.zig").Shows;
 const wl = wayland.client.wl;
 
 pub const Keyboard = struct {
@@ -31,7 +31,7 @@ pub const Keyboard = struct {
     /// Where the name of the layout is told, if anybody wants it.
     around: ?*Surroundings = null,
     /// The surface of each window of the app, to tell which one gets the focus (ADR 0041).
-    windows: ?*const [windows_max]?*wl.Surface = null,
+    shows: ?*const Shows = null,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
@@ -81,7 +81,7 @@ pub const Keyboard = struct {
             // What is already held was for another window, so it is not told, and never repeats.
             .enter => |enter| {
                 keyboard.serial.* = enter.serial;
-                const window = window_of(keyboard.windows, enter.surface);
+                const window = Over.of(keyboard.shows, enter.surface).window;
                 keyboard.queue.push_in(now_ns(), window, .{ .input = .focus_gained });
             },
             .leave => {

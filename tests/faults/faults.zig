@@ -1368,16 +1368,20 @@ test "faults: a popup lets the pointer through only while its box says so" {
 }
 
 /// Shows an image in each popup that may have one, as the loop does.
-fn show_in_popups(window: *platform.Window, boxes: []const platform.PopupBox) !void {
-    try window.show_popups(.main, boxes);
+fn show_in_popups(
+    window: *platform.Window,
+    which: gpuzi.WindowIndex,
+    boxes: []const platform.PopupBox,
+) !void {
+    try window.show_popups(which, boxes);
     for (boxes, 0..) |box, index| {
-        const surface = switch (window.popup_state(.main, @intCast(index))) {
+        const surface = switch (window.popup_state(which, @intCast(index))) {
             .ready => |surface| surface,
             .waiting => continue,
             .none => return error.PopupGone,
         };
         const size = box.size();
-        window.prepare_popup(.main, @intCast(index), .{ .drawn = size, .size = size });
+        window.prepare_popup(which, @intCast(index), .{ .drawn = size, .size = size });
         fake_wayland.show(surface, .{ size.width, size.height });
     }
     try window.wait(.{});
@@ -1404,7 +1408,7 @@ test "faults: a popup that changes its box moves there, and is seen all the time
             try std.testing.expect(try is_told_size(&window));
             const menu: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 30 };
             const submenu: platform.PopupBox = .{ .x = 35, .y = 9, .width = 20, .height = 9 };
-            for (0..2) |_| try show_in_popups(&window, &.{ menu, submenu });
+            for (0..2) |_| try show_in_popups(&window, .main, &.{ menu, submenu });
             try std.testing.expectEqual(2, desk.popup_count);
             // Lower, shorter, and both. The menu under the submenu goes first.
             for ([_][2]f32{ .{ 9, 30 }, .{ 9, 14 }, .{ 11, 40 } }) |change| {
@@ -1412,7 +1416,7 @@ test "faults: a popup that changes its box moves there, and is seen all the time
                 moved.y = change[0];
                 moved.height = change[1];
                 for (0..2) |_| {
-                    try show_in_popups(&window, &.{ moved, submenu });
+                    try show_in_popups(&window, .main, &.{ moved, submenu });
                     if (version < 3) continue;
                     for (0..2) |number| {
                         try std.testing.expect(desk.open_one(@intCast(number)).?.is_seen);
@@ -1777,6 +1781,42 @@ fn hears_pointer(window: *platform.Window, which: gpuzi.WindowIndex) bool {
     const surface = window.handles_of(which).surface;
     const proxy: *fake_wayland.Proxy = @ptrCast(@alignCast(surface));
     return proxy.next_takes_input;
+}
+
+test "faults: the menu of any panel opens in a popup, which hears the mouse" {
+    start_again();
+    const desk = &fake_popups.desk;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 128);
+    defer queue.deinit(allocator);
+    queue.want(.{ .windows = platform.windows_max });
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    {
+        defer window.deinit();
+        const menu: platform.PopupBox = .{ .x = 5, .y = 8, .width = 30, .height = 20 };
+        try window.show_popups(last_window, &.{menu});
+        try std.testing.expect(window.popup_state(last_window, 0) == .waiting);
+        while (queue.pop()) |_| {}
+        for (0..2) |_| try show_in_popups(&window, last_window, &.{menu});
+        const told = while (queue.pop()) |news| {
+            if (news.event == .popups_changed) break news.window;
+        } else null;
+        try std.testing.expectEqual(last_window, told);
+        // One of the first window too, that opened later and goes later. It is not in the way.
+        const beside: platform.PopupBox = .{ .x = 60, .y = 60, .width = 30, .height = 20 };
+        for (0..2) |_| try show_in_popups(&window, .main, &.{beside});
+        desk.pointer = .{ 10, 20 };
+        for (0..2) |_| try show_in_popups(&window, last_window, &.{menu});
+        try std.testing.expectEqual(2, desk.popup_count);
+        try std.testing.expectEqual(last_window, queue.state.pointer_window);
+        const point = queue.state.pointer.?;
+        try std.testing.expectEqual(platform.Point{ .x = 10, .y = 20 }, point);
+        while (queue.pop()) |_| {}
+        window.close_window(last_window);
+        try std.testing.expect(window.popup_state(.main, 0) != .none);
+    }
+    try std.testing.expectEqual(null, calls.misuse);
 }
 
 test "faults: any window may be a panel, which changes its place while it is open" {

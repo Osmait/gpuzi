@@ -18,6 +18,7 @@ const PollList = @import("poll_list.zig").PollList;
 const Popups = @import("popups.zig").Popups;
 const PopupBox = @import("popups.zig").Box;
 const PopupShown = @import("popups.zig").Shown;
+const Shows = @import("popups.zig").Shows;
 const PopupState = @import("popups.zig").State(*anyopaque);
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
@@ -81,8 +82,9 @@ pub const WaylandWindow = struct {
     effects: ?*ext.BackgroundEffectManagerV1 = null,
     /// One for each window that is open. The first one is the app.
     surfaces: [windows_max]?WindowSurface = @splat(null),
-    /// The same, for the pointer and the keyboard, which find their window by its surface.
-    wl_surfaces: [windows_max]?*wl.Surface = @splat(null),
+    /// The same and their popups, for the pointer and the keyboard, which find their window by its
+    /// surface.
+    shows: Shows = .{},
     queue: *EventQueue,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
@@ -176,7 +178,8 @@ pub const WaylandWindow = struct {
         assert(which != .main);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
-        window.wl_surfaces[which.index()] = null;
+        window.shows.windows[which.index()] = null;
+        window.shows.popups[which.index()] = null;
     }
 
     /// Before its first commit, so that the compositor places it as one.
@@ -204,7 +207,8 @@ pub const WaylandWindow = struct {
         };
         const surface = &window.surfaces[which.index()].?;
         created.setListener(*WindowSurface, WindowSurface.on_surface, surface);
-        window.wl_surfaces[which.index()] = surface.surface;
+        window.shows.windows[which.index()] = surface.surface;
+        window.shows.popups[which.index()] = &surface.popups;
         try surface.init(options);
     }
 
@@ -227,11 +231,9 @@ pub const WaylandWindow = struct {
         window.person = @as(Seat, undefined);
         const person = &window.person.?;
         person.init(window.queue, seat, window.shapes, window.gestures);
-        person.pointer.popups = &window.surfaces[0].?.popups;
-        person.pointer.windows = &window.wl_surfaces;
-        person.touch.popups = person.pointer.popups;
-        person.touch.windows = &window.wl_surfaces;
-        person.keyboard.windows = &window.wl_surfaces;
+        person.pointer.shows = &window.shows;
+        person.touch.shows = &window.shows;
+        person.keyboard.shows = &window.shows;
         person.keyboard.around = &window.around;
         if (window.text_inputs) |manager| {
             const object = try manager.getTextInput(seat);
@@ -367,15 +369,14 @@ pub const WaylandWindow = struct {
     }
 
     /// One popup in each box, in order, and none after them. A popup the compositor refused or
-    /// closed is not ready, and what it would show is drawn in the window. Only the first window
-    /// has popups: the others show their floats inside.
+    /// closed is not ready, and what it would show is drawn in the window.
     pub fn show_popups(window: *WaylandWindow, which: WindowIndex, boxes: []const PopupBox) !void {
-        if (which != .main) return;
-        const surface = &window.surfaces[0].?;
+        const surface = &window.surfaces[which.index()].?;
         if (boxes.len == 0 and surface.popups.slots[0].popup == null) return;
         // A bar may be there without the protocol of the windows. Its floats are drawn inside.
         const wm_base = window.wm_base orelse return;
         try surface.popups.show(.{
+            .index = which,
             .compositor = window.compositor.?,
             .wm_base = wm_base,
             // A scale is useless without a way to say the real size, as for the window.
@@ -388,8 +389,7 @@ pub const WaylandWindow = struct {
     }
 
     pub fn popup_state(window: *const WaylandWindow, which: WindowIndex, index: u32) PopupState {
-        if (which != .main) return .none;
-        return switch (window.surfaces[0].?.popups.state(index)) {
+        return switch (window.surfaces[which.index()].?.popups.state(index)) {
             .ready => |surface| .{ .ready = surface },
             .waiting => .waiting,
             .none => .none,
@@ -403,8 +403,7 @@ pub const WaylandWindow = struct {
         index: u32,
         shown: PopupShown,
     ) void {
-        assert(which == .main);
-        window.surfaces[0].?.popups.prepare(index, shown);
+        window.surfaces[which.index()].?.popups.prepare(index, shown);
     }
 
     /// Where somebody writes, for the input method. Null when nobody does.

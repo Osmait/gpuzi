@@ -48,14 +48,19 @@ pub const HeadlessWindow = struct {
     pointer_changes: u32 = 0,
     /// Without them every float stays in the window.
     has_popups: bool,
-    /// The popups that are open, and whether the compositor placed each one already.
-    popups: [popups_max]PopupBox = undefined,
-    popups_placed: [popups_max]bool = @splat(false),
-    popup_count: u32 = 0,
+    /// Of each window.
+    popups: [windows_max]Popups = @splat(.{}),
     /// How many were opened in all.
     popups_opened: u32 = 0,
     /// Of the first window. Nobody looks inside of them.
     native_views: stdx.NativeViewsShown = @splat(null),
+
+    /// The ones that are open, and whether the compositor placed each one already.
+    const Popups = struct {
+        boxes: [popups_max]PopupBox = undefined,
+        placed: [popups_max]bool = @splat(false),
+        count: u32 = 0,
+    };
 
     pub const Options = struct {
         geometry: Geometry,
@@ -100,9 +105,11 @@ pub const HeadlessWindow = struct {
             pending.* = false;
             window.queue.push_in(window.now_ns, .of(index), .frame_taken);
         }
-        if (!std.mem.allEqual(bool, window.popups_placed[0..window.popup_count], true)) {
-            @memset(window.popups_placed[0..window.popup_count], true);
-            window.queue.push(window.now_ns, .popups_changed);
+        for (&window.popups, 0..) |*popups, index| {
+            const placed = popups.placed[0..popups.count];
+            if (std.mem.allEqual(bool, placed, true)) continue;
+            @memset(placed, true);
+            window.queue.push_in(window.now_ns, .of(index), .popups_changed);
         }
         if (window.ends_before_the_next(patience)) |deadline_ns| {
             window.now_ns = @max(window.now_ns, deadline_ns);
@@ -141,17 +148,17 @@ pub const HeadlessWindow = struct {
     }
 
     /// Opens or moves one popup for each box, and closes the rest, as `WaylandWindow.show_popups`.
-    /// Only the first window has them here: the others show their floats inside.
     pub fn show_popups(window: *HeadlessWindow, which: WindowIndex, boxes: []const PopupBox) !void {
         assert(boxes.len <= popups_max);
-        if (!window.has_popups or which != .main) return;
+        if (!window.has_popups) return;
+        const popups = &window.popups[which.index()];
         for (boxes, 0..) |box, index| {
-            window.popups[index] = box;
-            if (index < window.popup_count) continue;
-            window.popups_placed[index] = false;
+            popups.boxes[index] = box;
+            if (index < popups.count) continue;
+            popups.placed[index] = false;
             window.popups_opened += 1;
         }
-        window.popup_count = @intCast(boxes.len);
+        popups.count = @intCast(boxes.len);
     }
 
     pub fn place_native_views(
@@ -163,9 +170,10 @@ pub const HeadlessWindow = struct {
     }
 
     pub fn popup_state(window: *HeadlessWindow, which: WindowIndex, index: u32) PopupState {
-        if (which != .main or index >= window.popup_count) return .none;
-        if (!window.popups_placed[index]) return .waiting;
-        return .{ .ready = &window.popups[index] };
+        const popups = &window.popups[which.index()];
+        if (index >= popups.count) return .none;
+        if (!popups.placed[index]) return .waiting;
+        return .{ .ready = &popups.boxes[index] };
     }
 
     pub fn prepare_popup(
@@ -174,8 +182,7 @@ pub const HeadlessWindow = struct {
         index: u32,
         _: PopupShown,
     ) void {
-        assert(which == .main);
-        assert(window.popups_placed[index]);
+        assert(window.popups[which.index()].placed[index]);
     }
 
     pub fn tell_pointer(window: *HeadlessWindow, shape: stdx.PointerShape) void {

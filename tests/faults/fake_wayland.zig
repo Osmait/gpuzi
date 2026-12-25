@@ -51,6 +51,8 @@ pub const Proxy = struct {
     data: ?*anyopaque = null,
     /// The `wl_surface` of one that gives it a role, and of a viewport.
     surface: ?*Proxy = null,
+    /// Of a popup: what it is of.
+    parent: ?*Proxy = null,
     /// Of a surface: whether it ever was the one of a popup, and whether the pointer can be in it.
     is_of_popup: bool = false,
     takes_input: bool = true,
@@ -239,13 +241,15 @@ fn check_part() void {
     if (part[0] < image[0] or part[1] < image[1]) compositor.part_count += 1;
 }
 
-/// A real compositor may end the connection when a popup goes before one that opened later.
+/// A real compositor may end the connection when a popup goes before one of the same window that
+/// opened later.
 fn check_topmost(proxy: *const Proxy) void {
     const name = "xdg_popup";
     if (!std.mem.eql(u8, proxy.name, name)) return;
     const index = proxy - &compositor.proxies[0];
     for (compositor.proxies[index + 1 ..]) |later| {
-        if (later.alive and std.mem.eql(u8, later.name, name)) blame(name);
+        if (!later.alive or !std.mem.eql(u8, later.name, name)) continue;
+        if (later.parent == proxy.parent) blame(name);
     }
 }
 

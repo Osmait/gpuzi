@@ -9,9 +9,11 @@ const std = @import("std");
 const stdx = @import("stdx");
 const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
+const WindowIndex = stdx.WindowIndex;
 const Point = @import("input.zig").Point;
 const Size = @import("event.zig").Size;
 const now_ns = @import("clock.zig").now_ns;
+const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
@@ -96,6 +98,7 @@ pub const Shown = struct {
 
 /// What a popup is placed against, which is the window.
 pub const Parent = struct {
+    index: WindowIndex,
     compositor: *wl.Compositor,
     wm_base: *xdg.WmBase,
     viewporter: ?*wp.Viewporter,
@@ -128,12 +131,15 @@ pub const Popups = struct {
         /// What was said of the surface, which stays from one popup to the next.
         takes_input: bool = true,
         queue: ?*EventQueue = null,
+        /// The window that it is of.
+        window: WindowIndex = .main,
         /// How many times it was opened.
         opening: u32 = 0,
 
         fn open(slot: *Slot, parent: Parent, box: Box) !void {
             assert(slot.popup == null);
             slot.queue = parent.queue;
+            slot.window = parent.index;
             if (slot.surface == null) {
                 slot.surface = try parent.compositor.createSurface();
                 if (parent.viewporter) |viewporter| {
@@ -238,7 +244,7 @@ pub const Popups = struct {
                 .configure => |configure| {
                     slot.serial = configure.serial;
                     slot.is_configured = true;
-                    slot.queue.?.push(now_ns(), .popups_changed);
+                    slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
         }
@@ -252,7 +258,7 @@ pub const Popups = struct {
                 .popup_done => {
                     slot.is_dismissed = true;
                     slot.is_configured = false;
-                    slot.queue.?.push(now_ns(), .popups_changed);
+                    slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
         }
@@ -317,31 +323,47 @@ pub const Popups = struct {
     }
 };
 
-/// Where the surface that somebody points at starts in the window. Only the one of a popup starts
-/// somewhere else than in its corner, and it may move meanwhile.
+/// The surfaces of an app, to tell which one somebody points at (ADR 0041). Null for each window
+/// that is not open.
+pub const Shows = struct {
+    windows: [windows_max]?*wl.Surface = @splat(null),
+    popups: [windows_max]?*const Popups = @splat(null),
+};
+
+/// The surface that somebody points at. The one of a popup starts somewhere else than in the
+/// corner of its window, and it may move meanwhile.
 pub const Over = struct {
+    /// One that is gone counts as the first window.
+    window: WindowIndex = .main,
+    /// Where it starts in the window.
     start: Point = .{ .x = 0, .y = 0 },
     /// Which one, and which of the popups that it was. When that one closes, what is still on the
     /// way counts from where it was.
     popup: ?struct { index: u32, opening: u32 } = null,
 
-    /// `popups` is null while the window has not said which ones it has, and `surface` when it is
-    /// gone.
-    pub fn of(popups: ?*const Popups, surface: ?*wl.Surface) Over {
-        const some = popups orelse return .{};
+    /// `shows` is null while the app has not said what it shows, and `surface` when it is gone.
+    pub fn of(shows: ?*const Shows, surface: ?*wl.Surface) Over {
+        const all = shows orelse return .{};
         const wanted = surface orelse return .{};
-        for (&some.slots, 0..) |*slot, index| {
-            if (slot.surface != wanted or slot.popup == null) continue;
-            var over: Over = .{ .popup = .{ .index = @intCast(index), .opening = slot.opening } };
-            over.follow(some);
-            return over;
+        for (all.windows, all.popups, 0..) |window, popups, number| {
+            if (window == wanted) return .{ .window = .of(number) };
+            for (&(popups orelse continue).slots, 0..) |*slot, index| {
+                if (slot.surface != wanted or slot.popup == null) continue;
+                var over: Over = .{
+                    .window = .of(number),
+                    .popup = .{ .index = @intCast(index), .opening = slot.opening },
+                };
+                over.follow(shows);
+                return over;
+            }
         }
         return .{};
     }
 
     /// Before each thing that is told from there.
-    pub fn follow(over: *Over, popups: ?*const Popups) void {
-        const some = popups orelse return;
+    pub fn follow(over: *Over, shows: ?*const Shows) void {
+        const all = shows orelse return;
+        const some = all.popups[over.window.index()] orelse return;
         const popup = over.popup orelse return;
         const slot = &some.slots[popup.index];
         if (slot.popup == null or slot.opening != popup.opening) return;

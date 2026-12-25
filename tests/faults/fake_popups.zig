@@ -95,6 +95,7 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Prox
         xdg_positioner,
         xdg_surface,
         xdg_popup,
+        zwlr_layer_surface_v1,
         wl_region,
         wl_surface,
         wp_viewporter,
@@ -116,11 +117,19 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Prox
         },
         .xdg_positioner => hear_positioner(opcode, some),
         .xdg_surface => switch (opcode) {
-            2 => open(proxy, created orelse return),
+            2 => {
+                const popup = created orelse return;
+                popup.parent = proxy_of(some[1]);
+                open(proxy, popup);
+            },
             4 => if (popup_of(proxy.surface.?)) |popup| if (popup.next) |*next| {
                 if (next.state == .answered) next.state = .taken;
             },
             else => {},
+        },
+        // The other way to say what a popup is of.
+        .zwlr_layer_surface_v1 => if (opcode == 5) {
+            proxy_of(some[0]).?.parent = proxy;
         },
         .xdg_popup => if (opcode == 2) {
             const popup = popup_of_object(proxy).?;

@@ -11,7 +11,7 @@ const Point = @import("input.zig").Point;
 const Over = @import("popups.zig").Over;
 const Popups = @import("popups.zig").Popups;
 const now_ns = @import("clock.zig").now_ns;
-const windows_max = @import("event.zig").windows_max;
+const Shows = @import("popups.zig").Shows;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const zwp = wayland.client.zwp;
@@ -44,10 +44,8 @@ pub const Pointer = struct {
     chosen: stdx.PointerShape = .default,
     /// The serial of the last enter, while the pointer is over the window.
     entered: ?u32 = null,
-    /// Whose surfaces are part of the first window too. Null until the window says so.
-    popups: ?*const Popups = null,
-    /// The surface of each window of the app, to tell which one the pointer enters (ADR 0041).
-    windows: ?*const [windows_max]?*wl.Surface = null,
+    /// To tell which surface it enters. Null until the window says so.
+    shows: ?*const Shows = null,
     /// The surface under it.
     over: Over = .{},
     /// What the wheel moved since the last `frame`. The two axes arrive one after the other.
@@ -92,11 +90,10 @@ pub const Pointer = struct {
                 if (chosen) |some| {
                     if (pointer.shape) |shape| shape.setShape(enter.serial, some);
                 } else pointer.hide(enter.serial);
-                pointer.over = .of(pointer.popups, enter.surface);
+                pointer.over = .of(pointer.shows, enter.surface);
                 const point = pointer.point_of(enter.surface_x, enter.surface_y);
-                const window = window_of(pointer.windows, enter.surface);
                 const entered: Input = .{ .pointer_entered = point };
-                pointer.queue.push_in(now_ns(), window, .{ .input = entered });
+                pointer.queue.push_in(now_ns(), pointer.over.window, .{ .input = entered });
             },
             .leave => {
                 pointer.entered = null;
@@ -206,24 +203,11 @@ pub const Pointer = struct {
     /// In the coordinates of the window, also over a popup. Wayland speaks in units of the app
     /// already, so the scale does not matter here.
     fn point_of(pointer: *Pointer, x: wl.Fixed, y: wl.Fixed) Point {
-        pointer.over.follow(pointer.popups);
+        pointer.over.follow(pointer.shows);
         const start = pointer.over.start;
         return .{ .x = start.x + length_of(x), .y = start.y + length_of(y) };
     }
 };
-
-/// The window of a surface. A popup, or one that is gone, counts as the first window.
-pub fn window_of(
-    windows: ?*const [windows_max]?*wl.Surface,
-    surface: ?*wl.Surface,
-) stdx.WindowIndex {
-    const all = windows orelse return .main;
-    const wanted = surface orelse return .main;
-    for (all, 0..) |each, index| {
-        if (each == wanted) return .of(index);
-    }
-    return .main;
-}
 
 fn length_of(value: wl.Fixed) f32 {
     return @floatCast(value.toDouble());
@@ -328,19 +312,29 @@ test "pointer: over a popup it counts from where the popup starts in the window"
     popups.slots[1].box = popups.slots[0].box;
     const start: Point = .{ .x = 0, .y = 0 };
     popups.slots[0].opening = 7;
-    var over: Over = .of(&popups, surfaces[0]);
+    // Of a window that is not the first one.
+    var shows: Shows = .{};
+    shows.popups[3] = &popups;
+    shows.windows[3] = surfaces[2];
+    var over: Over = .of(&shows, surfaces[0]);
+    try std.testing.expectEqual(stdx.WindowIndex.of(3), over.window);
     try std.testing.expectEqual(Point{ .x = 10, .y = -3 }, over.start);
     // It moves with the pointer over it.
     popups.slots[0].box.y = 40;
-    over.follow(&popups);
+    over.follow(&shows);
     try std.testing.expectEqual(Point{ .x = 10, .y = 40 }, over.start);
     // Another one opens in its surface, and what is still on the way is of the first one.
     popups.slots[0].box.y = 90;
     popups.slots[0].opening += 1;
-    over.follow(&popups);
+    over.follow(&shows);
     try std.testing.expectEqual(Point{ .x = 10, .y = 40 }, over.start);
-    try std.testing.expectEqual(start, Over.of(&popups, surfaces[1]).start);
-    try std.testing.expectEqual(start, Over.of(&popups, surfaces[2]).start);
-    try std.testing.expectEqual(start, Over.of(&popups, null).start);
+    try std.testing.expectEqual(start, Over.of(&shows, surfaces[1]).start);
+    const over_window: Over = .{ .window = .of(3) };
+    try std.testing.expectEqual(over_window, Over.of(&shows, surfaces[2]));
+    try std.testing.expectEqual(Over{}, Over.of(&shows, null));
+    // The window closes under the pointer.
+    shows = .{};
+    over.follow(&shows);
+    try std.testing.expectEqual(Point{ .x = 10, .y = 40 }, over.start);
     try std.testing.expectEqual(start, Over.of(null, surfaces[0]).start);
 }

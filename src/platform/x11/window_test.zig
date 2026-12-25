@@ -6,6 +6,7 @@ const pretended = @import("pretended.zig");
 const ClipboardMemory = @import("../clipboard.zig").ClipboardMemory;
 const Event = @import("../event.zig").Event;
 const EventQueue = @import("../event.zig").EventQueue;
+const PopupBox = @import("../popups.zig").Box;
 const X11Window = @import("window.zig").X11Window;
 
 /// Three pieces and a bit, as the server of the test takes them.
@@ -90,6 +91,42 @@ test "x11: a window says what it is before it is shown" {
     try std.testing.expectEqual(3, names);
     try std.testing.expectEqualStrings("x11:", fixture.window.name_of(.main)[0..4]);
     try std.testing.expectEqual(400, fixture.window.geometry_of(.main).size.width);
+}
+
+test "x11: the popups of another window are of it, and go with it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    // Somebody mixes the windows, and there is a kind of them that is seen through.
+    pretended.owner = 5;
+    window.server.screen.clear_visual = 44;
+    const which: stdx.WindowIndex = .of(3);
+    try window.open(which, .{
+        .title = "a menu",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 90, .height = 30 },
+    });
+    const start = pretended.heard_count();
+    const box: PopupBox = .{ .x = 5, .y = 30, .width = 40, .height = 60 };
+    try window.show_popups(which, &.{box});
+    try std.testing.expect(window.popup_state(.main, 0) == .none);
+    const id: u32 = @intCast(@intFromPtr(window.popup_state(which, 0).ready));
+    const known = @import("server.zig").known;
+    var parent: ?u32 = null;
+    for (pretended.heard_since(start)) |request| {
+        const change_property = 18;
+        if (request.major() != change_property or request.read(u32, 4) != id) continue;
+        if (request.read(u32, 8) == known.wm_transient_for) parent = request.read(u32, 24);
+    }
+    try std.testing.expectEqual(window.surfaces[3].?.id, parent);
+    const before = pretended.heard_count();
+    window.close_window(which);
+    const destroy_window = 4;
+    const is_gone = for (pretended.heard_since(before)) |request| {
+        if (request.major() == destroy_window and request.read(u32, 4) == id) break true;
+    } else false;
+    try std.testing.expect(is_gone);
 }
 
 test "x11: a new size is told once, however many steps it had" {

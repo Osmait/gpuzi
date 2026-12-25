@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const gpu = @import("gpu");
 const platform = @import("platform");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
@@ -278,6 +279,106 @@ test "windows: one that closes under what is dragged tells its view that it is g
     try std.testing.expect(!case.state_of(1).is_dropping);
     case.drag(over);
     try std.testing.expect(case.state_of(1).is_dropping);
+}
+
+/// It counts how many times it is pressed.
+const Menu = struct {
+    const Context = core.Context(Menu);
+
+    state: struct { chosen: u32 = 0 } = .{},
+
+    pub fn choose(menu: *Menu, _: *Context) void {
+        menu.state.chosen += 1;
+    }
+
+    pub fn describe(_: *const Menu, context: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .width = .{ .points = 60 }, .height = .{ .points = 80 } },
+            .fill = .{ .red = 255, .green = 255, .blue = 255 },
+            .on_click = context.on(.choose),
+        });
+    }
+};
+
+/// A bar that shows its menu under itself once it was pressed.
+const Bar = struct {
+    const Context = core.Context(Bar);
+    const height = 20;
+
+    state: struct { menu: core.Entity(Menu), is_open: bool = false },
+
+    pub fn open(bar: *Bar, context: *Context) void {
+        bar.state.is_open = true;
+        context.notify();
+    }
+
+    pub fn describe(bar: *const Bar, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{
+            .key = 1,
+            .style = .{ .width = .{ .points = 100 }, .height = .{ .points = height } },
+            .on_click = context.on(.open),
+        });
+        if (bar.state.is_open) try builder.leaf(.{
+            .view = bar.state.menu.view(),
+            .floats = true,
+            .style = .{ .position = .absolute, .inset = .{ .top = .{ .points = height } } },
+        });
+        builder.close();
+    }
+};
+
+test "windows: the menu of every bar is in a popup, and hears the mouse" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Bar, 2), .of(Menu, 2) },
+        .limits = .{ .nodes = 8, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const menus = [_]core.Entity(Menu){
+        try ui.store.create(Menu, .{}), try ui.store.create(Menu, .{}),
+    };
+    ui.show(try ui.store.create(Bar, .{ .state = .{ .menu = menus[0] } }));
+    ui.show_in(.of(1), try ui.store.create(Bar, .{ .state = .{ .menu = menus[1] } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 100, .height = Bar.height },
+        .other_size = .{ .width = 100, .height = Bar.height },
+        .windows = 2,
+        .primitives_max = 64,
+        .has_popups = true,
+    });
+    defer app.deinit(allocator);
+    for (0..2) |index| {
+        const window: WindowIndex = .of(index);
+        // In the bar, and then in its menu.
+        var time_ns: u64 = 0;
+        var script: [8]platform.Moment = undefined;
+        for ([_]f32{ 5, 50 }, 0..) |y, step| {
+            const events = [_]?platform.Input{
+                if (step == 0)
+                    .{ .pointer_entered = .{ .x = 5, .y = y } }
+                else
+                    .{ .pointer_moved = .{ .x = 5, .y = y } },
+                .{ .button_pressed = .left },
+                .{ .button_released = .left },
+                null,
+            };
+            for (events, script[step * 4 ..][0..4]) |event, *moment| {
+                time_ns += 1_000_000;
+                moment.* = .{ .time_ns = time_ns, .window = window };
+                if (event) |input| moment.event = .{ .input = input };
+            }
+        }
+        try app.run(ui.view(), &script);
+        const target = if (index == 0) &app.target else &app.others[0].?.target;
+        // The menu of the first bar is still open when the second one opens its own.
+        try expect_equal(index + 1, app.popups_opened);
+        try expect_equal(1, target.popups[0].count);
+        try expect_equal(gpu.Size{ .width = 60, .height = 80 }, target.popups[0].size);
+        try expect_equal(1, ui.store.read(menus[index]).?.state.chosen);
+    }
 }
 
 /// Opens every window that an app may have, half of them as panels.

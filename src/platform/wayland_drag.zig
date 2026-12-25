@@ -17,7 +17,6 @@ const now_ns = @import("clock.zig").now_ns;
 const pack = @import("drop.zig").pack;
 const paths_of_list = @import("drop.zig").paths_of_list;
 const text_names = @import("wayland_clipboard.zig").kinds;
-const window_of = @import("pointer.zig").window_of;
 const wl = wayland.client.wl;
 
 const Exchange = @import("wayland_clipboard.zig").Exchange;
@@ -76,12 +75,12 @@ pub const WaylandDrag = struct {
                 const offer = arriving.* orelse return;
                 if (offer.object != enter.id) return;
                 arriving.* = null;
-                const pointer = &drag.clipboard.seat.pointer;
+                const over: Over = .of(drag.clipboard.seat.pointer.shows, enter.surface);
                 drag.coming = .{
                     .offer = offer,
                     .serial = enter.serial,
-                    .window = window_of(pointer.windows, enter.surface),
-                    .over = .of(pointer.popups, enter.surface),
+                    .window = over.window,
+                    .over = over,
                     .at = undefined,
                 };
                 // When it left and came back in one turn, the app hears nothing of it, and each
@@ -106,7 +105,7 @@ pub const WaylandDrag = struct {
 
     fn move(drag: *WaylandDrag, x: wl.Fixed, y: wl.Fixed) void {
         const coming = &(drag.coming orelse return);
-        coming.over.follow(drag.clipboard.seat.pointer.popups);
+        coming.over.follow(drag.clipboard.seat.pointer.shows);
         coming.at = .{
             .x = coming.over.start.x + @as(f32, @floatCast(x.toDouble())),
             .y = coming.over.start.y + @as(f32, @floatCast(y.toDouble())),
@@ -212,8 +211,8 @@ pub const WaylandDrag = struct {
     ) Clipboard.WriteError!void {
         const seat = drag.clipboard.seat;
         const serial = seat.held orelse return error.NotAvailable;
-        const windows = seat.pointer.windows orelse return error.NotAvailable;
-        const surface = windows[window.index()] orelse return error.NotAvailable;
+        const shows = seat.pointer.shows orelse return error.NotAvailable;
+        const surface = shows.windows[window.index()] orelse return error.NotAvailable;
         const source = try manager.createDataSource();
         errdefer source.destroy();
         // Its bytes are about to change.
