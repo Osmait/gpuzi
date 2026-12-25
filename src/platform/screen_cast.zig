@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const sockets = @import("system.zig").sockets;
 const Bus = @import("bus/bus.zig").Bus;
 const KeptPath = @import("bus/kept_path.zig").KeptPath;
 const Library = @import("pipewire/library.zig").Library;
@@ -293,7 +294,7 @@ pub const ScreenCast = struct {
             .opens => {
                 const file = bus.take_file() orelse return error.NoFile;
                 const library = cast.open_library() orelse {
-                    _ = std.c.close(file);
+                    sockets.close_file(file);
                     stdx.log.warn("there is no PipeWire to see a screen with", .{});
                     return error.NoPipeWire;
                 };

@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const Point = @import("input.zig").Point;
 const bounded = @import("input.zig").bounded;
 const path_of = @import("desktop.zig").path_of;
@@ -61,7 +62,7 @@ pub fn pack(what: stdx.Dragging, room: []u8) error{ TooLong, NotText }![]const u
     var writer: std.Io.Writer = .fixed(room);
     switch (what) {
         .files => |paths| for (paths) |path| {
-            if (path.len == 0 or path[0] != '/') return error.NotText;
+            if (!is_whole(path)) return error.NotText;
             if (std.mem.findScalar(u8, path, 0) != null) return error.NotText;
             write_link(&writer, path) catch return error.TooLong;
         },
@@ -73,9 +74,36 @@ pub fn pack(what: stdx.Dragging, room: []u8) error{ TooLong, NotText }![]const u
     return writer.buffered();
 }
 
+/// Whether it says where it is without a folder to start from.
+pub fn is_whole(path: []const u8) bool {
+    if (path.len > 0 and path[0] == '/') return true;
+    return system.has_disks and starts_in_disk(path);
+}
+
+/// As `C:\` and `C:/`.
+fn starts_in_disk(path: []const u8) bool {
+    if (path.len < 3 or !std.ascii.isAlphabetic(path[0]) or path[1] != ':') return false;
+    return path[2] == '\\' or path[2] == '/';
+}
+
+/// The path of `/C:/a` is `C:\a`, in the same bytes.
+pub fn to_disk(path: []u8) []u8 {
+    if (!system.has_disks or path.len < 4 or !starts_in_disk(path[1..])) return path;
+    @memmove(path[0 .. path.len - 1], path[1..]);
+    const rest = path[0 .. path.len - 1];
+    for (rest) |*byte| if (byte.* == '/') {
+        byte.* = '\\';
+    };
+    return rest;
+}
+
 fn write_link(writer: *std.Io.Writer, path: []const u8) std.Io.Writer.Error!void {
     try writer.writeAll("file://");
-    for (path) |byte| switch (byte) {
+    const has_disk = system.has_disks and starts_in_disk(path);
+    if (has_disk) try writer.writeByte('/');
+    for (path, 0..) |byte, index| switch (byte) {
+        ':' => try writer.writeAll(if (has_disk and index == 1) ":" else "%3A"),
+        '\\' => try writer.writeAll(if (has_disk) "/" else "%5C"),
         'a'...'z', 'A'...'Z', '0'...'9', '/', '-', '_', '.', '~' => try writer.writeByte(byte),
         else => try writer.print("%{X:0>2}", .{byte}),
     };
@@ -107,6 +135,21 @@ test "drop: what is packed is read again, and nothing by halves" {
     try std.testing.expectError(error.NotText, pack(.{ .files = &.{"/a\x00b"} }, &room));
     try std.testing.expectError(error.NotText, pack(.{ .text = "\xff" }, &room));
     try std.testing.expectEqualStrings("ñ", try pack(.{ .text = "ñ" }, &room));
+}
+
+test "drop: a path with a disk is only one where there are disks" {
+    var room: [64]u8 = undefined;
+    const paths = [_][]const u8{ "C:\\a b\\ñ:x", "d:/e" };
+    if (!system.has_disks) {
+        try std.testing.expectError(error.NotText, pack(.{ .files = &paths }, &room));
+        const list = try pack(.{ .files = &.{"/a\\b:c"} }, &room);
+        return std.testing.expectEqualStrings("file:///a%5Cb%3Ac\r\n", list);
+    }
+    const list = try pack(.{ .files = &paths }, &room);
+    const links = "file:///C:/a%20b/%C3%B1%3Ax\r\nfile:///d:/e\r\n";
+    try std.testing.expectEqualStrings(links, list);
+    const read = paths_of_list(room[0..list.len]);
+    try std.testing.expectEqualStrings("C:\\a b\\ñ:x\x00d:\\e\x00", read);
 }
 
 test "drop: any bytes are a list of links, and give whole paths" {

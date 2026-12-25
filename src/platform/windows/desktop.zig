@@ -1,0 +1,297 @@
+//! What the desktop does for an app on Windows: it opens links and files, says whether the person
+//! prefers light or dark, and keeps the books of the rest. As on a Mac, the books are the ones of
+//! `../desktop.zig` with no bus behind, so whatever is not here is answered as not there
+//! (ADR 0141).
+
+const std = @import("std");
+const stdx = @import("stdx");
+const win32 = @import("win32.zig");
+const Books = @import("../desktop.zig").Desktop;
+const DesktopNews = @import("../desktop.zig").DesktopNews;
+const EventQueue = @import("../event.zig").EventQueue;
+const PollList = @import("../poll_list.zig").PollList;
+const WindowIndex = stdx.WindowIndex;
+const literal = std.unicode.utf8ToUtf16LeStringLiteral;
+
+extern "shell32" fn ShellExecuteW(
+    ?win32.Window,
+    verb: ?win32.Text,
+    file: win32.Text,
+    arguments: ?win32.Text,
+    folder: ?win32.Text,
+    show: i32,
+) callconv(.winapi) isize;
+extern "advapi32" fn RegGetValueW(
+    usize,
+    ?win32.Text,
+    ?win32.Text,
+    flags: u32,
+    ?*u32,
+    *anyopaque,
+    *u32,
+) callconv(.winapi) i32;
+
+const path_units_max = 32 << 10;
+
+pub const WinDesktop = struct {
+    books: Books,
+    /// False with a script, and with a bus that a test brings. Then the books do everything.
+    is_own: bool,
+    is_scripted: bool,
+
+    pub const Options = Books.Options;
+
+    pub fn init(allocator: std.mem.Allocator, options: Options) error{OutOfMemory}!WinDesktop {
+        const is_own = !options.is_scripted and options.address == null;
+        var asked = options;
+        if (is_own) {
+            asked.address = "";
+            asked.hears_power = false;
+        }
+        return .{
+            .books = try .init(allocator, asked),
+            .is_own = is_own,
+            .is_scripted = options.is_scripted,
+        };
+    }
+
+    pub fn deinit(desktop: *WinDesktop, allocator: std.mem.Allocator) void {
+        desktop.books.deinit(allocator);
+        desktop.* = undefined;
+    }
+
+    // What the app asks for.
+
+    /// There is no dialog yet, and the app hears it.
+    pub fn choose_files(
+        desktop: *WinDesktop,
+        window: WindowIndex,
+        parent: []const u8,
+        asked: stdx.FilesAsked,
+    ) bool {
+        return desktop.books.choose_files(window, parent, asked);
+    }
+
+    pub fn forget(desktop: *WinDesktop, window: WindowIndex) void {
+        desktop.books.forget(window);
+    }
+
+    pub fn ask_secret(desktop: *WinDesktop, asked: stdx.SecretAsked) bool {
+        return desktop.books.ask_secret(asked);
+    }
+
+    pub fn close_secret(desktop: *WinDesktop) void {
+        desktop.books.close_secret();
+    }
+
+    pub fn show_screen(desktop: *WinDesktop, parent: []const u8, asked: stdx.ScreenAsked) bool {
+        return desktop.books.show_screen(parent, asked);
+    }
+
+    pub fn stop_screen(desktop: *WinDesktop, video: stdx.VideoIndex) void {
+        desktop.books.stop_screen(video);
+    }
+
+    pub fn screen_frame(desktop: *const WinDesktop, video: stdx.VideoIndex) ?stdx.VideoFrame {
+        return desktop.books.screen_frame(video);
+    }
+
+    /// Only what is a link. Windows would start a program for what is the path of one.
+    pub fn open_link(desktop: *WinDesktop, parent: []const u8, link: []const u8) void {
+        if (!desktop.is_own) return desktop.books.open_link(parent, link);
+        if (is_link(link)) open(parent, link, null);
+    }
+
+    /// With the app that the person has for it. A program is not started: its folder is shown.
+    pub fn open_file(desktop: *WinDesktop, parent: []const u8, path: []const u8) void {
+        if (!desktop.is_own) return desktop.books.open_file(parent, path);
+        if (!is_path(path)) return;
+        if (starts_program(path)) return desktop.show_in_folder(parent, path);
+        open(parent, path, null);
+    }
+
+    pub fn show_in_folder(desktop: *WinDesktop, parent: []const u8, path: []const u8) void {
+        if (!desktop.is_own) return desktop.books.show_in_folder(parent, path);
+        if (!is_path(path)) return;
+        var room: [path_units_max]u8 = undefined;
+        const chosen = std.fmt.bufPrint(&room, "/select,\"{s}\"", .{path}) catch return;
+        open(parent, "explorer.exe", chosen);
+    }
+
+    pub fn tell_file(
+        desktop: *WinDesktop,
+        parent: []const u8,
+        wish: stdx.FileWish,
+        path: []const u8,
+    ) void {
+        desktop.books.tell_file(parent, wish, path);
+    }
+
+    pub fn show_notice(desktop: *WinDesktop, notice: stdx.Notice) u32 {
+        return desktop.books.show_notice(notice);
+    }
+
+    pub fn close_notice(desktop: *WinDesktop, ticket: u32) void {
+        desktop.books.close_notice(ticket);
+    }
+
+    pub fn has_tray(desktop: *const WinDesktop) bool {
+        return desktop.books.has_tray();
+    }
+
+    pub fn shown_tray(desktop: *const WinDesktop) ?stdx.Tray {
+        return desktop.books.shown_tray();
+    }
+
+    pub fn show_tray(desktop: *WinDesktop, tray: ?stdx.Tray) error{TrayFull}!void {
+        return desktop.books.show_tray(tray);
+    }
+
+    pub fn asked_shortcuts(desktop: *const WinDesktop) []const stdx.GlobalShortcut {
+        return desktop.books.asked_shortcuts();
+    }
+
+    pub fn ask_global_shortcuts(
+        desktop: *WinDesktop,
+        asked: []const stdx.GlobalShortcut,
+    ) error{ShortcutsFull}!void {
+        return desktop.books.ask_global_shortcuts(asked);
+    }
+
+    pub fn give_to_first(
+        desktop: *WinDesktop,
+        arguments: []const [:0]const u8,
+    ) error{LinksRefused}!bool {
+        return desktop.books.give_to_first(arguments);
+    }
+
+    pub fn take_token(desktop: *WinDesktop) ?[:0]const u8 {
+        return desktop.books.take_token();
+    }
+
+    // The loop of the app.
+
+    pub fn is_behind(desktop: *const WinDesktop) bool {
+        return desktop.books.is_behind();
+    }
+
+    /// A change of what the person prefers wakes every window up, so it is read again here.
+    pub fn prepare_wait(desktop: *WinDesktop, list: *PollList) void {
+        if (desktop.is_own) {
+            if (reads_light()) |is_light| {
+                desktop.books.scheme.hear(if (is_light) .light else .dark);
+            }
+        }
+        desktop.books.prepare_wait(list);
+    }
+
+    pub fn after_wait(desktop: *WinDesktop, list: *const PollList) void {
+        desktop.books.after_wait(list);
+    }
+
+    pub fn pump(desktop: *WinDesktop, time_ns: u64, queue: *EventQueue) void {
+        desktop.books.pump(time_ns, queue);
+    }
+
+    pub fn deliver(desktop: *const WinDesktop, time_ns: u64, queue: *EventQueue) void {
+        desktop.books.deliver(time_ns, queue);
+    }
+
+    pub fn hears(desktop: *WinDesktop, news: DesktopNews) bool {
+        return desktop.books.hears(news);
+    }
+
+    pub fn is_choosing(desktop: *const WinDesktop, window: WindowIndex) bool {
+        return desktop.books.is_choosing(window);
+    }
+};
+
+/// Null before Windows 10, which has no such thing.
+fn reads_light() ?bool {
+    const of_person: usize = 0x80000001;
+    // HKEY_CURRENT_USER is a number whose sign goes up to the last bit.
+    const root = of_person | 0xffffffff00000000;
+    const only_number = 0x10;
+    var said: u32 = 0;
+    var size: u32 = @sizeOf(u32);
+    const place = literal("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    const name = literal("AppsUseLightTheme");
+    if (RegGetValueW(root, place, name, only_number, null, &said, &size) != 0) return null;
+    return said != 0;
+}
+
+fn open(parent: []const u8, what: []const u8, arguments: ?[]const u8) void {
+    var room: [path_units_max]u16 = undefined;
+    var room_of_arguments: [path_units_max]u16 = undefined;
+    const said = if (arguments) |some| win32.wide(some, &room_of_arguments).ptr else null;
+    const shown = 1;
+    const number = std.fmt.parseInt(usize, parent, 16) catch 0;
+    const window: ?win32.Window = @ptrFromInt(number);
+    const verb = literal("open");
+    _ = ShellExecuteW(window, verb, win32.wide(what, &room), said, null, shown);
+}
+
+/// A word, two dots and something. With one letter it is a disk, and `file:` may be a program.
+fn is_link(text: []const u8) bool {
+    if (!std.unicode.utf8ValidateSlice(text) or text.len >= path_units_max) return false;
+    const end = std.mem.findScalar(u8, text, ':') orelse return false;
+    if (end < 2 or end + 1 == text.len or !std.ascii.isAlphabetic(text[0])) return false;
+    for (text[0..end]) |letter| {
+        const is_right = std.ascii.isAlphanumeric(letter) or
+            std.mem.findScalar(u8, "+-.", letter) != null;
+        if (!is_right) return false;
+    }
+    for (text) |letter| if (letter < ' ') return false;
+    return !std.ascii.eqlIgnoreCase(text[0..end], "file") and
+        !std.ascii.eqlIgnoreCase(text[0..end], "shell");
+}
+
+/// A whole one. No name on Windows has any of these letters, so nothing gets out of the quotes.
+fn is_path(text: []const u8) bool {
+    if (!std.unicode.utf8ValidateSlice(text) or text.len + 16 >= path_units_max) return false;
+    for (text) |letter| {
+        if (letter < ' ' or std.mem.findScalar(u8, "\"<>|?*", letter) != null) return false;
+    }
+    return std.fs.path.isAbsoluteWindows(text);
+}
+
+const programs = [_][]const u8{
+    ".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".lnk",
+};
+extern "shlwapi" fn AssocIsDangerous(win32.Text) callconv(.winapi) i32;
+
+fn starts_program(path: []const u8) bool {
+    var room: [256]u16 = undefined;
+    // Windows forgets the dots and the spaces at the end of a name, and this must not.
+    const name = std.mem.trimEnd(u8, path, ". ");
+    const ending = std.fs.path.extension(name);
+    if (ending.len == 0) return false;
+    if (AssocIsDangerous(win32.wide(ending, &room)) != 0) return true;
+    for (programs) |known| {
+        if (std.ascii.eqlIgnoreCase(known, ending)) return true;
+    }
+    return false;
+}
+
+test "windows desktop: only a link is opened as one" {
+    for ([_][]const u8{ "https://a.b", "mailto:a@b", "x-notes+1.2:one" }) |link| {
+        try std.testing.expect(is_link(link));
+    }
+    for ([_][]const u8{
+        "",     "C:\\a.exe", "calc.exe",    "file:///C:/a.exe", "shell:startup", "https:",
+        "1a:b", "a b:c",     "https://a\n", "\xff:a",
+    }) |other| try std.testing.expect(!is_link(other));
+}
+
+test "windows desktop: a path is whole, and one of a program is told from a document" {
+    try std.testing.expect(is_path("C:\\año\\a.txt"));
+    for ([_][]const u8{ "", "a.txt", "C:\\a\" /b", "C:\\a\n" }) |other| {
+        try std.testing.expect(!is_path(other));
+    }
+    for ([_][]const u8{ "C:\\a.exe", "C:\\a.EXE. ", "C:\\a.txt.bat" }) |path| {
+        try std.testing.expect(starts_program(path));
+    }
+    for ([_][]const u8{ "C:\\a.txt", "C:\\a", "C:\\exe" }) |path| {
+        try std.testing.expect(!starts_program(path));
+    }
+}

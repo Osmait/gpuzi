@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const sockets = @import("../system.zig").sockets;
 const Library = @import("library.zig").Library;
 const PollList = @import("../poll_list.zig").PollList;
 const library_zig = @import("library.zig");
@@ -50,7 +51,7 @@ pub const Stream = struct {
     pub fn open(
         stream: *Stream,
         library: Library,
-        descriptor: std.c.fd_t,
+        descriptor: sockets.File,
         node: u32,
     ) error{NoPipeWire}!void {
         stream.* = .{ .library = library };
@@ -82,11 +83,11 @@ pub const Stream = struct {
         if (answer < 0) return error.NoPipeWire;
     }
 
-    fn connect(stream: *Stream, descriptor: std.c.fd_t) error{NoPipeWire}!void {
+    fn connect(stream: *Stream, descriptor: sockets.File) error{NoPipeWire}!void {
         const library = &stream.library;
         var is_given = false;
         defer if (!is_given) {
-            _ = std.c.close(descriptor);
+            sockets.close_file(descriptor);
         };
         library.pw_init(null, null);
         stream.loop = library.pw_main_loop_new(null) orelse return error.NoPipeWire;
@@ -95,7 +96,8 @@ pub const Stream = struct {
         loop.control.functions.enter(loop.control.owner);
         stream.context = library.pw_context_new(loop, null, 0) orelse return error.NoPipeWire;
         is_given = true;
-        stream.core = library.pw_context_connect_fd(stream.context.?, descriptor, null, 0) orelse
+        const given = sockets.for_library(descriptor);
+        stream.core = library.pw_context_connect_fd(stream.context.?, given, null, 0) orelse
             return error.NoPipeWire;
     }
 
@@ -134,7 +136,8 @@ pub const Stream = struct {
 
     pub fn prepare_wait(stream: *Stream, list: *PollList) void {
         const control = stream.control.?;
-        stream.place = list.add(control.functions.descriptor(control.owner), .read);
+        const descriptor = control.functions.descriptor(control.owner);
+        stream.place = list.add(sockets.of_library(descriptor), .read);
     }
 
     pub fn after_wait(stream: *Stream, list: *const PollList) void {

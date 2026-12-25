@@ -111,7 +111,7 @@ pub const FontFinder = struct {
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
-        for (finder.maps[0..finder.maps_count]) |map| std.posix.munmap(map);
+        for (finder.maps[0..finder.maps_count]) |map| files.unmap_file(map);
         for (finder.lists) |list| c.FcFontSetDestroy(list.set);
         c.FcConfigDestroy(finder.config);
         allocator.free(finder.lists);

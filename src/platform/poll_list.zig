@@ -4,11 +4,11 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const now_ns = @import("clock.zig").now_ns;
-const open_socket_pair = @import("system.zig").open_socket_pair;
+const sockets = @import("system.zig").sockets;
 const assert = stdx.assert;
 
 pub const PollList = struct {
-    descriptors: [descriptors_max]std.c.pollfd = undefined,
+    descriptors: [descriptors_max]sockets.PollEntry = undefined,
     count: u32 = 0,
     /// Null when only a descriptor can bring something new.
     due_ns: ?u64 = null,
@@ -20,14 +20,13 @@ pub const PollList = struct {
     /// Where a descriptor is in the list. Only for the list that gave it.
     pub const Place = enum(u32) { _ };
 
-    pub fn add(list: *PollList, descriptor: std.c.fd_t, way: Way) Place {
-        assert(descriptor >= 0);
+    pub fn add(list: *PollList, descriptor: sockets.Socket, way: Way) Place {
         assert(list.count < descriptors_max);
         list.descriptors[list.count] = .{
             .fd = descriptor,
             .events = switch (way) {
-                .read => std.c.POLL.IN,
-                .write => std.c.POLL.OUT,
+                .read => sockets.poll_read,
+                .write => sockets.poll_write,
             },
             .revents = 0,
         };
@@ -45,8 +44,7 @@ pub const PollList = struct {
     pub fn wait(list: *PollList, timeout_ms: ?u31) void {
         const now = if (list.due_ns == null) 0 else now_ns();
         const limit_ms = list.timeout(now, timeout_ms);
-        const ready = std.c.poll(&list.descriptors, list.count, if (limit_ms) |ms| ms else -1);
-        if (ready > 0) return;
+        if (sockets.poll(list.descriptors[0..list.count], limit_ms)) return;
         // After an error the kernel may have left anything here.
         for (list.descriptors[0..list.count]) |*descriptor| descriptor.revents = 0;
     }
@@ -86,11 +84,9 @@ test "poll list: the closest moment wins, rounded up, and nothing means no limit
 }
 
 test "poll list: says which one is ready, and full is still fine" {
-    var pipe: [2]std.c.fd_t = undefined;
-    try std.testing.expect(open_socket_pair(&pipe, .wait));
-    defer for (pipe) |descriptor| {
-        _ = std.c.close(descriptor);
-    };
+    var pipe: [2]sockets.Socket = undefined;
+    try std.testing.expect(sockets.open_pair(&pipe, .wait));
+    defer for (pipe) |descriptor| sockets.close(descriptor);
     var list: PollList = .{};
     const reading = list.add(pipe[0], .read);
     const writing = list.add(pipe[1], .write);

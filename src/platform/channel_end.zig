@@ -3,17 +3,17 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
-const system = @import("system.zig");
+const sockets = @import("system.zig").sockets;
 const assert = stdx.assert;
 
 pub const ChannelEnd = struct {
     /// What the system calls it. Not for apps.
-    socket: std.c.fd_t,
+    socket: sockets.Socket,
 
     /// Two that are joined, for a test of what a thread says: what one sends, the other receives.
     pub fn pair() ?[2]ChannelEnd {
-        var ends: [2]std.c.fd_t = undefined;
-        if (!system.open_socket_pair(&ends, .wait)) return null;
+        var ends: [2]sockets.Socket = undefined;
+        if (!sockets.open_pair(&ends, .wait)) return null;
         return .{ .{ .socket = ends[0] }, .{ .socket = ends[1] } };
     }
 
@@ -21,12 +21,8 @@ pub const ChannelEnd = struct {
     pub fn send(end: ChannelEnd, bytes: []const u8) bool {
         var rest = bytes;
         while (rest.len > 0) {
-            const size = std.c.send(end.socket, rest.ptr, rest.len, std.c.MSG.NOSIGNAL);
-            if (size < 0) {
-                if (!system.can_try_again(std.c.errno(size), end.socket, .write)) return false;
-                continue;
-            }
-            rest = rest[@intCast(size)..];
+            const size = sockets.send(end.socket, rest, .wait) orelse return false;
+            rest = rest[size..];
         }
         return true;
     }
@@ -34,24 +30,21 @@ pub const ChannelEnd = struct {
     /// The same without waiting: when the app is behind, it is dropped. For who says often that
     /// something is new. What is longer than a line may be cut.
     pub fn send_or_drop(end: ChannelEnd, bytes: []const u8) void {
-        const flags = std.c.MSG.NOSIGNAL | std.c.MSG.DONTWAIT;
-        _ = std.c.send(end.socket, bytes.ptr, bytes.len, flags);
+        _ = sockets.send(end.socket, bytes, .give_up);
     }
 
     /// Waits for what the app says with `Channels.send`. Null when the channel closed.
     pub fn receive(end: ChannelEnd, room: []u8) ?[]u8 {
         assert(room.len > 0);
-        while (true) {
-            const size = std.c.recv(end.socket, room.ptr, room.len, 0);
-            if (size > 0) return room[0..@intCast(size)];
-            if (size == 0) return null;
-            if (!system.can_try_again(std.c.errno(size), end.socket, .read)) return null;
-        }
+        return switch (sockets.receive(end.socket, room, .wait)) {
+            .size => |size| room[0..size],
+            .nothing, .finished, .broken => null,
+        };
     }
 
     /// Once, by whoever got it. The app then hears that the channel closed.
     pub fn close(end: ChannelEnd) void {
-        _ = std.c.close(end.socket);
+        sockets.close(end.socket);
     }
 };
 
@@ -64,7 +57,11 @@ test "channel end: what one sends the other receives, until it closes" {
     ends[0].close();
     try std.testing.expectEqualStrings("second\n", ends[1].receive(&room).?);
     try std.testing.expectEqual(null, ends[1].receive(&room));
-    try std.testing.expect(!ends[1].send("nobody\n"));
+    var tries: u32 = if (sockets.tells_at_once) 1 else 1_000;
+    while (ends[1].send("nobody\n")) {
+        tries -= 1;
+        if (tries == 0) return error.NobodySaidThatItClosed;
+    }
     ends[1].close();
 }
 

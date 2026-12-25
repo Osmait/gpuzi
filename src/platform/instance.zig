@@ -4,12 +4,14 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const Bus = @import("bus/bus.zig").Bus;
 const Head = @import("bus/envelope.zig").Head;
 const Message = @import("bus/envelope.zig").Message;
 const Serial = @import("bus/envelope.zig").Serial;
 const Reader = @import("bus/reader.zig").Reader;
 const Writer = @import("bus/writer.zig").Writer;
+const is_whole = @import("drop.zig").is_whole;
 const pack = @import("drop.zig").pack;
 const assert = stdx.assert;
 
@@ -79,11 +81,10 @@ pub const Instance = struct {
     fn add(instance: *Instance, argument: []const u8) bool {
         const room = instance.links[instance.size..];
         if (is_link(argument)) return instance.keep(argument);
-        var path: [std.c.PATH_MAX]u8 = undefined;
+        var path: [std.fs.max_path_bytes]u8 = undefined;
         var writer: std.Io.Writer = .fixed(&path);
-        if (argument.len == 0 or argument[0] != '/') {
-            const folder = std.c.getcwd(&path, path.len) orelse return false;
-            writer.end = std.mem.len(@as([*:0]u8, @ptrCast(folder)));
+        if (!is_whole(argument)) {
+            writer.end = (system.own_folder(&path) orelse return false).len;
             writer.writeByte('/') catch return false;
         }
         writer.writeAll(argument) catch return false;

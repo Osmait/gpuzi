@@ -1,7 +1,6 @@
 //! The fonts of `tests/fonts`, opened, shaped and drawn.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const files = @import("test_fonts");
 const stdx = @import("stdx");
 const fonts_zig = @import("fonts.zig");
@@ -388,7 +387,7 @@ test "fonts: a space has no picture, and an emoji has its own colors at any size
     for ([_]u32{ 8, 16, 48, 200 }) |size| {
         const drawn = case.fonts.draw(case.emoji, .{ .glyph = smile, .size_64 = size * 64 });
         // Without libpng there (ADR 0141), so it is missing and nothing else happens.
-        if (builtin.os.tag == .windows) {
+        if (!fonts_zig.has_pictures) {
             try expect_equal(null, drawn);
             continue;
         }

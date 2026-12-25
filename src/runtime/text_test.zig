@@ -233,6 +233,10 @@ test "text: an emoji of any size is seen, in pieces when one frame does not brin
         try app.run(ui.view(), &moments);
         // The pieces are one beside the other, and together as large as the emoji.
         const pieces = app.shown();
+        if (!text.has_pictures) {
+            try expect_equal(0, pieces.len);
+            continue;
+        }
         try expect_equal(is_cut, pieces.len > 1);
         var box: scene.Clip = .from(rect_of(pieces[0]));
         var covered: f32 = 0;

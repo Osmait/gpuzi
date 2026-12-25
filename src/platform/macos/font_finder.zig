@@ -97,7 +97,7 @@ pub const FontFinder = struct {
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
-        for (finder.maps[0..finder.maps_count]) |map| std.posix.munmap(map);
+        for (finder.maps[0..finder.maps_count]) |map| files.unmap_file(map);
         for (finder.lists) |*list| free_list(allocator, list);
         allocator.free(finder.lists);
         allocator.free(finder.maps);
@@ -271,7 +271,7 @@ fn index_in(file: []const u8, name: []const u8) ?u32 {
 }
 
 fn give_up(map: files.Map) ?FoundFile {
-    std.posix.munmap(map);
+    files.unmap_file(map);
     return null;
 }
 

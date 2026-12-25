@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const Bus = @import("bus/bus.zig").Bus;
 const Message = @import("bus/envelope.zig").Message;
 const Serial = @import("bus/envelope.zig").Serial;
@@ -165,7 +166,7 @@ pub const TrayItem = struct {
     const name_max = 64;
 
     fn own_name(room: *[name_max]u8) []const u8 {
-        const process = std.c.getpid();
+        const process = system.process_id();
         return std.fmt.bufPrint(room, interface ++ "-{d}-1", .{process}) catch unreachable;
     }
 

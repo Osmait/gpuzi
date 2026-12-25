@@ -88,13 +88,8 @@ pub const View = @import("loop.zig").View;
 pub const Wish = @import("loop.zig").Wish;
 pub const Writing = platform.Writing;
 
-extern fn vkGetInstanceProcAddr() callconv(.c) void;
-fn nobody() callconv(.c) void {}
 /// Where the driver of Vulkan is found. Without Vulkan nobody asks.
-pub const system_loader: gpu.Loader = if (gpu.has_vulkan)
-    @ptrCast(&vkGetInstanceProcAddr)
-else
-    &nobody;
+pub const system_loader = gpu.system_loader;
 
 /// What is reserved at the start, besides what the `Ui` says (D5). Nothing grows later.
 const AppLimits = struct {

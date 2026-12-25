@@ -3,6 +3,7 @@
 const std = @import("std");
 const vk = @import("vulkan");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Size = @import("frame_schedule.zig").Size;
 const assert = stdx.assert;
@@ -189,7 +190,9 @@ pub const Device = struct {
                 extensions[extension_count] = extension;
                 extension_count += 1;
             }
-            extensions[extension_count] = if (options.x11_visual == null)
+            extensions[extension_count] = if (system.is_windows)
+                vk.instance_extensions.khr_win_32_surface.name
+            else if (options.x11_visual == null)
                 vk.instance_extensions.khr_wayland_surface.name
             else
                 vk.instance_extensions.khr_xcb_surface.name;
@@ -302,10 +305,22 @@ pub const Device = struct {
         return maintenance.swapchain_maintenance_1 == .true;
     }
 
-    /// What the windows of the desktop are for Vulkan. `surface` is the `wl_surface`, or the number
-    /// that the window has in X11.
+    /// Whether a window has a size that nobody has to wait for, as in X11 and on Windows. In
+    /// Wayland its images give it one.
+    pub fn sizes_windows(device: *const Device) bool {
+        return system.is_windows or device.options.x11_visual != null;
+    }
+
+    /// What the windows of the desktop are for Vulkan. `surface` is the `wl_surface`, the number
+    /// that the window has in X11, or its handle on Windows.
     pub fn create_surface(device: *const Device, surface: *anyopaque) !vk.SurfaceKHR {
         const display = device.options.display.?;
+        if (system.is_windows) {
+            return device.instance.createWin32SurfaceKHR(&.{
+                .hinstance = @ptrCast(display),
+                .hwnd = @ptrCast(surface),
+            }, null);
+        }
         if (device.options.x11_visual == null) {
             return device.instance.createWaylandSurfaceKHR(&.{
                 .display = @ptrCast(display),
@@ -329,7 +344,12 @@ pub const Device = struct {
                 .timestamp_bits = family.timestamp_valid_bits,
             };
             const display = device.options.display orelse return found;
-            const shows = if (device.options.x11_visual) |visual|
+            const shows = if (system.is_windows)
+                device.instance.getPhysicalDeviceWin32PresentationSupportKHR(
+                    physical,
+                    found.index,
+                )
+            else if (device.options.x11_visual) |visual|
                 device.instance.getPhysicalDeviceXcbPresentationSupportKHR(
                     physical,
                     found.index,

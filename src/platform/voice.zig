@@ -303,9 +303,9 @@ pub const Voice = struct {
 
 test "voice: the questions that waited for room are heard once there is some" {
     const allocator = std.testing.allocator;
-    var pair: [2]std.c.fd_t = undefined;
-    try std.testing.expect(system.open_socket_pair(&pair, .fail));
-    defer _ = std.c.close(pair[1]);
+    var pair: [2]system.sockets.Socket = undefined;
+    try std.testing.expect(system.sockets.open_pair(&pair, .give_up));
+    defer system.sockets.close(pair[1]);
     var voice: Voice = try .init(allocator, .{});
     defer voice.deinit(allocator);
     voice.is_started = true;
@@ -322,7 +322,7 @@ test "voice: the questions that waited for room are heard once there is some" {
     try std.testing.expect(!voice.has_calls);
     // It takes all of it just before the app sleeps.
     var room: [4_096]u8 = undefined;
-    while (std.c.recv(pair[1], &room, room.len, 0) > 0) {}
+    while (system.sockets.receive(pair[1], &room, .give_up) == .size) {}
     var list: PollList = .{};
     voice.prepare_wait(&list);
     try std.testing.expect(!voice.bus.is_crowded());

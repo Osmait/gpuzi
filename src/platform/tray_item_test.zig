@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const Bus = @import("bus/bus.zig").Bus;
 const Message = @import("bus/envelope.zig").Message;
 const Reader = @import("bus/reader.zig").Reader;
@@ -247,7 +248,7 @@ test "tray item: it is seen once the list has it and there is a tray" {
     try case.show(sample);
     var body = try case.expect_call(service, "RequestName");
     var room: [64]u8 = undefined;
-    const name = try std.fmt.bufPrint(&room, icon ++ "-{d}-1", .{std.c.getpid()});
+    const name = try std.fmt.bufPrint(&room, icon ++ "-{d}-1", .{system.process_id()});
     try expect_text(name, try body.string());
     try expect_equal(4, try body.number(u32));
     try case.expect_news(null);

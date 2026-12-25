@@ -29,6 +29,7 @@ const session_address = @import("bus/address.zig").session_address;
 const windows_max = @import("event.zig").windows_max;
 const WindowIndex = stdx.WindowIndex;
 const system = @import("system.zig");
+const to_disk = @import("drop.zig").to_disk;
 const now_ns = @import("clock.zig").now_ns;
 const assert = stdx.assert;
 
@@ -540,7 +541,7 @@ pub const Desktop = struct {
         if (desktop.is_scripted) return;
         // The desktop takes the file itself and not its name, so that it is the one that the app
         // sees. One that is not there is opened by nobody.
-        const file = system.open_to_read(path) orelse return;
+        const file = system.sockets.open_to_read(path) orelse return;
         const interface = "org.freedesktop.portal.OpenURI";
         var draft = desktop.bus.start(.{
             .kind = .call,
@@ -1317,7 +1318,8 @@ pub fn path_of(uri: []const u8, room: []u8) ?u32 {
     if (std.ascii.startsWithIgnoreCase(rest, own)) rest = rest[own.len - 1 ..];
     if (rest.len == 0 or rest[0] != '/') return null;
     if (room.len == 0) return null;
-    const size = stdx.unescape(rest, room[0 .. room.len - 1]) orelse return null;
+    const whole = stdx.unescape(rest, room[0 .. room.len - 1]) orelse return null;
+    const size: u32 = @intCast(to_disk(room[0..whole]).len);
     room[size] = 0;
     return size + 1;
 }

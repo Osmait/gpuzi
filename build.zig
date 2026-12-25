@@ -48,7 +48,8 @@ pub fn build(b: *std.Build) void {
     harness.add_tidy();
     harness.add_tests();
     harness.add_mac_code();
-    harness.add_windows_code();
+    const windows_help = "Add windows-code and windows-test, which download FreeType and HarfBuzz";
+    if (b.option(bool, "windows", windows_help) orelse false) harness.add_windows_code();
     harness.add_layers();
     harness.add_panics();
     harness.add_compile_errors();
@@ -654,7 +655,9 @@ fn add_libraries(
     if (std.mem.eql(u8, layer, "gpu")) add_gpu_imports(b, module, target);
     if (std.mem.eql(u8, layer, "platform")) add_platform_imports(b, module, target);
     if (std.mem.eql(u8, layer, "text")) add_text_imports(b, module, target);
-    if (std.mem.eql(u8, layer, "runtime") and !is_macos(target)) {
+    // On Windows it is looked for while the app runs.
+    const has_system_vulkan = !is_macos(target) and !is_windows(target);
+    if (std.mem.eql(u8, layer, "gpu") and has_system_vulkan) {
         module.linkSystemLibrary("vulkan", .{});
     }
 }
@@ -688,6 +691,19 @@ fn add_platform_imports(
         };
         return add_frameworks(module, &names);
     }
+    // What is asked of Windows says by itself where it is.
+    if (is_windows(target)) {
+        module.link_libc = true;
+        return;
+    }
+    add_wayland_imports(b, module, target);
+}
+
+fn add_wayland_imports(
+    b: *std.Build,
+    module: *Module,
+    target: std.Build.ResolvedTarget,
+) void {
     const scanner = Scanner.create(b, .{});
     scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
     scanner.addSystemProtocol("stable/viewporter/viewporter.xml");

@@ -26,6 +26,7 @@ pub const SaidCommands = @import("kept_commands.zig").Said;
 pub const atlas_tile_side = @import("atlas.zig").tile_side;
 pub const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 pub const has_vulkan = system.has_vulkan;
+pub const system_loader = system.loader;
 pub const kept_commands_max = @import("kept_commands.zig").kept_max;
 pub const popups_max = @import("popups.zig").popups_max;
 pub const video_bit = @import("videos.zig").bit;

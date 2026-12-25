@@ -6,6 +6,20 @@ const builtin = @import("builtin");
 /// Whether somebody has to say where the driver of Vulkan is.
 pub const has_vulkan = builtin.os.tag != .macos;
 
+/// Whether the windows are of Windows, and not of Wayland or X11.
+pub const is_windows = builtin.os.tag == .windows;
+
+extern fn vkGetInstanceProcAddr() callconv(.c) void;
+fn nobody() callconv(.c) void {}
+
+/// Where the driver of Vulkan is found. Without Vulkan nobody asks.
+pub const loader: Loader = if (is_windows)
+    @ptrCast(&@import("vulkan_dll.zig").get)
+else if (has_vulkan)
+    @ptrCast(&vkGetInstanceProcAddr)
+else
+    &nobody;
+
 const device_zig = if (has_vulkan) @import("device.zig") else @import("metal/device.zig");
 
 pub const Device = device_zig.Device;
@@ -32,6 +46,7 @@ else
     @import("metal/window.zig").Window;
 
 test {
+    if (is_windows) _ = @import("vulkan_dll.zig");
     if (has_vulkan) {
         _ = @import("device.zig");
         _ = @import("glyph_textures.zig");

@@ -8,7 +8,7 @@ const File = tidy.File;
 const Report = tidy.Report;
 
 /// The closed list of PLAN.md, section 4. Adding to it needs a decision record.
-const packages = [_][]const u8{ "vulkan", "vulkan_headers", "wayland" };
+const packages = [_][]const u8{ "vulkan", "vulkan_headers", "wayland", "freetype", "harfbuzz" };
 const libraries = [_][]const u8{
     "fontconfig",     "freetype",       "harfbuzz",  "vulkan",
     "wayland-client", "wayland-cursor", "xkbcommon",

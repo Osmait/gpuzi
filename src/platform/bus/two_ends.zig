@@ -1,7 +1,7 @@
 //! For tests: a connection that is open already, with the test at its other end.
 
 const std = @import("std");
-const system = @import("../system.zig");
+const sockets = @import("../system.zig").sockets;
 const Bus = @import("bus.zig").Bus;
 const Head = @import("envelope.zig").Head;
 const Message = @import("envelope.zig").Message;
@@ -12,16 +12,16 @@ pub const TwoEnds = struct {
 
     pub fn init() !TwoEnds {
         const allocator = std.testing.allocator;
-        var pair: [2]std.c.fd_t = undefined;
-        try std.testing.expect(system.open_socket_pair(&pair, .fail));
+        var pair: [2]sockets.Socket = undefined;
+        try std.testing.expect(sockets.open_pair(&pair, .give_up));
         var near: Bus = try .init(allocator, .{});
         errdefer near.deinit(allocator);
         var far: Bus = try .init(allocator, .{});
-        near.descriptor = pair[0];
+        near.socket = pair[0];
         near.state = .open;
         // The first one is of the greeting, which is over.
         near.serial_last = 1;
-        far.descriptor = pair[1];
+        far.socket = pair[1];
         far.state = .open;
         far.serial_last = 1;
         return .{ .near = near, .far = far };

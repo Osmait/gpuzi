@@ -476,7 +476,7 @@ fn join(path: *Path, parts: []const []const u8) ?[:0]const u8 {
 /// The path, when a file there may be read.
 fn existing(path: *Path, parts: []const []const u8) ?[:0]const u8 {
     const joined = join(path, parts) orelse return null;
-    return if (std.c.access(joined, std.c.R_OK) == 0) joined else null;
+    return if (system.can_read(joined)) joined else null;
 }
 
 /// When a folder last got something new or lost something. Null when it is not there.
@@ -484,28 +484,7 @@ fn changed_at(path: *Path, parts: []const []const u8) ?i128 {
     return system.changed_ns(join(path, parts) orelse return null);
 }
 
-/// All of the file, which has to fit in `buffer`.
-pub fn read_file(path: [:0]const u8, buffer: []u8) error{ TooLarge, Unreadable }![]u8 {
-    const flags: std.c.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
-    const descriptor = std.c.open(path, flags);
-    if (descriptor < 0) return error.Unreadable;
-    defer _ = std.c.close(descriptor);
-    var length: usize = 0;
-    while (true) {
-        // One byte more than the room says whether the file is larger.
-        if (length == buffer.len) {
-            var extra: [1]u8 = undefined;
-            const more = std.c.read(descriptor, &extra, 1);
-            if (more < 0) return error.Unreadable;
-            if (more > 0) return error.TooLarge;
-            return buffer[0..length];
-        }
-        const count = std.c.read(descriptor, buffer[length..].ptr, buffer.len - length);
-        if (count < 0) return error.Unreadable;
-        if (count == 0) return buffer[0..length];
-        length += @intCast(count);
-    }
-}
+pub const read_file = system.read_file;
 
 const Tree = struct {
     directory: std.testing.TmpDir,

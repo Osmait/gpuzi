@@ -1,9 +1,8 @@
 //! The test is the bus, at the other end of a pair of sockets.
 
-const builtin = @import("builtin");
 const std = @import("std");
 const stdx = @import("stdx");
-const system = @import("../system.zig");
+const sockets = @import("../system.zig").sockets;
 const Bus = @import("bus.zig").Bus;
 const PollList = @import("../poll_list.zig").PollList;
 const Reader = @import("reader.zig").Reader;
@@ -15,11 +14,11 @@ const expect_text = std.testing.expectEqualStrings;
 
 const Case = struct {
     bus: Bus,
-    other: std.c.fd_t,
+    other: sockets.Socket,
 
     fn init(options: Bus.Options) !Case {
-        var pair: [2]std.c.fd_t = undefined;
-        try std.testing.expect(system.open_socket_pair(&pair, .fail));
+        var pair: [2]sockets.Socket = undefined;
+        try std.testing.expect(sockets.open_pair(&pair, .give_up));
         var bus: Bus = try .init(std.testing.allocator, options);
         bus.adopt(pair[0]);
         return .{ .bus = bus, .other = pair[1] };
@@ -47,19 +46,19 @@ const Case = struct {
 
     fn deinit(case: *Case) void {
         case.bus.deinit(std.testing.allocator);
-        _ = std.c.close(case.other);
+        sockets.close(case.other);
     }
 
     fn say(case: *Case, bytes: []const u8) !void {
-        const sent = std.c.send(case.other, bytes.ptr, bytes.len, 0);
-        try expect_equal(@as(isize, @intCast(bytes.len)), sent);
+        try expect_equal(bytes.len, sockets.send(case.other, bytes, .give_up));
     }
 
     fn heard(case: *Case, room: []u8) ![]const u8 {
         case.bus.flush();
-        const size = std.c.recv(case.other, room.ptr, room.len, 0);
-        try expect(size > 0);
-        return room[0..@intCast(size)];
+        return switch (sockets.receive(case.other, room, .give_up)) {
+            .size => |size| room[0..size],
+            else => error.NothingWasSaid,
+        };
     }
 };
 
@@ -120,10 +119,10 @@ const call_with_file: envelope.Head = .{
 
 /// A file with one byte in it, and sends it.
 fn send_file(bus: *Bus, byte: u8) error{ NotSent, NoFile }!void {
-    var ends: [2]std.c.fd_t = undefined;
-    if (!system.open_socket_pair(&ends, .fail)) return error.NoFile;
-    defer _ = std.c.close(ends[1]);
-    if (std.c.send(ends[1], &.{byte}, 1, 0) != 1) return error.NoFile;
+    var ends: [2]sockets.Socket = undefined;
+    if (!sockets.open_pair(&ends, .give_up)) return error.NoFile;
+    defer sockets.close(ends[1]);
+    if (sockets.send(ends[1], &.{byte}, .give_up) != 1) return error.NoFile;
     var draft = bus.start(call_with_file);
     draft.file = ends[0];
     draft.values.file();
@@ -145,16 +144,16 @@ fn heard_file(case: *Case, room: []u8) !struct { []const u8, ?u8 } {
     if (message.controllen == 0) return .{ heard, null };
     const at = if (@import("builtin").os.tag == .linux) 16 else 12;
     const file = std.mem.readInt(c_int, control[at..][0..4], .native);
-    defer _ = std.c.close(file);
+    defer sockets.close(file);
     var byte: [1]u8 = undefined;
-    try expect_equal(1, std.c.recv(file, &byte, 1, 0));
+    try expect_equal(1, sockets.receive(file, &byte, .give_up).size);
     return .{ heard, byte[0] };
 }
 
 test "bus: a file goes with the first byte of its own message" {
     // Which receive gets a file is up to each system, and only Linux has this bus. A test that is
     // skipped is a failure here, so in the others there is nothing to look at.
-    if (builtin.os.tag != .linux) return;
+    if (comptime @import("builtin").os.tag != .linux) return;
     var case: Case = try .init_open(.{});
     defer case.deinit();
     try case.bus.listen("type='signal'");
@@ -190,6 +189,7 @@ test "bus: a file goes with the first byte of its own message" {
 }
 
 test "bus: exactly as many files as may wait, and one too many" {
+    if (comptime !sockets.gives_files) return;
     var case: Case = try .init_open(.{});
     defer case.deinit();
     for (0..case.bus.files.len) |_| try send_file(&case.bus, 'a');
@@ -200,37 +200,38 @@ test "bus: exactly as many files as may wait, and one too many" {
 }
 
 /// Says a signal that has a file, with it or without. Gives the end that stays here.
-fn say_file(case: *Case, member: []const u8, is_there: bool) !std.c.fd_t {
-    var ends: [2]std.c.fd_t = undefined;
-    if (!system.open_socket_pair(&ends, .fail)) return error.NoFile;
+fn say_file(case: *Case, member: []const u8, is_there: bool) !sockets.Socket {
+    var ends: [2]sockets.Socket = undefined;
+    if (!sockets.open_pair(&ends, .give_up)) return error.NoFile;
     // The other side has one of its own.
-    defer _ = std.c.close(ends[0]);
+    defer sockets.close(ends[0]);
     var head = signal;
     head.member = member;
     head.files = 1;
     var room: [256]u8 = undefined;
     const bytes = write(&room, head, "text");
-    const sent = system.send_with(case.other, bytes, if (is_there) ends[0] else null);
-    try expect_equal(@as(isize, @intCast(bytes.len)), sent);
+    const sent = sockets.send_with(case.other, bytes, if (is_there) ends[0] else null);
+    try expect_equal(bytes.len, sent.size);
     return ends[1];
 }
 
 /// Whether nobody has the other end any more.
-fn is_left(end: std.c.fd_t) bool {
+fn is_left(end: sockets.Socket) bool {
     var byte: [1]u8 = undefined;
-    return std.c.recv(end, &byte, 1, 0) == 0;
+    return sockets.receive(end, &byte, .give_up) == .finished;
 }
 
 test "bus: a file that comes is of who takes it, and is closed when nobody does" {
+    if (comptime !sockets.gives_files) return;
     var case: Case = try .init_open(.{});
     defer case.deinit();
-    var ends: [4]std.c.fd_t = undefined;
+    var ends: [4]sockets.Socket = undefined;
     for (&ends, [_][]const u8{ "Taken", "Left", "Missing", "Waiting" }) |*end, member| {
         end.* = try say_file(&case, member, !std.mem.eql(u8, member, "Missing"));
         case.bus.receive();
     }
     defer for (ends) |end| {
-        _ = std.c.close(end);
+        sockets.close(end);
     };
     try expect_text("Taken", case.bus.next().?.head.member);
     const file = case.bus.take_file().?;
@@ -241,7 +242,7 @@ test "bus: a file that comes is of who takes it, and is closed when nobody does"
     try expect_text("Missing", case.bus.next().?.head.member);
     try expect(is_left(ends[1]));
     try expect(!is_left(ends[0]));
-    _ = std.c.close(file);
+    sockets.close(file);
     try expect(is_left(ends[0]));
     try expect(!is_left(ends[3]));
     case.bus.close();

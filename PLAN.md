@@ -259,7 +259,8 @@ No external input may cause a panic by itself. The simulator checks it. [T20]
 - **Dependencies.** Closed list [T22]: libwayland-client, xkbcommon, Vulkan, HarfBuzz, FreeType and
   Fontconfig from the system, plus the binding generators pinned by hash. PipeWire is opened only by an app
   that shows the screen of others, and nothing needs it to build (ADR 0133). So are libxcb,
-  libxkbcommon-x11 and libxcb-cursor where there is no Wayland (ADR 0134). Segmentation and bidirectional
+  libxkbcommon-x11 and libxcb-cursor where there is no Wayland (ADR 0134). Only a build for Windows gets
+  the source of FreeType and HarfBuzz, pinned by hash (ADR 0141). Segmentation and bidirectional
   text: an ADR in phase 3, between a library and our own tables.
 - **Tools in Zig**, with no Bash or Python scripts in the repository [T23].
 
@@ -528,9 +529,10 @@ And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and o
 
 ### After 1.0
 
-They have no code because nothing waits for them (ADR 0122):
+Nothing of 1.0 waits for them (ADR 0122):
 
-- **Windows** (ADR 0081), and macOS and X11 as systems that 1.0 promises.
+- **Windows, macOS and X11 as systems that 1.0 promises** (ADR 0081). The three are being tried. What Windows
+  still lacks is in ADR 0141.
 
 ## 8. Open source project
 

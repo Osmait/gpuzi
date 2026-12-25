@@ -1,0 +1,725 @@
+//! One window of the app on Windows: how it is made, what the system says of it, and what the app
+//! asks for it. What happened is only noted in the queue.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const keys = @import("keys.zig");
+const win32 = @import("win32.zig");
+const Button = @import("../input.zig").Button;
+const Event = @import("../event.zig").Event;
+const Geometry = @import("../event.zig").Geometry;
+const Input = @import("../input.zig").Input;
+const Key = @import("../input.zig").Key;
+const KeyText = @import("../input.zig").KeyText;
+const Point = @import("../input.zig").Point;
+const Size = stdx.Size;
+const WindowIndex = stdx.WindowIndex;
+const WinWindow = @import("window.zig").WinWindow;
+const now_ns = @import("../clock.zig").now_ns;
+const message = win32.message;
+
+const class_name = std.unicode.utf8ToUtf16LeStringLiteral("gpuzi");
+/// `CW_USEDEFAULT`: the system chooses.
+const anywhere: i32 = @bitCast(@as(u32, 0x80000000));
+/// `GWL_STYLE`, `GWL_EXSTYLE` and `GWLP_USERDATA`.
+const long_style = -16;
+const long_style_extra = -20;
+const long_owner = -21;
+/// Of `SetWindowPos`.
+const keeps_size = 0x01;
+const keeps_place = 0x02;
+const keeps_order = 0x04;
+const keeps_focus = 0x10;
+const frame_changed = 0x20;
+/// While the person pulls from an edge, the app has its turns with this one.
+const timer_of_turns = 1;
+const between_turns_ms = 8;
+/// One step of most wheels, and how far it goes in units of the app.
+const wheel_step = 120;
+const units_per_step = 48;
+
+pub const Options = struct {
+    title: [*:0]const u8,
+    size: Size,
+    size_min: Size,
+    title_bar: stdx.TitleBarBy,
+    takes_input: bool,
+    display: ?stdx.DisplayIndex,
+    parent: ?win32.Window,
+};
+
+pub const Surface = struct {
+    owner: *WinWindow,
+    index: WindowIndex,
+    handle: win32.Window,
+    size_min: Size,
+    title_bar: stdx.TitleBarBy,
+    told: ?Geometry = null,
+    is_full_screen: bool = false,
+    /// Where it was before it took the whole screen.
+    before: win32.Placement = .{},
+    style_before: isize = 0,
+    /// The buttons of the pointer that are held, which keep it for the window.
+    held: u8 = 0,
+    is_inside: bool = false,
+    is_away: bool = false,
+    /// Of what an input method wrote, whose letters may come in halves.
+    written: keys.Letters = .{},
+    /// When the screen may take another frame. Null when nobody waits for that.
+    frame_due_ns: ?u64 = null,
+    /// Whether its first frame was asked for again.
+    has_repeated: bool = false,
+    icon: win32.Handle = null,
+    name: [24]u8 = undefined,
+    name_size: u8 = 0,
+
+    /// In place, because the system keeps a pointer to it.
+    pub fn init(
+        surface: *Surface,
+        owner: *WinWindow,
+        index: WindowIndex,
+        options: *const Options,
+    ) error{WindowOpen}!void {
+        const instance = win32.GetModuleHandleW(null);
+        // The second time it is there already, which is no failure.
+        _ = win32.RegisterClassExW(&.{
+            .procedure = &hear,
+            .instance = instance,
+            .name = class_name,
+        });
+        surface.* = .{
+            .owner = owner,
+            .index = index,
+            .handle = undefined,
+            .size_min = options.size_min,
+            .title_bar = options.title_bar,
+        };
+        var title: [256]u16 = undefined;
+        const scale_120 = scale_of(win32.GetDpiForSystem());
+        const extra: u32 = if (options.takes_input) 0 else win32.style.no_input_extra;
+        const outer = surface.outer_of(options.size, scale_120, win32.style.overlapped, extra);
+        surface.handle = win32.CreateWindowExW(
+            extra,
+            class_name,
+            win32.wide(std.mem.span(options.title), &title),
+            win32.style.overlapped,
+            anywhere,
+            anywhere,
+            outer.right - outer.left,
+            outer.bottom - outer.top,
+            options.parent,
+            null,
+            instance,
+            surface,
+        ) orelse return error.WindowOpen;
+        const name = std.fmt.bufPrint(&surface.name, "{x}", .{@intFromPtr(surface.handle)}) catch
+            unreachable;
+        surface.name_size = @intCast(name.len);
+        // The screen that it opened in may have another scale.
+        if (surface.scale() != scale_120) surface.resize(options.size);
+        if (options.display) |display| surface.move_to(display);
+        const shown = 5;
+        _ = win32.ShowWindow(surface.handle, shown);
+        surface.tell_geometry();
+    }
+
+    pub fn deinit(surface: *Surface) void {
+        surface.stay_awake(false);
+        _ = win32.SetWindowLongPtrW(surface.handle, long_owner, 0);
+        _ = win32.DestroyWindow(surface.handle);
+        if (surface.icon != null) _ = win32.DestroyIcon(surface.icon);
+        surface.* = undefined;
+    }
+
+    pub fn name_of(surface: *const Surface) []const u8 {
+        return surface.name[0..surface.name_size];
+    }
+
+    /// What the whole window measures around this much of the app, in pixels.
+    fn outer_of(
+        surface: *const Surface,
+        size: Size,
+        scale_120: u32,
+        style: u32,
+        extra: u32,
+    ) win32.Rect {
+        var rect: win32.Rect = .{
+            .right = @intCast(Geometry.pixels_of(size.width, scale_120)),
+            .bottom = @intCast(Geometry.pixels_of(size.height, scale_120)),
+        };
+        if (surface.title_bar == .app or surface.is_full_screen) return rect;
+        _ = win32.AdjustWindowRectExForDpi(&rect, style, 0, extra, dpi_of(scale_120));
+        return rect;
+    }
+
+    fn scale(surface: *const Surface) u32 {
+        return scale_of(win32.GetDpiForWindow(surface.handle));
+    }
+
+    pub fn geometry(surface: *const Surface) Geometry {
+        var rect: win32.Rect = .{};
+        _ = win32.GetClientRect(surface.handle, &rect);
+        const is_own = surface.title_bar == .app;
+        return .{
+            .size = .{
+                .width = @intCast(@max(0, rect.right)),
+                .height = @intCast(@max(0, rect.bottom)),
+            },
+            .scale_120 = surface.scale(),
+            .state = .{
+                .is_maximized = win32.IsZoomed(surface.handle) != 0,
+                .is_full_screen = surface.is_full_screen,
+                .has_title_bar = !is_own,
+                .has_own_edges = is_own,
+                .is_hidden = win32.IsIconic(surface.handle) != 0 or surface.is_away,
+                .display = surface.owner.display_of(surface.handle),
+            },
+        };
+    }
+
+    /// Wine paints the window white after its first frame and tells nobody, so that one is drawn
+    /// twice. Windows does not need it, and it is one frame in the life of the window.
+    pub fn repeat_first(surface: *Surface) void {
+        if (surface.has_repeated) return;
+        surface.has_repeated = true;
+        surface.push(.{ .geometry = surface.told orelse return });
+    }
+
+    /// Only when something of it changed. A window that is minimized keeps its last size, because
+    /// the system says that it has none.
+    pub fn tell_geometry(surface: *Surface) void {
+        var now = surface.geometry();
+        if (now.size.width == 0 or now.size.height == 0) {
+            const told = surface.told orelse return;
+            now.size = told.size;
+        }
+        if (surface.told) |told| if (std.meta.eql(told, now)) return;
+        surface.told = now;
+        surface.push(.{ .geometry = now });
+    }
+
+    fn push(surface: *Surface, event: Event) void {
+        surface.owner.queue.push_in(now_ns(), surface.index, event);
+    }
+
+    fn tell(surface: *Surface, input: Input) void {
+        surface.push(.{ .input = input });
+    }
+
+    fn resize(surface: *Surface, size: Size) void {
+        const style: u32 = @truncate(@as(usize, @bitCast(surface.long(long_style))));
+        const extra: u32 = @truncate(@as(usize, @bitCast(surface.long(long_style_extra))));
+        const rect = surface.outer_of(size, surface.scale(), style, extra);
+        const width = rect.right - rect.left;
+        const height = rect.bottom - rect.top;
+        surface.place(.{ 0, 0, width, height }, keeps_place);
+    }
+
+    fn long(surface: *const Surface, which: i32) isize {
+        return win32.GetWindowLongPtrW(surface.handle, which);
+    }
+
+    fn place(surface: *Surface, box: [4]i32, flags: u32) void {
+        const always = keeps_order | keeps_focus;
+        _ = win32.SetWindowPos(
+            surface.handle,
+            null,
+            box[0],
+            box[1],
+            box[2],
+            box[3],
+            flags | always,
+        );
+    }
+
+    /// In the middle of that screen.
+    fn move_to(surface: *Surface, display: stdx.DisplayIndex) void {
+        const screen = surface.owner.screen_of(display) orelse return;
+        var own: win32.Rect = .{};
+        _ = win32.GetWindowRect(surface.handle, &own);
+        const x = screen.left + @divTrunc((screen.right - screen.left) - (own.right - own.left), 2);
+        const y = screen.top + @divTrunc((screen.bottom - screen.top) - (own.bottom - own.top), 2);
+        surface.place(.{ x, @max(y, screen.top), 0, 0 }, keeps_size);
+    }
+
+    pub fn show(surface: *Surface) void {
+        surface.is_away = false;
+        const restore = 9;
+        const shown = 5;
+        const how: i32 = if (win32.IsIconic(surface.handle) != 0) restore else shown;
+        _ = win32.ShowWindow(surface.handle, how);
+        _ = win32.SetForegroundWindow(surface.handle);
+        surface.tell_geometry();
+    }
+
+    pub fn hide(surface: *Surface) void {
+        surface.is_away = true;
+        _ = win32.ShowWindow(surface.handle, 0);
+        surface.tell_geometry();
+    }
+
+    pub fn control(surface: *Surface, command: stdx.WindowCommand) void {
+        const window = surface.handle;
+        switch (command) {
+            .title => |title| {
+                var room: [256]u16 = undefined;
+                _ = win32.SetWindowTextW(window, win32.wide(title, &room));
+            },
+            .size => |size| if (win32.IsZoomed(window) == 0 and !surface.is_full_screen) {
+                surface.resize(size);
+            },
+            .size_min => |size| surface.size_min = size,
+            .takes_input => |takes| {
+                const none: isize = win32.style.no_input_extra;
+                const before = surface.long(long_style_extra);
+                const now = if (takes) before & ~none else before | none;
+                _ = win32.SetWindowLongPtrW(window, long_style_extra, now);
+            },
+            .icon => |icon| surface.show_icon(icon),
+            .display => |display| surface.move_to(display),
+            .minimize => _ = win32.ShowWindow(window, 6),
+            .maximize => |yes| _ = win32.ShowWindow(window, if (yes) 3 else 9),
+            .full_screen => |yes| surface.take_screen(yes),
+            .close => surface.push(.close_requested),
+            .move => surface.pull(2),
+            .pull => |edge| surface.pull(place_of(edge)),
+            .show_menu => |at| surface.show_menu(at),
+            .ask_attention => _ = win32.FlashWindowEx(&.{
+                .window = window,
+                // All of it, until the person comes.
+                .flags = 0x03 | 0x0c,
+                .count = 3,
+            }),
+            .ring_bell => _ = win32.MessageBeep(0),
+            .stay_awake => |yes| surface.stay_awake(yes),
+            .system_scheme => |scheme| {
+                const is_dark: i32 = @intFromBool(scheme == .dark);
+                const dark_title_bar = 20;
+                _ = win32.DwmSetWindowAttribute(window, dark_title_bar, &is_dark, 4);
+            },
+            // Not here yet, or never (ADR 0141).
+            .layer, .backdrop, .take_drop, .edited, .system_buttons => {},
+            .show_symbols, .tab, .hide => {},
+        }
+    }
+
+    /// The system goes on by itself, as if the person pressed there.
+    fn pull(surface: *Surface, where: usize) void {
+        const press_in_frame = 0x00a1;
+        surface.held = 0;
+        // Nobody will tell that the button went up.
+        surface.tell(.pointer_left);
+        surface.is_inside = false;
+        _ = win32.ReleaseCapture();
+        // Not now: it does not return until the person lets it go, and the app is in its turn.
+        _ = win32.PostMessageW(surface.handle, press_in_frame, where, 0);
+    }
+
+    fn show_menu(surface: *Surface, at: [2]i32) void {
+        const menu = win32.GetSystemMenu(surface.handle, 0) orelse return;
+        var rect: win32.Rect = .{};
+        _ = win32.GetWindowRect(surface.handle, &rect);
+        const pixels = surface.pixels_of(at);
+        const says_what = 0x0100;
+        const chosen = win32.TrackPopupMenu(
+            menu,
+            says_what,
+            rect.left + pixels.x,
+            rect.top + pixels.y,
+            0,
+            surface.handle,
+            null,
+        );
+        const of_system = 0x0112;
+        if (chosen > 0) {
+            _ = win32.PostMessageW(surface.handle, of_system, @intCast(chosen), 0);
+        }
+    }
+
+    fn pixels_of(surface: *const Surface, at: [2]i32) win32.Point {
+        const scale_120: i32 = @intCast(surface.scale());
+        return .{ .x = @divTrunc(at[0] * scale_120, 120), .y = @divTrunc(at[1] * scale_120, 120) };
+    }
+
+    fn take_screen(surface: *Surface, yes: bool) void {
+        if (yes == surface.is_full_screen) return;
+        if (yes) {
+            _ = win32.GetWindowPlacement(surface.handle, &surface.before);
+            surface.style_before = surface.long(long_style);
+            const framed: isize = win32.style.overlapped;
+            var about: win32.Monitor = .{};
+            const nearest = 2;
+            const monitor = win32.MonitorFromWindow(surface.handle, nearest);
+            if (win32.GetMonitorInfoW(monitor, &about) == 0) return;
+            surface.is_full_screen = true;
+            _ = win32.SetWindowLongPtrW(surface.handle, long_style, surface.style_before & ~framed);
+            const whole = about.whole;
+            const box = .{
+                whole.left, whole.top, whole.right - whole.left, whole.bottom - whole.top,
+            };
+            return surface.place(box, frame_changed);
+        }
+        surface.is_full_screen = false;
+        _ = win32.SetWindowLongPtrW(surface.handle, long_style, surface.style_before);
+        _ = win32.SetWindowPlacement(surface.handle, &surface.before);
+        surface.place(.{ 0, 0, 0, 0 }, keeps_place | keeps_size | frame_changed);
+    }
+
+    /// For all of the app, which has one state. The last window that says it counts.
+    fn stay_awake(_: *Surface, yes: bool) void {
+        const goes_on: u32 = 0x80000000;
+        const screen_on: u32 = 0x02;
+        _ = win32.SetThreadExecutionState(if (yes) goes_on | screen_on else goes_on);
+    }
+
+    fn show_icon(surface: *Surface, icon: stdx.WindowIcon) void {
+        const made = switch (icon) {
+            .pixels => |picture| make_icon(picture),
+            .app, .name => null,
+        };
+        const set_icon = 0x0080;
+        const number: isize = @bitCast(@intFromPtr(made));
+        for ([_]usize{ 0, 1 }) |kind| {
+            _ = win32.SendMessageW(surface.handle, set_icon, kind, number);
+        }
+        if (surface.icon != null) _ = win32.DestroyIcon(surface.icon);
+        surface.icon = made;
+    }
+
+    // What the system says.
+
+    fn hear(window: win32.Window, kind: u32, wide: usize, long_: isize) callconv(.winapi) isize {
+        if (kind == message.nc_create) {
+            const about: *const win32.Create = @ptrFromInt(@as(usize, @bitCast(long_)));
+            const owner: isize = @bitCast(@intFromPtr(about.parameter));
+            _ = win32.SetWindowLongPtrW(window, long_owner, owner);
+            const surface: *Surface = @ptrCast(@alignCast(about.parameter.?));
+            // The next messages come before the function that makes it returns.
+            surface.handle = window;
+        }
+        const owner: usize = @bitCast(win32.GetWindowLongPtrW(window, long_owner));
+        const surface: ?*Surface = @ptrFromInt(owner);
+        if (surface) |some| if (some.hear_one(kind, wide, long_)) |answer| return answer;
+        return win32.DefWindowProcW(window, kind, wide, long_);
+    }
+
+    /// Null for what the system does by itself.
+    fn hear_one(surface: *Surface, kind: u32, wide: usize, long_: isize) ?isize {
+        switch (kind) {
+            message.close => surface.push(.close_requested),
+            // The session ends, and Windows waits for the answer. The app hears it all the same.
+            message.query_end => {
+                surface.owner.queue.push(now_ns(), .quit_requested);
+                return 1;
+            },
+            message.erase => return 1,
+            message.paint => {
+                _ = win32.ValidateRect(surface.handle, null);
+                if (surface.told) |told| surface.push(.{ .geometry = told });
+            },
+            message.size, message.show, message.position_changed => {
+                surface.tell_geometry();
+                if (kind == message.size) surface.owner.turn_now();
+                return null;
+            },
+            message.min_max => return surface.limit(long_),
+            message.nc_calculate => return surface.leave_frame(wide, long_),
+            message.dpi_changed => {
+                const wanted: *const win32.Rect = @ptrFromInt(@as(usize, @bitCast(long_)));
+                const box = .{
+                    wanted.left,                wanted.top,
+                    wanted.right - wanted.left, wanted.bottom - wanted.top,
+                };
+                surface.place(box, 0);
+                surface.tell_geometry();
+            },
+            message.enter_size_move => {
+                _ = win32.SetTimer(surface.handle, timer_of_turns, between_turns_ms, null);
+            },
+            message.exit_size_move => _ = win32.KillTimer(surface.handle, timer_of_turns),
+            message.timer => surface.owner.turn_now(),
+            message.display_change => {
+                surface.owner.learn_screens();
+                return null;
+            },
+            message.set_cursor => {
+                const inside = 1;
+                if (@as(usize, @bitCast(long_)) & 0xffff != inside) return null;
+                surface.owner.show_pointer();
+                return 1;
+            },
+            message.input_language => {
+                surface.owner.learn_layout();
+                return null;
+            },
+            else => return surface.hear_person(kind, wide, long_),
+        }
+        return 0;
+    }
+
+    fn hear_person(surface: *Surface, kind: u32, wide: usize, long_: isize) ?isize {
+        const owner = surface.owner;
+        switch (kind) {
+            message.set_focus => {
+                surface.tell(.focus_gained);
+                owner.tell_held(true);
+            },
+            message.kill_focus => {
+                if (owner.queue.state.focus_window == surface.index) surface.tell(.focus_lost);
+            },
+            message.key_down, message.system_key_down => {
+                surface.press(kind, wide, @bitCast(@as(i32, @truncate(long_))));
+                // Alt and F4, and the menu of the window, are of the system.
+                if (kind == message.system_key_down) return null;
+            },
+            message.key_up, message.system_key_up => {
+                const place_said: keys.Place = @bitCast(@as(i32, @truncate(long_)));
+                if (keys.key_of(place_said)) |key| surface.tell(.{ .key_released = key });
+                owner.tell_held(false);
+                // Alt alone would open a menu that is not there, and take the keyboard.
+                const is_alt = wide == win32.virtual.alt;
+                if (kind == message.system_key_up and !is_alt) return null;
+            },
+            // Those of a key were taken with it. These are of an input method.
+            message.character => {
+                surface.written.add(@truncate(wide));
+                if (surface.written.first_half != null) return 0;
+                surface.write(surface.written.slice());
+                surface.written = .{};
+            },
+            message.mouse_move => surface.hear_move(long_),
+            message.mouse_leave => {
+                surface.is_inside = false;
+                // While a button is held it may be outside, and that is known.
+                if (surface.held == 0) surface.tell(.pointer_left);
+            },
+            message.left_down => surface.hold(.left, long_),
+            message.right_down => surface.hold(.right, long_),
+            message.middle_down => surface.hold(.middle, long_),
+            message.extra_down => {
+                surface.hold(extra_of(wide), long_);
+                return 1;
+            },
+            message.left_up => surface.let_go(.left, long_),
+            message.right_up => surface.let_go(.right, long_),
+            message.middle_up => surface.let_go(.middle, long_),
+            message.extra_up => {
+                surface.let_go(extra_of(wide), long_);
+                return 1;
+            },
+            message.capture_changed => surface.lose_capture(),
+            message.wheel => surface.tell(.{ .scrolled = .{ .x = 0, .y = -steps_of(wide) } }),
+            message.wheel_sideways => {
+                surface.tell(.{ .scrolled = .{ .x = steps_of(wide), .y = 0 } });
+            },
+            else => return null,
+        }
+        return 0;
+    }
+
+    fn press(surface: *Surface, kind: u32, virtual: usize, said: keys.Place) void {
+        const owner = surface.owner;
+        owner.tell_held(false);
+        const of_input_method = 0xe5;
+        if (virtual == of_input_method) return;
+        const text = surface.take_text(kind);
+        const key = keys.key_of(said) orelse return surface.write(text.slice());
+        const held = owner.held();
+        const alone = letter_of(virtual, said, false);
+        const shifted = if (held.shift) letter_of(virtual, said, true) else alone;
+        // With the key at the right of the space many layouts write, and Windows says that it is
+        // ctrl and alt.
+        const writes_with_alt = held.ctrl and held.alt and text.size > 0;
+        const is_shortcut = !writes_with_alt and (held.ctrl or held.alt or held.super);
+        var rest: []const u8 = if (is_shortcut) "" else text.slice();
+        const meant: stdx.Modifiers = if (writes_with_alt) .{ .shift = held.shift } else held;
+        const pressed: @import("../input.zig").KeyPress = .{
+            .key = key,
+            .stroke = keys.stroke_of(virtual, alone, shifted, meant),
+            .text = KeyText.take(&rest),
+        };
+        const is_first = !said.was_down;
+        surface.tell(if (is_first) .{ .key_pressed = pressed } else .{ .key_repeated = pressed });
+        surface.write(rest);
+    }
+
+    /// What `TranslateMessage` made of the key that is being heard, which waits right behind it.
+    fn take_text(surface: *Surface, kind: u32) keys.Letters {
+        const first: u32 = if (kind == message.system_key_down)
+            message.system_character
+        else
+            message.character;
+        var letters: keys.Letters = .{};
+        var said: win32.Message = undefined;
+        const take = 1;
+        while (win32.PeekMessageW(&said, surface.handle, first, first + 1, take) != 0) {
+            // A dead key says itself too, and writes nothing until the next one.
+            if (said.kind == first) letters.add(@truncate(said.wide));
+        }
+        return letters;
+    }
+
+    fn write(surface: *Surface, text: []const u8) void {
+        var pieces: KeyText.Pieces = .{ .rest = text };
+        while (pieces.next()) |piece| surface.tell(.{ .text_written = piece });
+    }
+
+    fn hear_move(surface: *Surface, long_: isize) void {
+        const at = surface.point_of(long_);
+        if (surface.is_inside) return surface.tell(.{ .pointer_moved = at });
+        surface.is_inside = true;
+        var wanted: win32.TrackLeave = .{ .window = surface.handle };
+        _ = win32.TrackMouseEvent(&wanted);
+        surface.tell(.{ .pointer_entered = at });
+    }
+
+    fn hold(surface: *Surface, button: Button, long_: isize) void {
+        surface.hear_move(long_);
+        if (surface.held == 0) _ = win32.SetCapture(surface.handle);
+        surface.held |= bit_of(button);
+        surface.tell(.{ .button_pressed = button });
+    }
+
+    fn let_go(surface: *Surface, button: Button, long_: isize) void {
+        surface.hear_move(long_);
+        surface.tell(.{ .button_released = button });
+        surface.held &= ~bit_of(button);
+        if (surface.held == 0) _ = win32.ReleaseCapture();
+    }
+
+    /// Another window took the pointer, and it does not come back to say that the button went up.
+    fn lose_capture(surface: *Surface) void {
+        if (surface.held == 0) return;
+        surface.held = 0;
+        surface.is_inside = false;
+        surface.tell(.pointer_left);
+    }
+
+    fn point_of(surface: *const Surface, long_: isize) Point {
+        const both: u32 = @truncate(@as(usize, @bitCast(long_)));
+        const x: i16 = @bitCast(@as(u16, @truncate(both)));
+        const y: i16 = @bitCast(@as(u16, @truncate(both >> 16)));
+        const unit = @as(f32, @floatFromInt(surface.scale())) / 120;
+        return .{ .x = @as(f32, @floatFromInt(x)) / unit, .y = @as(f32, @floatFromInt(y)) / unit };
+    }
+
+    fn limit(surface: *Surface, long_: isize) ?isize {
+        const wanted = surface.size_min;
+        if (wanted.width == 0 and wanted.height == 0) return null;
+        const limits: *win32.MinMax = @ptrFromInt(@as(usize, @bitCast(long_)));
+        const style: u32 = @truncate(@as(usize, @bitCast(surface.long(long_style))));
+        const rect = surface.outer_of(.{
+            .width = @max(1, wanted.width),
+            .height = @max(1, wanted.height),
+        }, surface.scale(), style, 0);
+        if (wanted.width > 0) limits.track_min.x = rect.right - rect.left;
+        if (wanted.height > 0) limits.track_min.y = rect.bottom - rect.top;
+        return 0;
+    }
+
+    /// With a title bar of the app all of the window is of it. A maximized one is larger than its
+    /// screen by what its frame would take, and that is left out.
+    fn leave_frame(surface: *Surface, wide: usize, long_: isize) ?isize {
+        if (surface.title_bar != .app or wide == 0) return null;
+        if (win32.IsZoomed(surface.handle) == 0 or surface.is_full_screen) return 0;
+        const rect: *win32.Rect = @ptrFromInt(@as(usize, @bitCast(long_)));
+        var about: win32.Monitor = .{};
+        const nearest = 2;
+        const monitor = win32.MonitorFromWindow(surface.handle, nearest);
+        if (win32.GetMonitorInfoW(monitor, &about) != 0) rect.* = about.work;
+        return 0;
+    }
+};
+
+/// In 120ths, from the points that an inch has.
+pub fn scale_of(dpi: u32) u32 {
+    return @max(1, dpi * 120 / 96);
+}
+
+fn dpi_of(scale_120: u32) u32 {
+    return scale_120 * 96 / 120;
+}
+
+fn bit_of(button: Button) u8 {
+    return switch (button) {
+        .left => 1,
+        .right => 2,
+        .middle => 4,
+        .side => 8,
+        .extra => 16,
+        else => 0,
+    };
+}
+
+fn extra_of(wide: usize) Button {
+    return if (wide >> 16 & 0xffff == 1) .side else .extra;
+}
+
+fn steps_of(wide: usize) f32 {
+    const turned: i16 = @bitCast(@as(u16, @truncate(wide >> 16)));
+    return @as(f32, @floatFromInt(turned)) / wheel_step * units_per_step;
+}
+
+/// Where the system thinks that the person pressed: `HTLEFT` and those after it.
+fn place_of(edge: stdx.WindowEdge) usize {
+    return switch (edge) {
+        .left => 10,
+        .right => 11,
+        .top => 12,
+        .top_left => 13,
+        .top_right => 14,
+        .bottom => 15,
+        .bottom_left => 16,
+        .bottom_right => 17,
+    };
+}
+
+/// What the key writes alone or with shift, without a word to the dead key that may wait.
+fn letter_of(virtual: usize, said: keys.Place, with_shift: bool) ?u21 {
+    var held: [256]u8 = @splat(0);
+    if (with_shift) held[win32.virtual.shift] = 0x80;
+    var units: [8]u16 = undefined;
+    const changes_nothing = 4;
+    const count = win32.ToUnicodeEx(
+        @intCast(virtual),
+        said.scan,
+        &held,
+        &units,
+        units.len,
+        changes_nothing,
+        win32.GetKeyboardLayout(0),
+    );
+    if (count == 1) return units[0];
+    if (count != 2) return null;
+    return std.unicode.utf16DecodeSurrogatePair(units[0..2]) catch null;
+}
+
+/// Null when the system does not make it.
+fn make_icon(picture: stdx.WindowIcon.Pixels) win32.Handle {
+    const whole: stdx.WindowIcon = .{ .pixels = picture };
+    const side_max = 128;
+    if (!whole.is_right() or picture.side > side_max) return null;
+    var colors: [side_max * side_max * 4]u8 = undefined;
+    var at: usize = 0;
+    while (at < picture.bytes.len) : (at += 4) {
+        // Windows has the blue first.
+        const red, const green, const blue, const alpha = picture.bytes[at..][0..4].*;
+        colors[at..][0..4].* = .{ blue, green, red, alpha };
+    }
+    const side: i32 = @intCast(picture.side);
+    const color = win32.CreateBitmap(side, side, 1, 32, &colors);
+    defer _ = win32.DeleteObject(color);
+    const mask = win32.CreateBitmap(side, side, 1, 1, null);
+    defer _ = win32.DeleteObject(mask);
+    return win32.CreateIconIndirect(&.{ .mask = mask, .color = color });
+}
+
+test "windows surface: scales, wheels and extra buttons" {
+    try std.testing.expectEqual(120, scale_of(96));
+    try std.testing.expectEqual(180, scale_of(144));
+    try std.testing.expectEqual(144, dpi_of(180));
+    const back: usize = @as(u16, @bitCast(@as(i16, -120)));
+    try std.testing.expectEqual(-units_per_step, steps_of(back << 16));
+    try std.testing.expectEqual(.side, extra_of(1 << 16));
+    try std.testing.expectEqual(.extra, extra_of(2 << 16));
+}

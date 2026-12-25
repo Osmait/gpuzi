@@ -28,9 +28,7 @@ pub const SmallPages = struct {
     fn alloc(context: *anyopaque, size: usize, alignment: std.mem.Alignment, from: usize) ?[*]u8 {
         const pages: *SmallPages = @ptrCast(@alignCast(context));
         const bytes = pages.inner.rawAlloc(size, alignment, from) orelse return null;
-        if (system.advice_small_pages) |advice| {
-            if (size >= piece_min) advise(bytes[0..size], advice);
-        }
+        if (size >= piece_min) system.want_small_pages(whole_pages(bytes[0..size]));
         return bytes;
     }
 
@@ -65,19 +63,13 @@ pub const SmallPages = struct {
 /// Nobody needs what is written there any more. It stays reserved, and takes no memory until
 /// somebody writes in it again.
 pub fn give_back(bytes: []u8) void {
-    advise(bytes, system.advice_give_back);
-}
-
-/// Only for the pages that are whole inside, because the others belong to somebody else too.
-fn advise(bytes: []u8, advice: u32) void {
     const inside = whole_pages(bytes);
-    if (inside.len == 0) return;
-    // It is only advice: without it there is more memory in use, and nothing else changes.
-    _ = std.c.madvise(inside.ptr, inside.len, advice);
+    if (inside.len > 0) system.give_pages_back(inside);
 }
 
-/// The pages are the ones that the system has now, which may be larger than the smallest ones of
-/// this kind of processor.
+/// Only those that are whole inside, because the others belong to somebody else too. They are the
+/// ones that the system has now, which may be larger than the smallest ones of this kind of
+/// processor.
 fn whole_pages(bytes: []u8) []align(std.heap.page_size_min) u8 {
     const page_size = std.heap.pageSize();
     const start = std.mem.alignForward(usize, @intFromPtr(bytes.ptr), page_size);

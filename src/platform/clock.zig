@@ -2,16 +2,9 @@
 //! needs the time does not import one.
 
 const std = @import("std");
-const stdx = @import("stdx");
-const assert = stdx.assert;
 
 /// Monotonic, with no relation to the time of day.
-pub fn now_ns() u64 {
-    var time: std.c.timespec = undefined;
-    const result = std.c.clock_gettime(.MONOTONIC, &time);
-    assert(result == 0);
-    return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
-}
+pub const now_ns = @import("system.zig").now_ns;
 
 test "clock: it never goes back" {
     const before_ns = now_ns();

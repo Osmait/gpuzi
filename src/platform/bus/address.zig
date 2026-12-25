@@ -4,7 +4,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 
-pub const Place = struct { socket: std.c.sockaddr.un, size: std.c.socklen_t };
+pub const Place = @import("../system.zig").sockets.Place;
 
 pub const Places = struct {
     rest: std.mem.SplitIterator(u8, .scalar),
@@ -46,7 +46,7 @@ fn parse(written: []const u8) ?Place {
         const room = place.socket.path[start .. place.socket.path.len - 1];
         const size = stdx.unescape(value, room) orelse return null;
         if (size == 0) return null;
-        const before = @offsetOf(std.c.sockaddr.un, "path");
+        const before = @offsetOf(@FieldType(Place, "socket"), "path");
         place.size = @intCast(before + start + size + @intFromBool(!is_abstract));
         return place;
     }

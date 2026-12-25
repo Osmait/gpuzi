@@ -13,7 +13,7 @@ const PollList = @import("../poll_list.zig").PollList;
 const Writer = @import("writer.zig").Writer;
 const address_zig = @import("address.zig");
 const envelope = @import("envelope.zig");
-const system = @import("../system.zig");
+const sockets = @import("../system.zig").sockets;
 const assert = stdx.assert;
 
 /// Longer than any answer to who we are.
@@ -23,7 +23,8 @@ const name_max = 255;
 const files_max = 4;
 
 pub const Bus = struct {
-    descriptor: std.c.fd_t = -1,
+    /// Null when it is closed.
+    socket: ?sockets.Socket = null,
     state: State = .closed,
     /// What has arrived and nobody has read.
     in: []u8,
@@ -43,16 +44,16 @@ pub const Bus = struct {
     files: [files_max]File = undefined,
     files_count: u32 = 0,
     /// The ones that arrived, of messages that nobody read yet.
-    came: system.FilesCame = .{},
+    came: sockets.FilesCame = .{},
     /// Of the message that `next` gave last.
-    file: ?std.c.fd_t = null,
+    file: ?sockets.File = null,
     name_bytes: [name_max]u8 = undefined,
     name_size: u8 = 0,
     read_place: ?PollList.Place = null,
     write_place: ?PollList.Place = null,
 
     /// `at` is where its message starts in `out`.
-    const File = struct { at: u32, descriptor: std.c.fd_t };
+    const File = struct { at: u32, descriptor: sockets.File };
 
     pub const State = enum {
         /// What is sent leaves already, behind the greeting.
@@ -88,21 +89,20 @@ pub const Bus = struct {
     pub fn connect(bus: *Bus, address: []const u8) bool {
         var places = address_zig.places(address);
         while (places.next()) |place| {
-            const descriptor = open_socket(&place) orelse continue;
-            bus.adopt(descriptor);
+            const socket = sockets.connect_to(&place) orelse continue;
+            bus.adopt(socket);
             return true;
         }
         return false;
     }
 
     /// Takes a socket that is connected and never blocks, and greets who is there.
-    pub fn adopt(bus: *Bus, descriptor: std.c.fd_t) void {
+    pub fn adopt(bus: *Bus, socket: sockets.Socket) void {
         assert(bus.state == .closed);
-        assert(descriptor >= 0);
-        bus.* = .{ .in = bus.in, .out = bus.out, .descriptor = descriptor, .state = .greeting };
+        bus.* = .{ .in = bus.in, .out = bus.out, .socket = socket, .state = .greeting };
         // The bus knows who we are from the socket itself. It only wants to hear it.
         var digits: [16]u8 = undefined;
-        const user = std.fmt.bufPrint(&digits, "{d}", .{std.c.getuid()}) catch unreachable;
+        const user = std.fmt.bufPrint(&digits, "{d}", .{sockets.user_id()}) catch unreachable;
         const greeting = std.fmt.bufPrint(bus.out, greeting_text, .{user}) catch unreachable;
         bus.out_end = @intCast(greeting.len);
         var hello = bus.start(.{
@@ -120,8 +120,8 @@ pub const Bus = struct {
     const hello_serial = 1;
 
     pub fn close(bus: *Bus) void {
-        for (bus.files[0..bus.files_count]) |file| _ = std.c.close(file.descriptor);
-        if (bus.descriptor >= 0) _ = std.c.close(bus.descriptor);
+        for (bus.files[0..bus.files_count]) |file| sockets.close_file(file.descriptor);
+        if (bus.socket) |socket| sockets.close(socket);
         bus.came.clear();
         bus.drop_file();
         bus.* = .{ .in = bus.in, .out = bus.out };
@@ -143,7 +143,7 @@ pub const Bus = struct {
         serial: u32,
         signature: []const u8,
         /// Goes with it, and is closed here once it left, or if it never does.
-        file: ?std.c.fd_t = null,
+        file: ?sockets.File = null,
 
         /// Its serial, which the answer will name. An error when there was no room or nobody to
         /// send it to, and then nothing of it leaves.
@@ -151,9 +151,7 @@ pub const Bus = struct {
             const bus = draft.bus;
             assert(bus.is_writing);
             bus.is_writing = false;
-            errdefer if (draft.file) |file| {
-                _ = std.c.close(file);
-            };
+            errdefer if (draft.file) |file| sockets.close_file(file);
             const has_room = bus.takes_files and bus.files_count < files_max;
             if (draft.file != null and !has_room) return error.NotSent;
             const written = envelope.finish(&draft.values, draft.body_at, draft.signature) orelse
@@ -272,16 +270,13 @@ pub const Bus = struct {
             const end = if (later.len > 0) later[0].at else bus.out_end;
             const rest = bus.out[bus.out_start..end];
             const file = if (has_file) files[0].descriptor else null;
-            const sent = system.send_with(bus.descriptor, rest, file);
-            if (sent >= 0) {
-                bus.out_start += @intCast(sent);
-                if (has_file and sent > 0) bus.forget_file();
-                continue;
-            }
-            switch (std.c.errno(sent)) {
-                .INTR => {},
-                .AGAIN => return,
-                else => return bus.close(),
+            switch (sockets.send_with(bus.socket.?, rest, file)) {
+                .size => |size| {
+                    bus.out_start += @intCast(size);
+                    if (has_file and size > 0) bus.forget_file();
+                },
+                .nothing => return,
+                .broken => return bus.close(),
             }
         }
         bus.out_start = 0;
@@ -290,7 +285,7 @@ pub const Bus = struct {
 
     /// The other side has its own now.
     fn forget_file(bus: *Bus) void {
-        _ = std.c.close(bus.files[0].descriptor);
+        sockets.close_file(bus.files[0].descriptor);
         bus.files_count -= 1;
         const left = bus.files_count;
         @memmove(bus.files[0..left], bus.files[1..][0..left]);
@@ -303,14 +298,11 @@ pub const Bus = struct {
         while (bus.state != .closed) {
             const room = bus.room_for_more();
             if (room.len == 0) return;
-            const size = system.receive_with(bus.descriptor, room, &bus.came);
-            if (size == 0) return bus.close();
-            if (size < 0) switch (std.c.errno(size)) {
-                .INTR => continue,
-                .AGAIN => return,
-                else => return bus.close(),
-            };
-            bus.arrived(@intCast(size));
+            switch (sockets.receive_with(bus.socket.?, room, &bus.came)) {
+                .size => |size| bus.arrived(@intCast(size)),
+                .nothing => return,
+                .finished, .broken => return bus.close(),
+            }
         }
     }
 
@@ -338,14 +330,14 @@ pub const Bus = struct {
 
     /// The open file that came with the message that `next` gave last, or null. Whoever takes it
     /// closes it.
-    pub fn take_file(bus: *Bus) ?std.c.fd_t {
+    pub fn take_file(bus: *Bus) ?sockets.File {
         defer bus.file = null;
         return bus.file;
     }
 
     /// Nobody wanted it.
     fn drop_file(bus: *Bus) void {
-        if (bus.take_file()) |file| _ = std.c.close(file);
+        if (bus.take_file()) |file| sockets.close_file(file);
     }
 
     /// The next message that is for the app, or null until more arrives. Its bytes are valid
@@ -437,8 +429,8 @@ pub const Bus = struct {
         // With no room to read, being woken for it would never end. It goes on once somebody took a
         // message, and until then the end of the connection arrives where it waits to write.
         const has_room = bus.in_end - bus.in_start < bus.in.len;
-        if (has_room) bus.read_place = list.add(bus.descriptor, .read);
-        if (bus.out_end > 0) bus.write_place = list.add(bus.descriptor, .write);
+        if (has_room) bus.read_place = list.add(bus.socket.?, .read);
+        if (bus.out_end > 0) bus.write_place = list.add(bus.socket.?, .write);
     }
 
     /// True when `next` may have something.
@@ -450,11 +442,3 @@ pub const Bus = struct {
         return true;
     }
 };
-
-fn open_socket(place: *const address_zig.Place) ?std.c.fd_t {
-    const descriptor = system.open_socket() orelse return null;
-    // A socket of this kind connects at once or not at all.
-    if (std.c.connect(descriptor, @ptrCast(&place.socket), place.size) == 0) return descriptor;
-    _ = std.c.close(descriptor);
-    return null;
-}

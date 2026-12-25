@@ -19,9 +19,10 @@ others can be read when you need them.
 
 ## What to expect
 
-- gpuzi is for Linux, with Wayland and a driver of Vulkan 1.3. There is no version for Windows.
-- Two more are being tried. For macOS, [the report](../macos/REPORT.md) says what works there and what does not.
+- gpuzi is for Linux, with Wayland and a driver of Vulkan 1.3.
+- Three more are being tried. For macOS, [the report](../macos/REPORT.md) says what works there and what does not.
   For X11, [its ADR](../adr/0134-x11.md) does: an app opens there by itself when there is no Wayland.
+  For Windows, [its ADR](../adr/0141-windows.md) does. It was only run in wine.
 - The version is 0.7.0. The API may still change, and [migrating.md](../migrating.md) says how to follow it.
 - It needs Zig 0.17.1 and no other version.
 

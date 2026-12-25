@@ -5,57 +5,141 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 const is_macos = builtin.os.tag == .macos;
+const is_windows = builtin.os.tag == .windows;
 
 pub const Window = if (is_macos)
     @import("macos/window.zig").MacWindow
+else if (is_windows)
+    @import("windows/window.zig").WinWindow
 else
     @import("linux_window.zig").LinuxWindow;
 
 /// The one of a Mac keeps the same books, without a bus.
 pub const Desktop = if (is_macos)
     @import("macos/desktop.zig").MacDesktop
+else if (is_windows)
+    @import("windows/desktop.zig").WinDesktop
 else
     @import("desktop.zig").Desktop;
 
 pub const FontFinder = if (is_macos)
     @import("macos/font_finder.zig").FontFinder
+else if (is_windows)
+    @import("windows/font_finder.zig").FontFinder
 else
     @import("font_finder.zig").FontFinder;
 
 pub const list_families = if (is_macos)
     @import("macos/font_finder.zig").list_families
+else if (is_windows)
+    @import("windows/font_finder.zig").list_families
 else
     @import("font_finder.zig").list_families;
 
 pub const WallClock = if (is_macos)
     @import("macos/wall_clock.zig").WallClock
+else if (is_windows)
+    @import("windows/wall_clock.zig").WallClock
 else
     @import("wall_clock.zig").WallClock;
 
 pub const FileWatch = if (is_macos)
     @import("macos/file_watch.zig").FileWatch
+else if (is_windows)
+    @import("windows/file_watch.zig").FileWatch
 else
     @import("file_watch.zig").FileWatch;
 
+/// What talks to threads and to other programs.
+pub const sockets = if (is_windows) @import("windows/sockets.zig") else @import("sockets.zig");
+
 /// Where the libraries are copied that an app takes its code from while it runs (ADR 0065). Null
 /// where a file needs no name.
-pub const CodeCopies: ?type = if (is_macos) @import("macos/code_copies.zig").CodeCopies else null;
+pub const CodeCopies: ?type = if (is_macos)
+    @import("macos/code_copies.zig").CodeCopies
+else if (is_windows)
+    @import("windows/code_copies.zig").CodeCopies
+else
+    null;
 
-/// For what is large and mostly never written. Null where the pages are always small.
-pub const advice_small_pages: ?u32 = if (is_macos) null else std.c.MADV.NOHUGEPAGE;
-/// The one of a Mac gives the pages back when somebody else needs them.
-pub const advice_give_back: u32 = if (is_macos) std.c.MADV.FREE else std.c.MADV.DONTNEED;
+/// What a library that is open calls so. Null when it has nothing with that name.
+pub fn find_symbol(library: *anyopaque, name: [:0]const u8) ?*const anyopaque {
+    if (is_windows) return @import("windows/memory.zig").find_symbol(library, name);
+    return std.c.dlsym(library, name);
+}
+
+/// Nothing may point into it.
+pub fn close_library(library: *anyopaque) void {
+    if (is_windows) return @import("windows/memory.zig").close_library(library);
+    _ = std.c.dlclose(library);
+}
+
+/// Whether a whole path starts with the letter of a disk, and has its folders apart as Windows.
+pub const has_disks = is_windows;
+
+/// The folder where the program was started. Null when it does not fit.
+pub fn own_folder(room: []u8) ?[]u8 {
+    if (is_windows) return @import("windows/memory.zig").own_folder(room);
+    const folder = std.c.getcwd(room.ptr, room.len) orelse return null;
+    return std.mem.span(@as([*:0]u8, @ptrCast(folder)));
+}
+
+/// Asks for small pages in what is large and mostly never written, where the pages may be large.
+pub fn want_small_pages(pages: []align(std.heap.page_size_min) u8) void {
+    if (builtin.os.tag != .linux or pages.len == 0) return;
+    // It is only advice: without it there is more memory in use, and nothing else changes.
+    _ = std.c.madvise(pages.ptr, pages.len, std.c.MADV.NOHUGEPAGE);
+}
+
+/// What is there is not needed any more. Linux gives the pages back now, and the others when
+/// somebody else needs them.
+pub fn give_pages_back(pages: []align(std.heap.page_size_min) u8) void {
+    if (is_windows) return @import("windows/memory.zig").give_back(pages);
+    const advice = if (is_macos) std.c.MADV.FREE else std.c.MADV.DONTNEED;
+    _ = std.c.madvise(pages.ptr, pages.len, advice);
+}
+
 /// Whether what was given back is zero from then on. Only a test looks.
-pub const gives_zeros = !is_macos;
+pub const gives_zeros = builtin.os.tag == .linux;
 
-/// For a socket that no program that the app starts may get. A Mac sets it afterwards.
-pub const socket_private = if (is_macos) 0 else std.c.SOCK.CLOEXEC;
+/// The time that only goes forward, in nanoseconds.
+pub fn now_ns() u64 {
+    if (is_windows) return @import("windows/memory.zig").now_ns();
+    var time: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.MONOTONIC, &time) != 0) unreachable;
+    return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
+}
+
+/// The bytes of a file, as the system lends them. Null when it cannot be read.
+pub fn map_file(path: [*:0]const u8) ?[]align(std.heap.page_size_min) const u8 {
+    if (is_windows) return @import("windows/memory.zig").map_file(path);
+    const flags: std.c.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
+    const descriptor = std.c.open(path, flags);
+    if (descriptor < 0) return null;
+    defer _ = std.c.close(descriptor);
+    const size = std.c.lseek(descriptor, 0, std.c.SEEK.END);
+    if (size <= 0 or size > std.math.maxInt(u32)) return null;
+    return std.posix.mmap(
+        null,
+        @intCast(size),
+        .{ .READ = true },
+        .{ .TYPE = .PRIVATE },
+        descriptor,
+        0,
+    ) catch null;
+}
+
+pub fn unmap_file(map: []align(std.heap.page_size_min) const u8) void {
+    if (is_windows) return @import("windows/memory.zig").unmap_file(map);
+    std.posix.munmap(map);
+}
 
 /// Whether the clock wakes up the app with a descriptor, or with the end of the wait.
-pub const clock_has_alarm = !is_macos;
+pub const clock_has_alarm = builtin.os.tag == .linux;
 
 /// When what is there last changed, since 1970. Null when nothing is there.
 pub fn changed_ns(path: [:0]const u8) ?i128 {
+    if (is_windows) return @import("windows/memory.zig").changed_ns(path);
     if (is_macos) {
         var found: std.c.Stat = undefined;
         if (std.c.fstatat(std.c.AT.FDCWD, path, &found, 0) != 0) return null;
@@ -69,183 +153,45 @@ pub fn changed_ns(path: [:0]const u8) ?i128 {
     return @as(i128, found.mtime.sec) * std.time.ns_per_s + found.mtime.nsec;
 }
 
-/// It never waits, and no program that the app starts gets it. Null when there is none to have.
-pub fn open_socket() ?std.c.fd_t {
-    const waits_not = if (is_macos) 0 else std.c.SOCK.NONBLOCK;
-    const kind = std.c.SOCK.STREAM | socket_private | waits_not;
-    const socket = std.c.socket(std.c.AF.UNIX, kind, 0);
-    if (socket < 0) return null;
-    if (is_macos) prepare(socket);
-    return socket;
+/// Which one of those that run now is this one.
+pub fn process_id() u32 {
+    if (is_windows) return @import("windows/memory.zig").process_id();
+    return @intCast(std.c.getpid());
 }
 
-/// Two that are joined. False when there are none to have. Those that wait are for whoever asks
-/// `can_try_again`.
-pub fn open_socket_pair(ends: *[2]std.c.fd_t, when_behind: enum { wait, fail }) bool {
-    var kind: c_uint = std.c.SOCK.STREAM | socket_private;
-    if (!is_macos and when_behind == .fail) kind |= std.c.SOCK.NONBLOCK;
-    if (std.c.socketpair(std.c.AF.UNIX, kind, 0, ends) != 0) return false;
-    if (is_macos) for (ends) |end| prepare(end);
-    return true;
+/// Whether there is a file there that the app may read.
+pub fn can_read(path: [:0]const u8) bool {
+    if (is_windows) return changed_ns(path) != null;
+    return std.c.access(path, std.c.R_OK) == 0;
 }
 
-/// A file or a folder, only to give it to somebody else. Null when it cannot be read.
-pub fn open_to_read(path: []const u8) ?std.c.fd_t {
-    var room: [std.c.PATH_MAX]u8 = undefined;
-    if (path.len >= room.len or std.mem.findScalar(u8, path, 0) != null) return null;
-    @memcpy(room[0..path.len], path);
-    room[path.len] = 0;
-    // Without waiting, or a pipe with nobody at its other end would stop the app.
-    const flags: std.c.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true };
-    const file = std.c.open(room[0..path.len :0], flags);
-    return if (file < 0) null else file;
-}
-
-/// As `send`, and a file that is open may go with the first byte. The other side gets one of its
-/// own. Never waits, and says what `send` does.
-pub fn send_with(socket: std.c.fd_t, bytes: []const u8, file: ?std.c.fd_t) isize {
-    const flags = std.c.MSG.NOSIGNAL;
-    const descriptor = file orelse return std.c.send(socket, bytes.ptr, bytes.len, flags);
-    const Control = extern struct {
-        size: if (builtin.os.tag == .linux) usize else u32,
-        level: c_int,
-        kind: c_int,
-        descriptor: std.c.fd_t,
-    };
-    const rights = 1;
-    const control: Control = .{
-        // Without what is left empty at its end.
-        .size = @offsetOf(Control, "descriptor") + @sizeOf(std.c.fd_t),
-        .level = std.c.SOL.SOCKET,
-        .kind = rights,
-        .descriptor = descriptor,
-    };
-    const parts = [1]std.posix.iovec_const{.{ .base = bytes.ptr, .len = bytes.len }};
-    return std.c.sendmsg(socket, &.{
-        .name = null,
-        .namelen = 0,
-        .iov = &parts,
-        .iovlen = parts.len,
-        .control = &control,
-        .controllen = @sizeOf(Control),
-        .flags = 0,
-    }, flags);
-}
-
-/// The open files that came from the other side, in their order.
-pub const FilesCame = struct {
-    list: [kept_max]std.c.fd_t = undefined,
-    count: u32 = 0,
-    /// Those after them that had no place, which are closed already.
-    lost: u32 = 0,
-
-    pub const kept_max = 8;
-
-    fn add(files: *FilesCame, file: std.c.fd_t) void {
-        // One that comes after a lost one is not the next one any more.
-        if (files.lost > 0 or files.count == kept_max) {
-            _ = std.c.close(file);
-            files.lost += 1;
-            return;
+/// All of the file, which has to fit in `buffer`.
+pub fn read_file(path: [:0]const u8, buffer: []u8) error{ TooLarge, Unreadable }![]u8 {
+    if (is_windows) return @import("windows/memory.zig").read_file(path, buffer);
+    const flags: std.c.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
+    const descriptor = std.c.open(path, flags);
+    if (descriptor < 0) return error.Unreadable;
+    defer _ = std.c.close(descriptor);
+    var length: usize = 0;
+    while (true) {
+        // One byte more than the room says whether the file is larger.
+        if (length == buffer.len) {
+            var extra: [1]u8 = undefined;
+            const more = std.c.read(descriptor, &extra, 1);
+            if (more < 0) return error.Unreadable;
+            if (more > 0) return error.TooLarge;
+            return buffer[0..length];
         }
-        files.list[files.count] = file;
-        files.count += 1;
+        const count = std.c.read(descriptor, buffer[length..].ptr, buffer.len - length);
+        if (count < 0) return error.Unreadable;
+        if (count == 0) return buffer[0..length];
+        length += @intCast(count);
     }
-
-    /// The first one of a message that has this many, and closes the others of it.
-    pub fn take(files: *FilesCame, wanted: u32) ?std.c.fd_t {
-        const kept = @min(wanted, files.count);
-        files.lost -|= wanted - kept;
-        if (kept == 0) return null;
-        const first = files.list[0];
-        for (files.list[1..kept]) |file| _ = std.c.close(file);
-        files.count -= kept;
-        @memmove(files.list[0..files.count], files.list[kept..][0..files.count]);
-        return first;
-    }
-
-    pub fn clear(files: *FilesCame) void {
-        for (files.list[0..files.count]) |file| _ = std.c.close(file);
-        files.* = .{};
-    }
-};
-
-/// As `recv`, and the open files that come with the bytes go to `files`. No program that the app
-/// starts gets them.
-pub fn receive_with(socket: std.c.fd_t, room: []u8, files: *FilesCame) isize {
-    const Head = extern struct {
-        size: if (builtin.os.tag == .linux) usize else u32,
-        level: c_int,
-        kind: c_int,
-    };
-    const rights = 1;
-    // As many as one message of a socket may bring, so that none is lost without a word.
-    const file_size = @sizeOf(std.c.fd_t);
-    var control: [@sizeOf(Head) + 256 * file_size]u8 align(@alignOf(Head)) = undefined;
-    var parts = [1]std.posix.iovec{.{ .base = room.ptr, .len = room.len }};
-    var message: std.c.msghdr = .{
-        .name = null,
-        .namelen = 0,
-        .iov = &parts,
-        .iovlen = parts.len,
-        .control = &control,
-        .controllen = control.len,
-        .flags = 0,
-    };
-    const private = if (is_macos) 0 else std.c.MSG.CMSG_CLOEXEC;
-    const size = std.c.recvmsg(socket, &message, private);
-    if (size < 0) return size;
-    var at: usize = 0;
-    while (at + @sizeOf(Head) <= message.controllen) {
-        const head: *const Head = @ptrCast(@alignCast(&control[at]));
-        if (head.size < @sizeOf(Head) or head.size > message.controllen - at) break;
-        if (head.level == std.c.SOL.SOCKET and head.kind == rights) {
-            const bytes = control[at..][@sizeOf(Head)..head.size];
-            var file_at: usize = 0;
-            while (file_at + file_size <= bytes.len) : (file_at += file_size) {
-                const file: std.c.fd_t = @bitCast(bytes[file_at..][0..file_size].*);
-                if (is_macos) _ = std.c.fcntl(file, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
-                files.add(file);
-            }
-        }
-        at += std.mem.alignForward(usize, head.size, @alignOf(Head));
-    }
-    return size;
-}
-
-/// After reading or writing failed in one of those two: whether to do it again. Waits before when
-/// the other side is behind.
-///
-/// A Mac waits in `send` also when it is told not to, so there they never wait by themselves.
-pub fn can_try_again(failure: std.c.E, socket: std.c.fd_t, way: enum { read, write }) bool {
-    if (failure == .INTR) return true;
-    if (!is_macos or failure != .AGAIN) return false;
-    var waited = [_]std.c.pollfd{.{
-        .fd = socket,
-        .events = if (way == .read) std.c.POLL.IN else std.c.POLL.OUT,
-        .revents = 0,
-    }};
-    // A signal also ends it. Then it fails once more and comes back here.
-    _ = std.c.poll(&waited, waited.len, -1);
-    return true;
-}
-
-/// What waits in a socket of Linux until the other side reads it, unless somebody changed that. A
-/// Mac has 8 KiB. There only the side that sends counts, so what is on the other one is the same.
-const send_room: c_int = 208 << 10;
-
-/// What Linux does with two flags of the call, and the room that it gives.
-fn prepare(socket: std.c.fd_t) void {
-    _ = std.c.fcntl(socket, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
-    const status = std.c.fcntl(socket, std.c.F.GETFL);
-    const no_wait: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
-    _ = std.c.fcntl(socket, std.c.F.SETFL, status | no_wait);
-    // With less, what is larger looks as if nobody read. The socket works all the same.
-    const size = @sizeOf(c_int);
-    _ = std.c.setsockopt(socket, std.c.SOL.SOCKET, std.c.SO.SNDBUF, &send_room, size);
 }
 
 test {
+    // The themes of icons are found by paths that are written as those of Unix.
+    if (!is_windows) _ = @import("icons.zig");
     if (is_macos) {
         _ = @import("macos/clipboard.zig");
         _ = @import("macos/code_copies.zig");
@@ -258,6 +204,19 @@ test {
         _ = @import("macos/run_loop.zig");
         _ = @import("macos/wall_clock.zig");
         _ = @import("macos/window.zig");
+    } else if (is_windows) {
+        _ = @import("windows/clipboard.zig");
+        _ = @import("windows/code_copies.zig");
+        _ = @import("windows/desktop.zig");
+        _ = @import("windows/file_watch.zig");
+        _ = @import("windows/font_finder.zig");
+        _ = @import("windows/keys.zig");
+        _ = @import("windows/memory.zig");
+        _ = @import("windows/sockets.zig");
+        _ = @import("windows/wall_clock.zig");
+        _ = @import("windows/surface.zig");
+        _ = @import("windows/win32.zig");
+        _ = @import("windows/window.zig");
     } else {
         _ = @import("file_watch.zig");
         _ = @import("font_finder.zig");

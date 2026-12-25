@@ -13,6 +13,7 @@ const PollList = @import("poll_list.zig").PollList;
 const channels_max = @import("message.zig").channels_max;
 const now_ns = @import("clock.zig").now_ns;
 const system = @import("system.zig");
+const sockets = system.sockets;
 const ChannelIndex = @import("message.zig").ChannelIndex;
 const assert = stdx.assert;
 
@@ -29,7 +30,7 @@ pub const Channels = struct {
 
     const Link = struct {
         buffer: LineBuffer,
-        socket: ?std.c.fd_t = null,
+        socket: ?sockets.Socket = null,
         /// Of `socket` in the list of the wait that goes on. Null when there is no room to read
         /// into, and once that socket is closed.
         place: ?PollList.Place = null,
@@ -86,7 +87,7 @@ pub const Channels = struct {
         link.is_open = true;
         link.sent_size = 0;
         if (channels.is_scripted) return;
-        link.socket = connect(path) orelse return link.buffer.end(.broken);
+        link.socket = sockets.connect(path) orelse return link.buffer.end(.broken);
     }
 
     /// A channel whose other end is returned, for a thread of the app that tells how its work
@@ -107,9 +108,7 @@ pub const Channels = struct {
             return null;
         };
         // Only this end never waits; the thread may.
-        const status = std.c.fcntl(ends[0].socket, std.c.F.GETFL);
-        const no_wait: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
-        _ = std.c.fcntl(ends[0].socket, std.c.F.SETFL, status | no_wait);
+        sockets.never_wait(ends[0].socket);
         link.socket = ends[0].socket;
         return ends[1];
     }
@@ -123,9 +122,7 @@ pub const Channels = struct {
         assert(link.is_open);
         if (channels.is_scripted) return note_sent(link, bytes);
         const socket = link.socket orelse return;
-        const flags = std.c.MSG.NOSIGNAL | std.c.MSG.DONTWAIT;
-        const size = std.c.send(socket, bytes.ptr, bytes.len, flags);
-        if (size == bytes.len) return;
+        if (sockets.send(socket, bytes, .give_up) == bytes.len) return;
         disconnect(link);
         link.buffer.end(.broken);
     }
@@ -205,77 +202,57 @@ pub const Channels = struct {
         }
     }
 
-    fn receive(link: *Link, socket: std.c.fd_t) void {
+    fn receive(link: *Link, socket: sockets.Socket) void {
         // The list has only those with room, and nobody used it meanwhile.
         const room = link.buffer.bytes[link.buffer.last..];
         assert(room.len > 0);
-        const size = std.c.recv(socket, room.ptr, room.len, std.c.MSG.DONTWAIT);
-        if (size > 0) return link.buffer.fill(@intCast(size));
-        if (size < 0) switch (std.c.errno(size)) {
-            .AGAIN, .INTR => return,
-            else => {},
-        };
+        const received = sockets.receive(socket, room, .give_up);
+        switch (received) {
+            .size => |size| return link.buffer.fill(@intCast(size)),
+            .nothing => return,
+            .finished, .broken => {},
+        }
         disconnect(link);
-        link.buffer.end(if (size == 0) .finished else .broken);
+        link.buffer.end(if (received == .finished) .finished else .broken);
     }
 
     fn disconnect(link: *Link) void {
         const socket = link.socket orelse return;
-        _ = std.c.close(socket);
+        sockets.close(socket);
         link.socket = null;
         // A Mac may run a turn of the app inside of its wait, whose list still has this one.
         link.place = null;
     }
-
-    /// Null when nobody listens there, or when the path is too long for the system.
-    fn connect(path: []const u8) ?std.c.fd_t {
-        var address: std.c.sockaddr.un = .{ .path = @splat(0) };
-        // One byte less, for the zero at the end.
-        if (path.len >= address.path.len) return null;
-        @memcpy(address.path[0..path.len], path);
-        const socket = system.open_socket() orelse return null;
-        // With this kind of socket it is done at once, or it fails.
-        const size = @sizeOf(std.c.sockaddr.un);
-        if (std.c.connect(socket, @ptrCast(&address), size) == 0) return socket;
-        _ = std.c.close(socket);
-        return null;
-    }
 };
 
+/// Another program, in this one.
 const Program = struct {
-    listener: std.c.fd_t,
-    address: std.c.sockaddr.un,
+    listener: sockets.Socket,
+    path_bytes: [64]u8,
+    path_size: u32,
 
-    /// Another program, in this one.
     fn listen() !Program {
-        var program: Program = .{ .listener = -1, .address = .{ .path = @splat(0) } };
-        _ = std.fmt.bufPrint(&program.address.path, "/tmp/gpuzi-test-{d}", .{
-            std.c.getpid(),
-        }) catch unreachable;
-        _ = std.c.unlink(@ptrCast(&program.address.path));
-        const flags = std.c.SOCK.STREAM | system.socket_private;
-        program.listener = std.c.socket(std.c.AF.UNIX, flags, 0);
-        if (program.listener < 0) return error.NoSocket;
-        const address: *const std.c.sockaddr = @ptrCast(&program.address);
-        if (std.c.bind(program.listener, address, @sizeOf(std.c.sockaddr.un)) != 0) {
-            return error.NoAddress;
-        }
-        if (std.c.listen(program.listener, 4) != 0) return error.NobodyListens;
+        var program: Program = .{ .listener = undefined, .path_bytes = undefined, .path_size = 0 };
+        // Here and not in a folder of its own, because the name of a socket has to be short.
+        const name = sockets.folder ++ "gpuzi-test-{d}";
+        const written = std.fmt.bufPrint(&program.path_bytes, name, .{system.process_id()}) catch
+            unreachable;
+        program.path_size = @intCast(written.len);
+        program.listener = sockets.listen_at(program.path()) orelse return error.NobodyListens;
         return program;
     }
 
     fn path(program: *const Program) []const u8 {
-        return std.mem.sliceTo(&program.address.path, 0);
+        return program.path_bytes[0..program.path_size];
     }
 
-    fn accept(program: *const Program) !std.c.fd_t {
-        const socket = std.c.accept(program.listener, null, null);
-        return if (socket < 0) error.NobodyCalled else socket;
+    fn accept(program: *const Program) !sockets.Socket {
+        return sockets.accept_at(program.listener) orelse error.NobodyCalled;
     }
 
     fn close(program: *const Program) void {
-        _ = std.c.unlink(@ptrCast(&program.address.path));
-        _ = std.c.close(program.listener);
+        sockets.close(program.listener);
+        sockets.forget(program.path());
     }
 };
 
@@ -309,6 +286,8 @@ const Desk = struct {
 };
 
 test "channels: a conversation, and the end that always comes" {
+    // Without them there is nothing that could be reached.
+    if (!sockets.has_names()) return;
     var program: Program = try .listen();
     defer program.close();
     var desk: Desk = try .init();
@@ -319,12 +298,12 @@ test "channels: a conversation, and the end that always comes" {
         const other = try program.accept();
         desk.channels.send(.of(0), "hello");
         var heard: [8]u8 = undefined;
-        try std.testing.expectEqual(5, std.c.recv(other, &heard, heard.len, 0));
+        try std.testing.expectEqual(5, sockets.receive(other, &heard, .wait).size);
         try std.testing.expectEqualStrings("hello", heard[0..5]);
-        try std.testing.expectEqual(7, std.c.send(other, "one\ntwo", 7, 0));
+        try std.testing.expectEqual(7, sockets.send(other, "one\ntwo", .wait));
         try std.testing.expectEqualStrings("one", desk.next().?.bytes);
         try std.testing.expectEqual(null, desk.next());
-        _ = std.c.close(other);
+        sockets.close(other);
         try std.testing.expectEqual(.closed, desk.next().?.what);
         try std.testing.expect(!desk.channels.is_open(.of(0)));
         try std.testing.expectEqual(null, desk.next());
@@ -361,14 +340,16 @@ test "channels: an end that is lost with its window is told to the next one" {
 }
 
 test "channels: closing lets the lines that are on their way arrive first" {
+    // Without them there is nothing that could be reached.
+    if (!sockets.has_names()) return;
     var program: Program = try .listen();
     defer program.close();
     var desk: Desk = try .init();
     defer desk.deinit();
     desk.channels.open(.of(0), program.path(), .lines);
     const other = try program.accept();
-    defer _ = std.c.close(other);
-    try std.testing.expectEqual(4, std.c.send(other, "a\nb\n", 4, 0));
+    defer sockets.close(other);
+    try std.testing.expectEqual(4, sockets.send(other, "a\nb\n", .wait));
     try std.testing.expectEqualStrings("a", desk.next().?.bytes);
     desk.channels.close(.of(0));
     desk.channels.close(.of(0));
@@ -449,6 +430,8 @@ test "channels: one that is opened again while the wait goes on starts with the 
 }
 
 test "channels: a long text goes at once, to a thread and to another program" {
+    // Without them there is nothing that could be reached.
+    if (!sockets.has_names()) return;
     const allocator = std.testing.allocator;
     var program: Program = try .listen();
     defer program.close();

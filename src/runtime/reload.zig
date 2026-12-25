@@ -130,9 +130,9 @@ pub const Reload = struct {
         // It is never closed: the state may point to words that are in it, and its lines are looked
         // for in the file.
         const library = reload.open_copy(reload.path) orelse return .not_loaded;
-        const said = std.c.dlsym(library, symbol) orelse {
+        const said = platform.find_symbol(library, symbol) orelse {
             // Nothing points into this one.
-            _ = std.c.dlclose(library);
+            platform.close_library(library);
             return .not_loaded;
         };
         const say: *const fn () callconv(.c) *const Code = @ptrCast(@alignCast(said));

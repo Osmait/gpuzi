@@ -11,6 +11,10 @@ const stdx = @import("stdx");
 const KeptGlyphs = kept_glyphs.KeptGlyphs;
 const assert = stdx.assert;
 
+/// Whether the emoji that are pictures inside of their font are drawn. The libraries of Windows are
+/// built without a reader of PNG (ADR 0141).
+pub const has_pictures = @import("builtin").os.tag != .windows;
+
 /// Bytes of one piece. Longer ones are cut by whoever calls, where a word ends if possible.
 pub const piece_size_max = 1_024;
 /// In pixels, of a picture. Larger ones would not fit in the atlas anyway: `Fonts.trace` gives the
