@@ -344,8 +344,9 @@ pub const MacWindow = struct {
         };
     }
 
-    fn ask_to_close(window: *MacWindow) void {
-        window.queue.push(now_ns(), .close_requested);
+    /// Not only its first window, so an app that goes on without one knows that it has to end.
+    fn ask_to_quit(window: *MacWindow) void {
+        window.queue.push(now_ns(), .quit_requested);
         window.wake();
     }
 
@@ -477,11 +478,35 @@ pub const MacWindow = struct {
         window.menus.set(window.delegate, asked);
     }
 
-    /// The word is of Wayland. A Mac asks for none.
+    /// The word is of Wayland. A Mac asks for none. Who asks for it is the person, in the tray or
+    /// with a shortcut, while another app is in front: `activate` waits for that one to give way,
+    /// and it does not know that it should.
     pub fn raise(window: *MacWindow, which: WindowIndex, _: [:0]const u8) void {
         const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        // The person hid the whole app, and its windows would stay so.
+        if (objc.is_yes(send(objc.Bool, window.application, "isHidden", .{}))) {
+            send(void, window.application, "unhide:", .{@as(Id, null)});
+        }
         surface.show();
-        send(void, window.application, "activate", .{});
+        send(void, window.application, "activateIgnoringOtherApps:", .{objc.bool_of(true)});
+    }
+
+    /// Off the screen until `raise`, or until the person opens the app again.
+    pub fn hide_window(window: *MacWindow, which: WindowIndex) void {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        surface.hide();
+    }
+
+    /// Whether the person sees it now. For who opens the app again in the Dock or in the Finder.
+    fn bring_back(window: *MacWindow) bool {
+        const surface = if (window.surfaces[0]) |*some| some else return false;
+        if (!surface.is_away) return false;
+        window.raise(.main, "");
+        return true;
     }
 
     pub fn control(window: *MacWindow, which: WindowIndex, command: stdx.WindowCommand) void {
@@ -544,6 +569,11 @@ pub fn create_delegate(window: *MacWindow) Id {
             .types = "v@:@@",
             .function = @ptrCast(&on_quit),
         },
+        .{
+            .name = "applicationShouldHandleReopen:hasVisibleWindows:",
+            .types = "B@:@B",
+            .function = @ptrCast(&on_reopen),
+        },
         .{ .name = "gpuziMenu:", .types = "v@:@", .function = @ptrCast(&on_menu) },
         .{ .name = "gpuziSystem:", .types = "v@:@", .function = @ptrCast(&on_system_item) },
         .{ .name = "validateMenuItem:", .types = "B@:@", .function = @ptrCast(&can_choose) },
@@ -553,6 +583,12 @@ pub fn create_delegate(window: *MacWindow) Id {
     const delegate = send(Id, send(Id, class, "alloc", .{}), "init", .{});
     objc.set_owner(delegate, window);
     return delegate;
+}
+
+/// Whether AppKit does what is usual, which knows nothing of a window that the app put away.
+fn on_reopen(delegate: Id, _: objc.Selector, _: Id, has_visible: objc.Bool) callconv(.c) objc.Bool {
+    const window = objc.owner_of(MacWindow, delegate) orelse return objc.bool_of(true);
+    return objc.bool_of(objc.is_yes(has_visible) or !window.bring_back());
 }
 
 fn on_menu(delegate: Id, _: objc.Selector, item: Id) callconv(.c) void {
@@ -603,9 +639,9 @@ fn repeat_held_keys() void {
 }
 
 /// From the menu of the app. AppKit would end the program right here, and it could not finish what
-/// it does after `run`. The app closes as when its first window is closed.
+/// it does after `run`. The app hears it, and ends if it does not say otherwise.
 fn should_terminate(delegate: Id, _: objc.Selector, _: Id) callconv(.c) usize {
-    if (objc.owner_of(MacWindow, delegate)) |window| window.ask_to_close();
+    if (objc.owner_of(MacWindow, delegate)) |window| window.ask_to_quit();
     return terminate_cancel;
 }
 
@@ -622,7 +658,7 @@ fn hear_quit(delegate: Id) void {
 
 fn on_quit(delegate: Id, _: objc.Selector, _: Id, _: Id) callconv(.c) void {
     const window = objc.owner_of(MacWindow, delegate) orelse return;
-    window.ask_to_close();
+    window.ask_to_quit();
     window.wait_to_quit();
 }
 
@@ -705,12 +741,12 @@ test "mac window: the end of the session waits for the app to close, and nobody 
     hear_quit(window.delegate);
     const still_waiting = -1712;
     try std.testing.expectEqual(still_waiting, ask_to_quit(0.2));
-    try std.testing.expect(queue.pop().?.event == .close_requested);
+    try std.testing.expect(queue.pop().?.event == .quit_requested);
     try std.testing.expectEqual(1, window.quits_count);
     // Nor does whoever asks meanwhile hear that the app closed, which may still stay.
     for (1..quits_max) |_| {
         try std.testing.expectEqual(still_waiting, ask_to_quit(0.05));
-        try std.testing.expect(queue.pop().?.event == .close_requested);
+        try std.testing.expect(queue.pop().?.event == .quit_requested);
     }
     try std.testing.expectEqual(quits_max, window.quits_count);
     // The first one has waited enough when there is no more room, and the last one waits.

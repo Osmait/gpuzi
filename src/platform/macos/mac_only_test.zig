@@ -336,3 +336,175 @@ test "mac only: a menu whose name is no text is shown" {
     const inside = @import("app_menu.zig").add_menu(bar, no_text);
     try std.testing.expectEqualStrings(as_shown, objc.bytes_of(send(Id, inside, "title", .{})));
 }
+
+/// Notes what a window is told, so that none comes to the screen nor takes the focus.
+const Screen = struct {
+    const Note = enum { front, away, small, large, full, active, back };
+    const names = [_]struct { [:0]const u8, [:0]const u8, Note }{
+        .{ "NSWindow", "makeKeyAndOrderFront:", .front },
+        .{ "NSWindow", "orderOut:", .away },
+        .{ "NSWindow", "miniaturize:", .small },
+        .{ "NSWindow", "deminiaturize:", .large },
+        .{ "NSWindow", "toggleFullScreen:", .full },
+        .{ "NSApplication", "activateIgnoringOtherApps:", .active },
+        .{ "NSApplication", "unhide:", .back },
+    };
+    var notes: [16]Note = undefined;
+    var count: u32 = 0;
+    var is_small = false;
+    var is_full = false;
+    var is_app_hidden = false;
+
+    before: [names.len + 3]*const anyopaque = undefined,
+
+    fn start(screen: *Screen) void {
+        count = 0;
+        is_small = false;
+        is_full = false;
+        is_app_hidden = false;
+        inline for (names, 0..) |each, index| {
+            screen.before[index] = swap(each[0], each[1], @ptrCast(&Hear(each[2]).run));
+        }
+        screen.before[names.len] = swap("NSWindow", "isMiniaturized", @ptrCast(&says_small));
+        screen.before[names.len + 1] = swap("NSWindow", "styleMask", @ptrCast(&says_style));
+        screen.before[names.len + 2] = swap("NSApplication", "isHidden", @ptrCast(&says_hidden));
+    }
+
+    fn stop(screen: *Screen) void {
+        inline for (names, 0..) |each, index| _ = swap(each[0], each[1], screen.before[index]);
+        _ = swap("NSWindow", "isMiniaturized", screen.before[names.len]);
+        _ = swap("NSWindow", "styleMask", screen.before[names.len + 1]);
+        _ = swap("NSApplication", "isHidden", screen.before[names.len + 2]);
+    }
+
+    fn swap(
+        comptime class: [:0]const u8,
+        comptime name: [:0]const u8,
+        new: *const anyopaque,
+    ) *const anyopaque {
+        const method = class_getInstanceMethod(objc.class(class), objc.selector(name));
+        return method_setImplementation(method, new).?;
+    }
+
+    fn Hear(comptime note: Note) type {
+        return struct {
+            fn run(_: Id, _: objc.Selector, _: Id) callconv(.c) void {
+                notes[count] = note;
+                count += 1;
+            }
+        };
+    }
+
+    fn says_small(_: Id, _: objc.Selector) callconv(.c) objc.Bool {
+        return objc.bool_of(is_small);
+    }
+
+    fn says_hidden(_: Id, _: objc.Selector) callconv(.c) objc.Bool {
+        return objc.bool_of(is_app_hidden);
+    }
+
+    fn says_style(_: Id, _: objc.Selector) callconv(.c) usize {
+        return if (is_full) 1 << 14 else 0;
+    }
+
+    fn expect_notes(expected: []const Note) !void {
+        try std.testing.expectEqualSlices(Note, expected, notes[0..count]);
+        count = 0;
+    }
+};
+
+extern fn class_getInstanceMethod(objc.Class, objc.Selector) callconv(.c) ?*anyopaque;
+extern fn method_setImplementation(?*anyopaque, *const anyopaque) callconv(.c) ?*const anyopaque;
+
+test "mac only: a window goes away and comes back, also one that was minimized" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    var screen: Screen = .{};
+    screen.start();
+    defer screen.stop();
+    case.surface().expect_frame();
+    try Screen.expect_notes(&.{ .front, .active });
+    case.window.hide_window(.main);
+    try Screen.expect_notes(&.{.away});
+    // What it draws meanwhile does not bring it back.
+    case.surface().expect_frame();
+    try Screen.expect_notes(&.{});
+    case.window.raise(.main, "");
+    try Screen.expect_notes(&.{ .front, .active });
+    Screen.is_small = true;
+    case.window.raise(.main, "");
+    try Screen.expect_notes(&.{ .large, .front, .active });
+    Screen.is_small = false;
+    Screen.is_app_hidden = true;
+    case.window.raise(.main, "");
+    try Screen.expect_notes(&.{ .back, .front, .active });
+    // One that the app does not have.
+    case.window.hide_window(.of(1));
+    try Screen.expect_notes(&.{});
+}
+
+test "mac only: an app may start without a window" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    var screen: Screen = .{};
+    screen.start();
+    defer screen.stop();
+    case.window.hide_window(.main);
+    case.surface().expect_frame();
+    try Screen.expect_notes(&.{.away});
+}
+
+test "mac only: a window in full screen leaves it before it goes away" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    var screen: Screen = .{};
+    screen.start();
+    defer screen.stop();
+    const view = case.surface().view;
+    Screen.is_full = true;
+    case.window.hide_window(.main);
+    try Screen.expect_notes(&.{.full});
+    Screen.is_full = false;
+    send(void, view, "windowDidExitFullScreen:", .{@as(Id, null)});
+    try Screen.expect_notes(&.{.away});
+    // Once it is back, a person who leaves full screen keeps the window, and also when the app
+    // changed its mind on the way.
+    case.window.raise(.main, "");
+    try Screen.expect_notes(&.{ .front, .active });
+    send(void, view, "windowDidExitFullScreen:", .{@as(Id, null)});
+    try Screen.expect_notes(&.{});
+    Screen.is_full = true;
+    case.window.hide_window(.main);
+    case.window.raise(.main, "");
+    Screen.is_full = false;
+    send(void, view, "windowDidExitFullScreen:", .{@as(Id, null)});
+    try Screen.expect_notes(&.{ .full, .front, .active });
+}
+
+test "mac only: opening the app again brings back the window that it put away" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    var screen: Screen = .{};
+    screen.start();
+    defer screen.stop();
+    const delegate = @import("window.zig").create_delegate(&case.window);
+    defer objc.release(delegate);
+    defer objc.set_owner(delegate, null);
+    const reopen = "applicationShouldHandleReopen:hasVisibleWindows:";
+    const application = case.window.application;
+    // AppKit does what is usual for the ones that the app did not put away.
+    const no = objc.bool_of(false);
+    const yes = objc.bool_of(true);
+    try expect(objc.is_yes(send(objc.Bool, delegate, reopen, .{ application, no })));
+    case.window.hide_window(.main);
+    try Screen.expect_notes(&.{.away});
+    // With another window of the app on the screen, that one is what the person wanted.
+    try expect(objc.is_yes(send(objc.Bool, delegate, reopen, .{ application, yes })));
+    try Screen.expect_notes(&.{});
+    try expect(!objc.is_yes(send(objc.Bool, delegate, reopen, .{ application, no })));
+    try Screen.expect_notes(&.{ .front, .active });
+}

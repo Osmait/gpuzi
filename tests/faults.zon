@@ -596,6 +596,15 @@
         .failure = "error: QueueCountDiffers",
     },
     .{
+        .name = "quit_forgotten_for_a_close",
+        .layer = "platform",
+        .file = "event.zig",
+        .find = "                if (queue.has_quit(window)) return;",
+        .replace = "",
+        .system = "queue",
+        .failure = "error: ClosedOtherwise",
+    },
+    .{
         .name = "caps_lock_kept_without_focus",
         .layer = "platform",
         .file = "input.zig",

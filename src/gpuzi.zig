@@ -289,6 +289,14 @@ pub const Paths = core.Paths;
 /// What the desktop shows for a while: `Context.show_notice`.
 pub const Notice = core.Notice;
 pub const NoticeNews = core.NoticeNews;
+/// The icon of an app that goes on without a window: `Context.show_tray`.
+pub const Tray = core.Tray;
+pub const TrayNews = core.TrayNews;
+/// Its room: `Ui.Options.sources.desktop.tray`.
+pub const TrayOptions = core.TrayOptions;
+/// What is heard while any app has the focus: `Context.ask_global_shortcuts`.
+pub const GlobalShortcut = core.GlobalShortcut;
+pub const GlobalShortcutNews = core.GlobalShortcutNews;
 /// What became of `Context.ask_paste`.
 pub const PasteAnswer = core.PasteAnswer;
 /// What is taken to another program: `Context.start_drag`.
