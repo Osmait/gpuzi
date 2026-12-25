@@ -15,6 +15,7 @@ const HandlerOf = @import("handler.zig").HandlerOf;
 const PlainText = @import("plain_text.zig").PlainText;
 const Reveals = @import("frame.zig").Reveals;
 const reveals_max = @import("frame.zig").reveals_max;
+const RowPlace = @import("measured.zig").RowPlace;
 const Source = @import("element.zig").Source;
 const Stays = @import("measured.zig").Stays;
 const Typed = @import("keys.zig").Typed;
@@ -49,6 +50,9 @@ const Window = struct {
     row_height: f32 = 10,
     height: ?f32 = null,
     justify: layout.Justify = .start,
+    /// What the view says of its first row that is seen.
+    says_place: bool = false,
+    said: ?RowPlace = null,
 
     fn init(count: u32) !Window {
         return init_with(count, 100);
@@ -84,6 +88,9 @@ const Window = struct {
     ) error{DescriptionFull}!void {
         const window: *Window = @ptrCast(@alignCast(context));
         window.described_count += 1;
+        if (window.says_place) {
+            window.said = window.frame.tell_place(.{ .view = view, .key = list_key });
+        }
         try builder.open(.{});
         try builder.leaf(.{ .style = .{ .height = .{ .points = 20 }, .shrink = 0 } });
         const rows = try builder.open_rows(.{
@@ -257,6 +264,29 @@ test "scroll: it goes to a place, also before the list exists, and never past th
     window.frame.reveal_row(.{ .list = list, .offset = .{ 0, -1 } });
     try window.show();
     try expect_equal([2]f64{ 0, 0 }, entry.distance().?);
+}
+
+test "scroll: it goes to the end with the greatest number, also when its view says its place" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    window.says_place = true;
+    const list: ElementId = .{ .view = view, .key = list_key };
+    try window.show_within(4);
+    try expect_equal(0, window.said.?.number);
+    const furthest = std.math.floatMax(f64);
+    for ([_]f64{ 1e12, furthest, furthest }) |offset| {
+        window.frame.reveal_row(.{ .list = list, .offset = .{ 0, offset } });
+        // A handler may ask before the next frame.
+        try expect_equal(999, window.frame.row_place(list).?.number);
+        try window.show_within(4);
+        const entry = window.frame.tree.scrolls.find(list).?;
+        try expect_equal([2]f64{ 0, 1_000 * 10 - 80 }, entry.distance().?);
+        try expect_equal(992, window.said.?.number);
+        try expect(window.said.?.is_at_end);
+        window.frame.reveal_row(.{ .list = list, .offset = .{ 0, 0 } });
+        try window.show_within(4);
+        try expect_equal(0, window.said.?.number);
+    }
 }
 
 test "scroll: an element is brought whole, also if it comes in the same turn" {

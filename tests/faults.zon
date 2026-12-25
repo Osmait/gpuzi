@@ -191,6 +191,15 @@
         .failure = "error: PlaceElsewhere",
     },
     .{
+        .name = "place_past_the_end_is_a_row",
+        .layer = "core",
+        .file = "scroll.zig",
+        .find = "@intFromFloat(@min(row, last));",
+        .replace = "@min(@as(u32, @intFromFloat(row)), @as(u32, @intFromFloat(last)));",
+        .system = "scroll",
+        .failure = "panic: integer part of floating point value out of bounds",
+    },
+    .{
         .name = "equal_rows_hide_nothing",
         .layer = "core",
         .file = "scroll.zig",

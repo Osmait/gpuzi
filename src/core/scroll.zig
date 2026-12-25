@@ -250,8 +250,10 @@ pub const Entry = struct {
         if (rows.own) |own| return entry.measured.place_seen(block, own, entry.down.offset);
         if (rows.count == 0) return null;
         const offset = entry.down.offset;
-        const row: u32 = @intFromFloat(@floor((offset + 0.5) / rows.height));
-        const number = @min(row, rows.count - 1);
+        const row = @floor((offset + 0.5) / rows.height);
+        // Until the next frame it may be past the end, by more rows than a list can have.
+        const last: f64 = @floatFromInt(rows.count - 1);
+        const number: u32 = @intFromFloat(@min(row, last));
         return .{
             .number = number,
             .hidden = @max(0, offset - rows.top_of(number)),
