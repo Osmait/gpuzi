@@ -773,7 +773,7 @@ pub const Slider = struct {
 
     pub fn dragged(slider: *Slider, context: *Context, where: core.Dragged) void {
         // The last move said where it is already.
-        if (where.what == .release) return;
+        if (where.what == .release or where.what == .cancel) return;
         const state = &slider.state;
         const width = slider.data.width;
         const knob = slider.data.theme.mark;

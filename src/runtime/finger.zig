@@ -42,7 +42,7 @@ pub const Finger = struct {
                 finger.does = .nothing;
             },
             .finger_cancelled => {
-                if (finger.does == .drags) ui.gesture.hold_nothing();
+                if (finger.does == .drags) ui.gesture.hold_nothing(ui);
                 finger.does = .nothing;
             },
             else => unreachable,

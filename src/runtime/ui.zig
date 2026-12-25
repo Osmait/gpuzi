@@ -376,6 +376,11 @@ pub const Ui = struct {
     /// Whoever closed it, another one may open in its place.
     fn forget_window(ui: *Ui, window: WindowIndex) void {
         assert(window != .main);
+        // Who is dragged there hears it while it is still there.
+        if (ui.at == window) {
+            ui.gesture.hold_nothing(ui);
+            ui.turn_to(.main);
+        }
         ui.window_at(window).close();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
@@ -391,10 +396,6 @@ pub const Ui = struct {
         };
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
-        if (ui.at == window) {
-            ui.gesture.hold_nothing();
-            ui.turn_to(.main);
-        }
         ui.is_news();
     }
 
@@ -973,7 +974,7 @@ pub const Ui = struct {
         const heard = inspector.hear(event.window, input, event.state, app, &ui.store);
         if (inspector.keeps().is_more_than(before)) {
             // The app will not hear that they are let go.
-            ui.gesture.hold_nothing();
+            ui.gesture.hold_nothing(ui);
             ui.finger = .{};
         }
         switch (heard) {
@@ -1048,7 +1049,6 @@ pub const Ui = struct {
     /// The interface stays in its place from here on, so others may point to it.
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.forget_run();
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
         ui.clipboard = clipboard;
         ui.store.clipboard = .{
@@ -1087,6 +1087,8 @@ pub const Ui = struct {
             .row_place = &row_place,
             .focus = &focus,
         };
+        // Who hears that what they held is over may ask for any of these.
+        ui.forget_run();
     }
 
     /// What was of another app that showed the same and ended: its windows, what was held in them
@@ -1094,6 +1096,7 @@ pub const Ui = struct {
     fn forget_run(ui: *Ui) void {
         // It says so when it starts to run.
         ui.opener = null;
+        ui.gesture.hold_nothing(ui);
         ui.gesture = .{};
         ui.finger = .{};
         ui.written.forget();
@@ -1787,10 +1790,10 @@ pub const Ui = struct {
             },
             .pointer_left => {
                 ui.here().hold(false);
-                if (!is_of_finger) ui.gesture.hold_nothing();
+                if (!is_of_finger) ui.gesture.hold_nothing(ui);
             },
             .reset => {
-                ui.gesture.hold_nothing();
+                ui.gesture.hold_nothing(ui);
                 ui.forget_keys();
             },
             .finger_pressed, .finger_moved => ui.finger.hear(ui, event),

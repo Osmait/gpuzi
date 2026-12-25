@@ -49,9 +49,11 @@ pub const Keys = struct {
     /// What is written here is never recorded, only how long it is. For a password.
     is_private: bool = false,
     /// Gets the press of the left button over the element, each move while it is held, also far
-    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. It also hears
-    /// what happens over something inside it, unless that hears a drag too, takes the focus or is
-    /// a text that is pointed at. The element needs a `key` of its own.
+    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. When nobody
+    /// will say that the button went up, as when the desktop takes a finger for something of its
+    /// own, it hears a `cancel` instead. It also hears what happens over something inside it,
+    /// unless that hears a drag too, takes the focus or is a text that is pointed at. The element
+    /// needs a `key` of its own.
     on_drag: ?HandlerOf(Dragged) = null,
     /// Gets the press of any button but the left one over the element, or over something inside it
     /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the
@@ -347,7 +349,8 @@ pub const Dragged = packed struct(u64) {
 
     pub const whole = std.math.maxInt(u16);
 
-    pub const What = enum(u8) { press, drag, release };
+    /// Every press ends with one of the last two. `cancel` is told where it was last.
+    pub const What = enum(u8) { press, drag, release, cancel };
 
     pub fn of(box: scene.Rect, x: f32, y: f32, what: What) Dragged {
         const at: Moved = .of(box, x, y);

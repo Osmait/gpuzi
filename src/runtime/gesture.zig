@@ -17,6 +17,8 @@ pub const Gesture = struct {
     pointing: ?core.ElementId = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
+    /// Where it was told last that the pointer is.
+    dragged_to: platform.Point = .{ .x = 0, .y = 0 },
     /// The bar of something that scrolls, while the button holds it.
     thumb: ?core.GrabbedThumb = null,
     /// Where the button went down on a title bar, until the pointer moves enough to pull it.
@@ -146,7 +148,8 @@ pub const Gesture = struct {
     }
 
     /// What was held is cancelled, not finished.
-    pub fn hold_nothing(gesture: *Gesture) void {
+    pub fn hold_nothing(gesture: *Gesture, ui: *Ui) void {
+        gesture.drag(ui, gesture.dragged_to, .cancel);
         gesture.* = .{ .last_press = gesture.last_press };
     }
 
@@ -177,8 +180,9 @@ pub const Gesture = struct {
         _ = ui.store.dispatch(dragged.told_to(found.handler));
     }
 
-    fn drag(gesture: *const Gesture, ui: *Ui, point: platform.Point, what: core.Dragged.What) void {
+    fn drag(gesture: *Gesture, ui: *Ui, point: platform.Point, what: core.Dragged.What) void {
         const id = gesture.dragging orelse return;
+        gesture.dragged_to = point;
         const handler = ui.here().drag(id, point.x, point.y, what) orelse return;
         _ = ui.store.dispatch(handler);
     }

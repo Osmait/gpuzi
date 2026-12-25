@@ -11,15 +11,27 @@ const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
 
 const list_key = 1;
+const bar_key = 3;
 
 /// A slider 20 high over a list of 80, where all of it is one box of 400 that counts its clicks.
 const Page = struct {
     const Context = core.Context(Page);
 
-    state: struct { slider: core.Entity(elements.Slider), clicks: u32 = 0 },
+    state: struct {
+        slider: core.Entity(elements.Slider),
+        clicks: u32 = 0,
+        /// What the bar of the bottom heard.
+        dragged: [8]core.Dragged = undefined,
+        dragged_count: u32 = 0,
+    },
 
     pub fn click(page: *Page, _: *Context) void {
         page.state.clicks += 1;
+    }
+
+    pub fn drag(page: *Page, _: *Context, dragged: core.Dragged) void {
+        page.state.dragged[page.state.dragged_count] = dragged;
+        page.state.dragged_count += 1;
     }
 
     pub fn describe(page: *const Page, context: *const Context, builder: *core.Builder) !void {
@@ -39,6 +51,12 @@ const Page = struct {
             .on_click = context.on(.click),
         });
         builder.close();
+        try builder.leaf(.{
+            .key = bar_key,
+            .style = .{ .height = .{ .points = 20 }, .shrink = 0 },
+            .fill = .{ .red = 0, .green = 0, .blue = 255 },
+            .keys = &.{ .on_drag = context.on(.drag) },
+        });
         builder.close();
     }
 };
@@ -63,7 +81,7 @@ const Case = struct {
         });
         const page = try ui.store.create(Page, .{ .state = .{ .slider = slider } });
         ui.show(page);
-        const size: platform.Size = .{ .width = 100, .height = 100 };
+        const size: platform.Size = .{ .width = 100, .height = 120 };
         return .{ .ui = ui, .app = try .init(allocator, .{ .size = size }), .page = page };
     }
 
@@ -358,4 +376,74 @@ test "touch: what one app held is not held in the next one, whose clock may star
     case.app = next;
     try case.run(&.{ enter, press });
     try expect_equal(1, case.ui.gesture.last_press.count);
+}
+
+/// What the bar heard since the last time.
+fn heard_by_bar(case: *Case) ![]const core.Dragged {
+    var lease = case.ui.store.lease(case.page).?;
+    defer lease.release();
+    const state = &lease.value.state;
+    defer state.dragged_count = 0;
+    return state.dragged[0..state.dragged_count];
+}
+
+test "touch: each press on something that is dragged ends once, with a release or a cancel" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // What is pressed has to be on the screen.
+    try case.run(&.{});
+    const enter: platform.Input = .{ .pointer_entered = .{ .x = 10, .y = 110 } };
+    const down: platform.Input = .{ .button_pressed = .left };
+    const move: platform.Input = .{ .pointer_moved = .{ .x = 50, .y = 60 } };
+    const up: platform.Input = .{ .button_released = .left };
+    const open = key("ctrl+shift+i");
+    for ([_]struct { core.Dragged.What, []const platform.Input }{
+        .{ .release, &.{ pressed(10, 110), moved(50, 60), .finger_released } },
+        .{ .cancel, &.{ pressed(10, 110), moved(50, 60), .finger_cancelled } },
+        .{ .cancel, &.{ pressed(10, 110), moved(50, 60), .{ .reset = .{} } } },
+        .{ .release, &.{ enter, down, move, up } },
+        .{ .cancel, &.{ enter, down, move, .pointer_left } },
+        .{ .cancel, &.{ enter, down, move, .{ .reset = .{} } } },
+        .{ .cancel, &.{ .focus_gained, enter, down, move, open, up } },
+    }) |each| {
+        try case.run(each[1]);
+        const heard = try heard_by_bar(&case);
+        try expect_equal(3, heard.len);
+        try expect_equal(.press, heard[0].what);
+        try expect_equal(.drag, heard[1].what);
+        try expect_equal(each[0], heard[2].what);
+        // Where it was last.
+        try expect_equal(heard[1].x, heard[2].x);
+        try expect_equal(heard[1].y, heard[2].y);
+    }
+}
+
+test "touch: another app that shows the same says that a drag of the last one is over" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // What is pressed has to be on the screen.
+    try case.run(&.{});
+    try case.run(&.{ pressed(10, 110), moved(50, 60) });
+    try expect_equal(2, (try heard_by_bar(&case)).len);
+    var next: HeadlessApp = try .init(std.testing.allocator, .{
+        .size = .{ .width = 100, .height = 120 },
+    });
+    defer next.deinit(std.testing.allocator);
+    try next.run(case.ui.view(), &.{.{ .time_ns = 20_000_000 }});
+    const heard = try heard_by_bar(&case);
+    try expect_equal(1, heard.len);
+    try expect_equal(.cancel, heard[0].what);
+}
+
+test "touch: a slider stays where it was when its finger is taken away" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // What is pressed has to be on the screen.
+    try case.run(&.{});
+    try case.run(&.{ pressed(50, 9), moved(60, 9), .finger_released });
+    const slider = case.ui.store.read(case.page).?.state.slider;
+    const before = case.ui.store.read(slider).?.state.value;
+    // On the knob, and a press alone does not move it.
+    try case.run(&.{ pressed(62, 9), .finger_cancelled });
+    try expect_equal(before, case.ui.store.read(slider).?.state.value);
 }
