@@ -362,6 +362,9 @@ pub const Frame = struct {
     focus_to_show: ?ElementId = null,
     /// Lists that a view asked the place of when they had none.
     placeless: Reveals = .{},
+    /// The app or the window changed something since the last layout. A list that is at another
+    /// place then is not there because of what its view said of the one before.
+    is_moved_from_outside: bool = false,
     /// Where a caret that goes up and down wants to be, so that after a short line it comes back
     /// to its column. It counts while the caret is where the last move left it.
     row_goal: ?RowGoal = null,
@@ -456,8 +459,9 @@ pub const Frame = struct {
         if (std.meta.eql(frame.window, window)) return;
         frame.window = window;
         frame.has_changed = true;
+        frame.is_moved_from_outside = true;
         for (frame.tree.scrolls.entries) |*entry| {
-            if (entry.is_live and entry.lacks_rows(window.height)) frame.mark(entry.id.view);
+            if (entry.is_live and entry.lacks_rows(window.height)) frame.mark_again(entry.id.view);
         }
     }
 
@@ -477,6 +481,12 @@ pub const Frame = struct {
 
     /// The content of `view` changed. A view that is not open needs no frame.
     pub fn mark(frame: *Frame, view: stdx.Handle) void {
+        frame.is_moved_from_outside = true;
+        frame.mark_again(view);
+    }
+
+    /// The same because of where things are now, and not of something that the app changed.
+    fn mark_again(frame: *Frame, view: stdx.Handle) void {
         const is_open = frame.tree.mark(view);
         // It may be a view that did not fit and now does.
         if (is_open or frame.refusal != null) frame.has_changed = true;
@@ -627,7 +637,7 @@ pub const Frame = struct {
             const is_placed = entry.measured.place(&block, own, entry.down.offset, viewport);
             if (rows.first == 0) entry.straighten(frame.pixels_per_unit);
             // What it wants to show was asked for after its rows were described.
-            if (!is_placed) frame.mark(entry.id.view);
+            if (!is_placed) frame.mark_again(entry.id.view);
         }
     }
 
@@ -669,6 +679,8 @@ pub const Frame = struct {
         frame.has_scrolled = false;
         const focus_to_show = frame.focus_to_show;
         frame.focus_to_show = null;
+        const is_from_outside = frame.is_moved_from_outside;
+        frame.is_moved_from_outside = false;
         if (tree.scrolls.used_count == 0) return;
         for (tree.scrolls.entries) |*entry| {
             if (!entry.is_live) continue;
@@ -700,11 +712,12 @@ pub const Frame = struct {
                 entry.is_told = true;
                 continue;
             }
+            if (is_from_outside) entry.told_count = 0;
             frame.renew_place(entry, .layout);
             // It is taller than anybody expected. The rest of its rows come in the next frame.
             switch (entry.ask(frame.window.height)) {
                 .rests => {},
-                .asks => frame.mark(entry.id.view),
+                .asks => frame.mark_again(entry.id.view),
                 .never_rests => {
                     if (!entry.is_told) frame.restless_list = entry.id.view;
                     entry.is_told = true;
@@ -713,7 +726,7 @@ pub const Frame = struct {
         }
         if (focus_to_show) |id| frame.show_focus(id);
         for (frame.placeless.take().items()) |wish| {
-            if (frame.row_place(wish.list) != null) frame.mark(wish.list.view);
+            if (frame.row_place(wish.list) != null) frame.mark_again(wish.list.view);
         }
         for (frame.reveals.take().items()) |wish| {
             if (wish.is_whole) {
@@ -1490,7 +1503,7 @@ pub const Frame = struct {
         frame.has_changed = true;
         _ = frame.hold_rows(entry);
         entry.asked_count = 0;
-        if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+        if (entry.lacks_rows(frame.window.height)) frame.mark_again(entry.id.view);
         frame.renew_place(entry, .move);
     }
 
@@ -1502,7 +1515,7 @@ pub const Frame = struct {
             .layout => entry.has_new_place(place, .layout),
             .move => entry.has_new_place(place, .move),
         };
-        if (is_new) frame.mark(entry.id.view);
+        if (is_new) frame.mark_again(entry.id.view);
     }
 
     /// As `row_place`, for a view that says something of it.
@@ -1923,7 +1936,7 @@ pub const Frame = struct {
         if (keyed == none) return;
         if (!tree.few.keys.items[keyed].keys.measures_size) return;
         const owner = tree.nodes.items(.owner)[node];
-        frame.mark(tree.views[owner].handle);
+        frame.mark_again(tree.views[owner].handle);
     }
 
     /// Where an element is in the window as it was laid out last, with everything that scrolled
@@ -1980,8 +1993,8 @@ pub const Frame = struct {
         // It was about the other one.
         frame.composition.size = 0;
         frame.composition.session +%= 1;
-        if (before) |id| frame.mark(id.view);
-        if (frame.focus.current) |id| frame.mark(id.view);
+        if (before) |id| frame.mark_again(id.view);
+        if (frame.focus.current) |id| frame.mark_again(id.view);
     }
 
     pub fn move_focus(frame: *Frame, direction: Focus.Direction) void {

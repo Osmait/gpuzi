@@ -507,6 +507,9 @@ const Chat = struct {
     stays: Stays = .at_its_end,
     /// Of every row. Null when each one has its own.
     height: ?f32 = null,
+    /// What the view says of its first row that is seen.
+    says_place: bool = false,
+    said: ?RowPlace = null,
 
     fn describe(
         context: *anyopaque,
@@ -514,6 +517,9 @@ const Chat = struct {
         builder: *Builder,
     ) error{DescriptionFull}!void {
         const chat: *Chat = @ptrCast(@alignCast(context));
+        if (chat.says_place) {
+            chat.said = chat.frame.tell_place(.{ .view = view, .key = list_key });
+        }
         const rows = try builder.open_measured_rows(.{
             .key = list_key,
             .style = .{ .height = .{ .percent = 100 }, .justify_content = chat.justify },
@@ -541,15 +547,21 @@ const Chat = struct {
     }
 
     fn show(chat: *Chat) !void {
-        for (0..3) |_| switch (chat.frame.build(.{ .context = chat, .describe = &describe })) {
+        for (0..3) |_| if (!try chat.show_one()) return;
+        return error.NeverRests;
+    }
+
+    /// False when there was nothing to show.
+    fn show_one(chat: *Chat) !bool {
+        switch (chat.frame.build(.{ .context = chat, .describe = &describe })) {
             .prepared => |number| {
                 chat.frame.submit(number);
                 _ = chat.frame.present(number);
+                return true;
             },
-            .nothing => return,
+            .nothing => return false,
             .refused => return error.Refused,
-        };
-        return error.NeverRests;
+        }
     }
 
     /// Where a message is seen, or null.
@@ -585,6 +597,38 @@ test "scroll: a chat opens at its end, and what is read stays when older message
     chat.frame.mark(view);
     try chat.show();
     try expect_equal(place, chat.place_of(36).?);
+}
+
+test "scroll: a view knows its place however many frames in a row move its list" {
+    for ([_]enum { row_comes, window_shrinks }{ .row_comes, .window_shrinks }) |step| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var chat: Chat = .{ .frame = window.frame, .says_place = true, .height = 10 };
+        defer window.frame = chat.frame;
+        chat.frame.resize(.{ .width = 100, .height = 250 });
+        try chat.show();
+        const list: ElementId = .{ .view = view, .key = list_key };
+        const before = chat.frame.row_place(list).?.number;
+        for (1..21) |turn| {
+            switch (step) {
+                .row_comes => {
+                    chat.count += 1;
+                    chat.frame.mark(view);
+                },
+                .window_shrinks => chat.frame.resize(.{
+                    .width = 100,
+                    .height = 250 - 10 * @as(f32, @floatFromInt(turn)),
+                }),
+            }
+            // Only one frame each time, so the view is always one behind.
+            try expect(try chat.show_one());
+        }
+        try chat.show();
+        const place = chat.frame.row_place(list).?;
+        try expect_equal(before + 20, place.number);
+        try expect_equal(place.number, chat.said.?.number);
+        try expect_equal(place.is_at_end, chat.said.?.is_at_end);
+    }
 }
 
 test "scroll: the focus goes over messages of any height, and each one is seen" {
