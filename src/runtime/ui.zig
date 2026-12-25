@@ -633,18 +633,10 @@ pub const Ui = struct {
                     ui.fill(window, open.root, asked.title);
                     continue;
                 };
-                const size = asked.size;
-                const options: loop_zig.WindowOptions = .{
-                    .title = asked.title,
-                    .size = size,
+                const options = stdx.hand_on(loop_zig.WindowOptions, asked, .{
                     .dialog = asked.is_dialog,
-                    .title_bar = asked.title_bar,
-                    .size_min = asked.size_min,
-                    .takes_input = asked.takes_input,
-                    .backdrop = asked.backdrop,
-                    .display = asked.display,
                     .layer = asked.linux.layer,
-                };
+                }, &.{ "is_dialog", "linux" });
                 opener.open(opener.context, window, options) catch |failure| {
                     stdx.log.warn("window {d} did not open: {t}", .{ window, failure });
                     // One that is open already goes on as it was, and nobody closed it.

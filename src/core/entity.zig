@@ -11,6 +11,7 @@
 //! `fn (*T, *Context(T)) void`, with one argument more at most, can be handlers.
 
 const std = @import("std");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Answers = @import("keys.zig").Answers;
@@ -50,7 +51,9 @@ pub const WindowAsked = struct {
     size_min: stdx.Size = .{ .width = 0, .height = 0 },
     /// Whether it hears the pointer, as `WindowCommand.takes_input`.
     takes_input: bool = true,
-    /// Null for the ones of the app.
+    /// Null for the ones of the app. A panel that is clear around what it paints has a transparent
+    /// `background` and a `backdrop` that is `.clear`, also when the first window is solid.
+    background: ?scene.Color = null,
     backdrop: ?stdx.Backdrop = null,
     /// The screen that it opens in, as `WindowCommand.display`. Null for the one that the desktop
     /// chooses.

@@ -159,17 +159,10 @@ pub const WaylandWindow = struct {
         assert(which != .main);
         assert(window.surfaces[which.index()] == null);
         errdefer window.close_window(which);
-        try window.open_surface(which, .{
-            .title = options.title,
-            .app_id = options.app_id,
-            .size = options.size,
-            .title_bar = options.title_bar,
-            .size_min = options.size_min,
-            .takes_input = options.takes_input,
-            .layer = options.layer,
-            .backdrop = options.backdrop,
-            .display = options.display,
-        });
+        try window.open_surface(which, stdx.hand_on(Options, options, .{
+            .clipboard = null,
+            .mac = @as(stdx.MacOptions, .{}),
+        }, &.{"dialog"}));
         if (options.dialog) window.make_dialog(which, options.size);
         try window.wait_configured(which);
     }

@@ -253,19 +253,13 @@ pub const App = struct {
             .drop_bytes_max = limits.drop_bytes_max,
         });
         errdefer app.deinit_clipboard();
-        try app.window.init(&app.queue, .{
-            .title = options.title,
-            .app_id = options.app_id,
-            .size = options.size,
+        try app.window.init(&app.queue, stdx.hand_on(platform.Window.Options, options, .{
             .layer = options.linux.layer,
-            .takes_input = options.takes_input,
-            .title_bar = options.title_bar,
-            .size_min = options.size_min,
-            .backdrop = options.backdrop,
-            .display = options.display,
-            .mac = options.mac,
             .clipboard = &app.clipboard_memory,
-        });
+        }, &.{
+            "background", "smoothing", "limits",    "in_threads",   "vulkan", "linux",
+            "pace",       "on_frame",  "recording", "other_glyphs",
+        }));
         errdefer app.window.deinit();
         try app.init_target(&options);
         app.loop = .init(.{
@@ -407,18 +401,10 @@ pub const App = struct {
             stdx.log.warn("the GPU did not open: {t}", .{failure});
             return error.OpenFailed;
         };
-        app.window.open(which, .{
-            .title = options.title,
+        app.window.open(which, stdx.hand_on(platform.Window.WindowOptions, options, .{
             .app_id = app.app_id,
-            .size = options.size,
-            .dialog = options.dialog,
-            .title_bar = options.title_bar,
-            .size_min = options.size_min,
-            .takes_input = options.takes_input,
-            .layer = options.layer,
             .backdrop = backdrop,
-            .display = options.display,
-        }) catch |failure| {
+        }, &.{"background"})) catch |failure| {
             stdx.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
             return error.OpenFailed;
         };
