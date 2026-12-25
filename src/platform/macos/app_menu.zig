@@ -36,7 +36,7 @@ pub const MacMenus = struct {
         defer objc.release(bar);
         for (asked.menus.bar) |*menu| {
             const inside = add_menu(bar, menu.title);
-            menus.fill(inside, menu.items, target);
+            fill(inside, menu.items, target, asked.shortcuts);
             // The system adds the names of the windows to the menu that has this one.
             if (has(menu.items, .minimize)) send(void, application, "setWindowsMenu:", .{inside});
         }
@@ -45,82 +45,7 @@ pub const MacMenus = struct {
         menus.dock = null;
         if (asked.menus.dock.len == 0) return;
         menus.dock = objc.new("NSMenu");
-        menus.fill(menus.dock, asked.menus.dock, target);
-    }
-
-    fn fill(menus: *const MacMenus, menu: Id, items: []const Item, target: Id) void {
-        const Level = struct { menu: Id, rest: []const Item };
-        var levels: [stdx.menu_depth_max]Level = undefined;
-        levels[0] = .{ .menu = menu, .rest = items };
-        var depth: u32 = 1;
-        while (depth > 0) {
-            const level = &levels[depth - 1];
-            if (level.rest.len == 0) {
-                depth -= 1;
-                continue;
-            }
-            const item = &level.rest[0];
-            level.rest = level.rest[1..];
-            switch (item.*) {
-                .line => {
-                    const line = send(Id, objc.class("NSMenuItem"), "separatorItem", .{});
-                    send(void, level.menu, "addItem:", .{line});
-                },
-                .action => menus.add_action(level.menu, item, target),
-                .system => menus.add_system(level.menu, item, target),
-                .menu => |*inner| {
-                    assert(depth < levels.len);
-                    const inside = add_menu(level.menu, inner.title);
-                    levels[depth] = .{ .menu = inside, .rest = inner.items };
-                    depth += 1;
-                },
-            }
-        }
-    }
-
-    fn add_action(menus: *const MacMenus, menu: Id, item: *const Item, target: Id) void {
-        const choice = &item.action;
-        const added = add_item(menu, choice.title, objc.selector("gpuziMenu:"));
-        send(void, added, "setTarget:", .{target});
-        send(void, added, "setTag:", .{@as(isize, choice.action.value)});
-        const group = send(Id, objc.class("NSNumber"), "numberWithUnsignedLongLong:", .{
-            @as(c_ulonglong, choice.action.group),
-        });
-        send(void, added, "setRepresentedObject:", .{group});
-        if (choice.is_checked) send(void, added, "setState:", .{state_on});
-        const stroke = stdx.stroke_of_action(menus.asked.?.shortcuts, choice.action) orelse return;
-        write_keys(added, stroke);
-    }
-
-    fn add_system(
-        menus: *const MacMenus,
-        menu: Id,
-        item: *const Item,
-        target: Id,
-    ) void {
-        const title = item.system.title;
-        const does = item.system.does;
-        if (does == .services) {
-            const inside = add_menu(menu, title);
-            return send(void, shared_application(), "setServicesMenu:", .{inside});
-        }
-        if (menus.has_taken(does)) {
-            // AppKit puts the usual keys by itself on an item with one of its own actions.
-            const other = add_item(menu, title, objc.selector("gpuziSystem:"));
-            send(void, other, "setTarget:", .{target});
-            return send(void, other, "setTag:", .{@as(isize, @backingInt(does))});
-        }
-        const added = add_item(menu, title, selector_of(does));
-        write_keys(added, stroke_of(does) orelse return);
-    }
-
-    /// The app gave the keys of the system to something of its own.
-    fn has_taken(menus: *const MacMenus, does: stdx.SystemItem) bool {
-        const stroke = stroke_of(does) orelse return false;
-        for (menus.asked.?.shortcuts) |*shortcut| {
-            if (std.meta.eql(shortcut.stroke, stroke)) return true;
-        }
-        return false;
+        fill(menus.dock, asked.menus.dock, target, asked.shortcuts);
     }
 
     /// Whether the item can be chosen now. AppKit asks it only of the ones of the app.
@@ -130,6 +55,78 @@ pub const MacMenus = struct {
         return asked.can_do(asked.context, action_of(item) orelse return true);
     }
 };
+
+/// Puts the items in a menu, with the keys of the ones that have a shortcut. `target` hears what
+/// is chosen.
+pub fn fill(menu: Id, items: []const Item, target: Id, shortcuts: []const stdx.Shortcut) void {
+    const Level = struct { menu: Id, rest: []const Item };
+    var levels: [stdx.menu_depth_max]Level = undefined;
+    levels[0] = .{ .menu = menu, .rest = items };
+    var depth: u32 = 1;
+    while (depth > 0) {
+        const level = &levels[depth - 1];
+        if (level.rest.len == 0) {
+            depth -= 1;
+            continue;
+        }
+        const item = &level.rest[0];
+        level.rest = level.rest[1..];
+        switch (item.*) {
+            .line => {
+                const line = send(Id, objc.class("NSMenuItem"), "separatorItem", .{});
+                send(void, level.menu, "addItem:", .{line});
+            },
+            .action => add_action(level.menu, item, target, shortcuts),
+            .system => add_system(level.menu, item, target, shortcuts),
+            .menu => |*inner| {
+                assert(depth < levels.len);
+                const inside = add_menu(level.menu, inner.title);
+                levels[depth] = .{ .menu = inside, .rest = inner.items };
+                depth += 1;
+            },
+        }
+    }
+}
+
+fn add_action(menu: Id, item: *const Item, target: Id, shortcuts: []const stdx.Shortcut) void {
+    const choice = &item.action;
+    // AppKit keeps one that does nothing gray.
+    const does = if (choice.is_disabled) null else objc.selector("gpuziMenu:");
+    const added = add_item(menu, choice.title, does);
+    send(void, added, "setTarget:", .{target});
+    send(void, added, "setTag:", .{@as(isize, choice.action.value)});
+    const group = send(Id, objc.class("NSNumber"), "numberWithUnsignedLongLong:", .{
+        @as(c_ulonglong, choice.action.group),
+    });
+    send(void, added, "setRepresentedObject:", .{group});
+    if (choice.is_checked) send(void, added, "setState:", .{state_on});
+    const stroke = stdx.stroke_of_action(shortcuts, choice.action) orelse return;
+    write_keys(added, stroke);
+}
+
+fn add_system(menu: Id, item: *const Item, target: Id, shortcuts: []const stdx.Shortcut) void {
+    const title = item.system.title;
+    const does = item.system.does;
+    if (does == .services) {
+        const inside = add_menu(menu, title);
+        return send(void, shared_application(), "setServicesMenu:", .{inside});
+    }
+    if (has_taken(shortcuts, does)) {
+        // AppKit puts the usual keys by itself on an item with one of its own actions.
+        const other = add_item(menu, title, objc.selector("gpuziSystem:"));
+        send(void, other, "setTarget:", .{target});
+        return send(void, other, "setTag:", .{@as(isize, @backingInt(does))});
+    }
+    const added = add_item(menu, title, selector_of(does));
+    write_keys(added, stroke_of(does) orelse return);
+}
+
+/// The app gave the keys of the system to something of its own.
+fn has_taken(shortcuts: []const stdx.Shortcut, does: stdx.SystemItem) bool {
+    const stroke = stroke_of(does) orelse return false;
+    for (shortcuts) |*shortcut| if (std.meta.eql(shortcut.stroke, stroke)) return true;
+    return false;
+}
 
 /// What `add_action` wrote in it.
 pub fn action_of(item: Id) ?stdx.Action {
@@ -332,6 +329,31 @@ test "mac menus: what the app says is what AppKit has, with the keys of the shor
     try std.testing.expect(menus.can_do(close));
     try std.testing.expectEqual(1, send(isize, menus.dock, "numberOfItems", .{}));
 }
+
+test "mac menus: an item that says so is gray, whoever answers it" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const menu = objc.new("NSMenu");
+    defer objc.release(menu);
+    const said: Item = .{ .action = .{ .title = "Open", .action = .of(Verb.open) } };
+    var gray = said;
+    gray.action.is_disabled = true;
+    // Anybody who has what an item asks for: AppKit looks for that before it says it can be chosen.
+    const target = objc.define("GpuziTestTarget", "NSObject", &.{
+        .{ .name = "gpuziMenu:", .types = "v@:@", .function = @ptrCast(&hear_nothing) },
+    });
+    const hearer = send(Id, send(Id, target, "alloc", .{}), "init", .{});
+    defer objc.release(hearer);
+    fill(menu, &.{ said, gray }, hearer, &.{});
+    send(void, menu, "update", .{});
+    for ([_]bool{ true, false }, 0..) |expected, index| {
+        const item = send(Id, menu, "itemAtIndex:", .{@as(isize, @intCast(index))});
+        const is_enabled = objc.is_yes(send(objc.Bool, item, "isEnabled", .{}));
+        try std.testing.expectEqual(expected, is_enabled);
+    }
+}
+
+fn hear_nothing(_: Id, _: objc.Selector, _: Id) callconv(.c) void {}
 
 test "mac menus: the keys as AppKit writes them" {
     const Case = struct { []const u8, u21 };

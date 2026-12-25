@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 11;
+pub const version = 12;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const hidden_shift = 2;
@@ -55,6 +55,7 @@ const Kind = enum(u8) {
     pinched = 34,
     caps_lock_changed = 35,
     pushed = 36,
+    quit_requested = 37,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -242,7 +243,8 @@ pub const Recording = struct {
         recording.put(u8, window.index());
         switch (event) {
             .geometry => |geometry| recording.put_geometry(geometry),
-            .frame_taken, .close_requested, .time_passed, .popups_changed => {},
+            .frame_taken, .time_passed, .popups_changed => {},
+            .close_requested, .quit_requested => {},
             .clipboard, .drop => unreachable,
             .input => |input| recording.put_input(input),
             .message => |message| {
@@ -349,6 +351,11 @@ pub const Recording = struct {
             .links => |links| {
                 recording.put(u32, @intCast(links.len));
                 recording.put_bytes(links);
+            },
+            .tray => |tray| recording.put(u64, @bitCast(tray)),
+            .global_shortcut => |said| {
+                recording.put(u64, @bitCast(said.news));
+                recording.put_short(said.keys);
             },
             .display => |display| {
                 recording.put(u8, display.number);
@@ -523,6 +530,7 @@ pub const Reader = struct {
             .frame_taken => .frame_taken,
             .popups_changed => .popups_changed,
             .close_requested => .close_requested,
+            .quit_requested => .quit_requested,
             .time_passed => .time_passed,
             .time_of_day => .{ .time_of_day = try reader.int(u64) },
             .desktop => .{ .desktop = try reader.news() },
@@ -571,6 +579,11 @@ pub const Reader = struct {
                 .value = try reader.int(u16),
             } },
             .links => .{ .links = try reader.take(try reader.int(u32)) },
+            .tray => .{ .tray = try reader.number_of(stdx.TrayNews) },
+            .global_shortcut => .{ .global_shortcut = .{
+                .news = try reader.number_of(stdx.GlobalShortcutNews),
+                .keys = try reader.short(),
+            } },
             .display => {
                 const number = try reader.int(u8);
                 const told = try reader.short();
@@ -601,6 +614,13 @@ pub const Reader = struct {
                 .button = try reader.int(u8),
             } },
         };
+    }
+
+    /// News that are one number, which starts with what they say.
+    fn number_of(reader: *Reader, comptime News: type) LoadError!News {
+        const number = try reader.int(u64);
+        _ = std.enums.fromInt(News.What, @as(u8, @truncate(number))) orelse return error.Broken;
+        return @bitCast(number);
     }
 
     fn short(reader: *Reader) LoadError![]const u8 {

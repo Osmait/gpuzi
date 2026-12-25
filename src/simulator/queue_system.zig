@@ -120,6 +120,8 @@ const Offer = union(enum) {
     geometry: platform.Geometry,
     frame_taken,
     close,
+    /// The whole app, and not only its window.
+    quit,
     /// The compositor placed or closed a popup.
     popups,
     enter: Place,
@@ -174,7 +176,7 @@ const Waiting = struct {
     what: union(enum) {
         geometry: platform.Geometry,
         frame_taken,
-        close,
+        close: enum { window, app },
         popups,
         paste: platform.ClipboardAnswer,
         compose: stdx.Composed,
@@ -309,6 +311,25 @@ const App = struct {
             .what = .{ .paste = answer },
         });
         return if (app.reacts) .changed else .same;
+    }
+
+    /// It says nothing against it, so it closes.
+    fn hear_close(context: *anyopaque, _: stdx.WindowIndex) ?runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .close = .window },
+        });
+        return null;
+    }
+
+    fn hear_quit(context: *anyopaque) ?runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .close = .app },
+        });
+        return null;
     }
 
     fn compose(context: *anyopaque, composed: stdx.Composed) runtime.Reaction {
@@ -470,6 +491,7 @@ pub const QueueSystem = struct {
         released_by_reset,
         released_when_full,
         closed_when_full,
+        closed_while_quitting,
         turn_left_events,
         frame_with_events_left,
         time_went_back,
@@ -622,7 +644,8 @@ pub const QueueSystem = struct {
     /// enters, leaves or resets. The rest is of the first one, which is the one that draws.
     fn random_window(prng: *stdx.Prng, what: Offer, windows: u8) u8 {
         const is_input = switch (what) {
-            .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => false,
+            .geometry, .frame_taken, .close, .quit => false,
+            .popups, .paste, .compose, .asked => false,
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => false,
             else => true,
         };
@@ -660,7 +683,8 @@ pub const QueueSystem = struct {
 
     fn random_offer(system: *const QueueSystem, prng: *stdx.Prng) Offer {
         if (prng.chance(system.options.messages_percent)) return random_message(prng);
-        return switch (prng.below(146)) {
+        return switch (prng.below(147)) {
+            146 => .quit,
             134...137 => .{ .pinch = .{
                 .what = @fromBackingInt(@intCast(prng.below(4))),
                 .scale = @intCast(prng.below(pinch_scales.len)),
@@ -817,7 +841,15 @@ pub const QueueSystem = struct {
             .popups => try system.expect_single(arena, .popups),
             .close => {
                 if (system.room_left() == 0) system.note(.closed_when_full);
-                try system.expect_single(arena, .close);
+                for (system.waiting.items) |other| {
+                    if (other.what != .close or other.what.close == .window) continue;
+                    system.note(.closed_while_quitting);
+                    break;
+                } else try system.expect_single(arena, .{ .close = .window });
+            },
+            .quit => {
+                if (system.room_left() == 0) system.note(.closed_when_full);
+                try system.expect_single(arena, .{ .close = .app });
             },
             .paste => {
                 if (system.room_left() == 0) system.note(.pasted_when_full);
@@ -951,6 +983,7 @@ pub const QueueSystem = struct {
             .frame_taken => return .frame_taken,
             .popups => return .popups_changed,
             .close => return .close_requested,
+            .quit => return .quit_requested,
             .paste => |size| return .{ .clipboard = .{
                 .from = if (size % 2 == 0) .clipboard else .primary,
                 .result = if (size == 0) .nothing else .{ .text = letters[0..size] },
@@ -1073,7 +1106,8 @@ pub const QueueSystem = struct {
                 return null;
             },
             .reset => |place| return system.understand_reset(place, window),
-            .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => unreachable,
+            .geometry, .frame_taken, .close, .quit => unreachable,
+            .popups, .paste, .compose, .asked => unreachable,
             .drag_over, .drag_away, .let_go => unreachable,
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => unreachable,
         }
@@ -1438,6 +1472,8 @@ pub const QueueSystem = struct {
             .desktop = &App.hear_desktop,
             .asked = &App.hear_asked,
             .drop = &App.hear_drop,
+            .asks_to_close = &App.hear_close,
+            .asks_to_quit = &App.hear_quit,
             .sources = &app.sources,
             .outcome = &App.hear_outcome,
         });
@@ -1472,9 +1508,15 @@ pub const QueueSystem = struct {
                     system.frame_pending = false;
                     system.pending_replaced = false;
                 },
-                .close => system.closed = true,
                 .popups => system.needs_frame = true,
                 .time_passed => {},
+                .close => |wanted| {
+                    system.closed = true;
+                    if (heard_count == heard.len) return error.CloseNotTold;
+                    const told = heard[heard_count].what;
+                    if (told != .close or told.close != wanted) return error.ClosedOtherwise;
+                    heard_count += 1;
+                },
                 .input, .paste, .compose, .line, .end, .time_of_day, .desktop, .asked, .drop => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;

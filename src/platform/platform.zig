@@ -89,6 +89,7 @@ test {
     _ = @import("icons.zig");
     _ = @import("instance.zig");
     _ = @import("event.zig");
+    _ = @import("global_shortcuts.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");
     _ = @import("key_repeat.zig");
@@ -107,6 +108,7 @@ test {
     _ = @import("memory.zig");
     _ = @import("message.zig");
     _ = @import("sources.zig");
+    _ = @import("tray.zig");
     _ = @import("voice.zig");
     _ = system;
 }

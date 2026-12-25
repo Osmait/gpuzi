@@ -24,6 +24,7 @@ const Point = @import("../input.zig").Point;
 const Selector = objc.Selector;
 const Start = @import("drag.zig").Start;
 const cf = @import("core_foundation.zig");
+const image_of = @import("picture.zig").image_of;
 const input_method = @import("input_method.zig");
 const keys = @import("keys.zig");
 const now_ns = @import("../clock.zig").now_ns;
@@ -47,7 +48,6 @@ const position_right: usize = 1 << 3;
 const wheel_line = 16;
 
 extern const NSAppearanceNameAqua: Id;
-extern const NSDeviceRGBColorSpace: Id;
 extern const NSAppearanceNameDarkAqua: Id;
 
 const style_titled = 1 << 0;
@@ -87,6 +87,8 @@ pub const Surface = struct {
     told: ?Geometry = null,
     /// The first frame is ready, so the window is on the screen.
     is_shown: bool = false,
+    /// The app took it off the screen, and has not brought it back.
+    is_away: bool = false,
     /// A frame was sent and the screen has not asked for the next one.
     expects_frame: bool = false,
     /// How many buttons of the mouse are down.
@@ -294,7 +296,30 @@ pub const Surface = struct {
 
     pub fn show(surface: *Surface) void {
         surface.is_shown = true;
-        send(void, surface.object, "makeKeyAndOrderFront:", .{@as(Id, null)});
+        surface.is_away = false;
+        const nobody: Id = null;
+        if (objc.is_yes(send(objc.Bool, surface.object, "isMiniaturized", .{}))) {
+            send(void, surface.object, "deminiaturize:", .{nobody});
+        }
+        send(void, surface.object, "makeKeyAndOrderFront:", .{nobody});
+    }
+
+    /// Off the screen and out of the Dock, and still open. Before its first frame, that one does
+    /// not show it.
+    pub fn hide(surface: *Surface) void {
+        if (surface.is_away) return;
+        surface.is_shown = true;
+        surface.is_away = true;
+        const nobody: Id = null;
+        if (send(usize, surface.object, "styleMask", .{}) & style_full_screen != 0) {
+            // Otherwise its space would stay, black and empty. `left_full_screen` does the rest.
+            return send(void, surface.object, "toggleFullScreen:", .{nobody});
+        }
+        send(void, surface.object, "orderOut:", .{nobody});
+    }
+
+    fn left_full_screen(surface: *Surface) void {
+        if (surface.is_away) send(void, surface.object, "orderOut:", .{@as(Id, null)});
     }
 
     pub fn control(surface: *Surface, command: stdx.WindowCommand) void {
@@ -401,29 +426,8 @@ pub const Surface = struct {
             .app, .name => return send(void, surface.object, "setMiniwindowImage:", .{nobody}),
             .pixels => |pixels| pixels,
         };
-        const side: isize = pixels.side;
-        const kind = objc.class("NSBitmapImageRep");
-        const made = send(Id, kind, "alloc", .{});
-        const make = "initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:" ++
-            "samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:" ++
-            "bytesPerRow:bitsPerPixel:";
-        const no_planes: ?*anyopaque = null;
-        const not_multiplied: usize = 2;
-        const picture = send(Id, made, make, .{
-            no_planes,           side,                  side,
-            @as(isize, 8),       @as(isize, 4),         objc.bool_of(true),
-            objc.bool_of(false), NSDeviceRGBColorSpace, not_multiplied,
-            side * 4,            @as(isize, 32),
-        }) orelse return;
-        defer send(void, picture, "release", .{});
-        const bytes = send(?[*]u8, picture, "bitmapData", .{}) orelse return;
-        @memcpy(bytes[0..pixels.bytes.len], pixels.bytes);
-        const size: objc.Size = .{ .width = @floatFromInt(side), .height = @floatFromInt(side) };
-        const image = send(Id, send(Id, objc.class("NSImage"), "alloc", .{}), "initWithSize:", .{
-            size,
-        }) orelse return;
-        defer send(void, image, "release", .{});
-        send(void, image, "addRepresentation:", .{picture});
+        const image = image_of(pixels, @floatFromInt(pixels.side)) orelse return;
+        defer objc.release(image);
         send(void, surface.object, "setMiniwindowImage:", .{image});
     }
 
@@ -976,6 +980,11 @@ fn view_class() objc.Class {
         .{ .name = "windowShouldClose:", .types = "B@:@", .function = @ptrCast(&on_close) },
         .{ .name = "windowDidResize:", .types = on_event, .function = @ptrCast(&on_size) },
         .{ .name = "windowDidMove:", .types = on_event, .function = @ptrCast(&on_place) },
+        .{
+            .name = "windowDidExitFullScreen:",
+            .types = on_event,
+            .function = @ptrCast(&on_full_screen_left),
+        },
         .{ .name = "windowDidChangeScreen:", .types = on_event, .function = @ptrCast(&on_screen) },
         .{
             .name = "windowDidChangeOcclusionState:",
@@ -1244,6 +1253,10 @@ fn on_size(view: Id, _: Selector, _: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
     surface.popups.place_again(surface.popup_parent());
     if (surface.tell_geometry()) surface.owner.arrived();
+}
+
+fn on_full_screen_left(view: Id, _: Selector, _: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.left_full_screen();
 }
 
 /// The system moves the popups with it, and here they are kept on the screen.

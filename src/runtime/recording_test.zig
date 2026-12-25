@@ -36,6 +36,9 @@ const a_display = blk: {
     break :blk &written;
 };
 
+/// With a name, because what an action is comes from it.
+const Wanted = enum { show, quit };
+
 /// One of each thing that can be written.
 const everything = [_]platform.Event{
     .{ .geometry = geometry },
@@ -58,6 +61,12 @@ const everything = [_]platform.Event{
     .{ .desktop = .{ .screen = .{ .what = .shown, .video = 3, .width = 1920, .height = 1080 } } },
     .{ .desktop = .{ .screen = .{ .what = .ended, .video = 1 } } },
     .{ .desktop = .{ .notice = .{ .ticket = 7, .what = .pressed, .button = 2 } } },
+    .{ .desktop = .{ .tray = .choice(.of(Wanted.quit)) } },
+    .{ .desktop = .{ .global_shortcut = .{
+        .news = .of(.ready, .of(Wanted.show)),
+        .keys = "⌃⌥N",
+    } } },
+    .quit_requested,
     .{ .asked = .{
         .window = .of(1),
         .what = .select,
@@ -195,9 +204,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(11, version);
+    try expect_equal(12, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(14335508625333621405, digest);
+    try expect_equal(11754519692376005911, digest);
 }
 
 test "recording: the clipboard is left out" {

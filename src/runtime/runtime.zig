@@ -378,6 +378,8 @@ pub const App = struct {
             .name = &name_window,
             .set_menus = if (comptime @hasDecl(platform.Window, "set_menus")) &set_menus else null,
             .press_title_bar_twice = if (has_title_bars) &press_title_bar_twice else null,
+            .keep = if (comptime @hasDecl(platform.Window, "keep_window")) &keep_window else null,
+            .hide = if (comptime @hasDecl(platform.Window, "hide_window")) &hide_window else null,
             .hear = if (comptime @hasField(platform.Window, "hearing")) &hear else null,
             .ask = if (comptime @hasField(platform.Window, "hearing")) &ask else null,
             .title = std.mem.span(app.title),
@@ -466,6 +468,18 @@ pub const App = struct {
         if (comptime has_title_bars) app.window.press_title_bar_twice(which);
     }
 
+    fn keep_window(context: *anyopaque, which: WindowIndex) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        // It is about to end, and then whoever waits hears that instead.
+        if (app.loop.closing) return;
+        if (comptime @hasDecl(platform.Window, "keep_window")) app.window.keep_window(which);
+    }
+
+    fn hide_window(context: *anyopaque, which: WindowIndex) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (comptime @hasDecl(platform.Window, "hide_window")) app.window.hide_window(which);
+    }
+
     const has_title_bars = @hasDecl(platform.Window, "press_title_bar_twice");
 
     fn hear(context: *anyopaque, hearing: stdx.Hearing) void {
@@ -547,6 +561,7 @@ test {
     _ = @import("drawings_test.zig");
     _ = @import("kept_shapes.zig");
     _ = @import("drop_test.zig");
+    _ = @import("everywhere_test.zig");
     _ = @import("inside_test.zig");
     _ = @import("bars_test.zig");
     _ = @import("menus_test.zig");

@@ -90,8 +90,8 @@ pub const HeadlessWindow = struct {
         return window.start;
     }
 
-    /// Delivers the next moment of the script. After the last one it asks to close, so that a run
-    /// always ends.
+    /// Delivers the next moment of the script. After the last one it asks the app to quit, so that
+    /// a run ends also for an app that goes on without a window.
     pub fn wait(window: *HeadlessWindow, patience: Patience) !void {
         // Only what the app closed by itself. The script says the rest.
         if (patience.sources) |sources| {
@@ -119,7 +119,7 @@ pub const HeadlessWindow = struct {
             return window.queue.push(window.now_ns, .time_passed);
         }
         if (window.position == window.script.len) {
-            window.queue.push(window.now_ns, .close_requested);
+            window.queue.push(window.now_ns, .quit_requested);
             return;
         }
         for (window.script[window.position..]) |moment| {
@@ -209,7 +209,7 @@ test "headless: the script arrives in order and the run ends" {
     try std.testing.expectEqual(.frame_taken, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(7, queue.pop().?.time_ns);
     try window.wait(.{});
-    try std.testing.expectEqual(.close_requested, std.meta.activeTag(queue.pop().?.event));
+    try std.testing.expectEqual(.quit_requested, std.meta.activeTag(queue.pop().?.event));
 }
 
 test "headless: input arrives like the rest, several at once if the script says so" {

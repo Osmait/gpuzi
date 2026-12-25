@@ -26,6 +26,23 @@ pub const Action = struct {
     }
 };
 
+/// An action with half of its group, for news that are one number with the rest of what they say.
+/// Two enums of an app do not share it, unless somebody looks for the names that do.
+pub const ActionMark = packed struct(u48) {
+    value: u16,
+    group: u32,
+
+    pub fn of(action: Action) ActionMark {
+        return .{ .value = action.value, .group = @truncate(action.group) };
+    }
+
+    /// Null when it belongs to another enum.
+    pub fn as(mark: ActionMark, comptime Actions: type) ?Actions {
+        if (mark.group != @as(u32, @truncate(comptime group_of(Actions)))) return null;
+        return std.enums.fromInt(Actions, mark.value);
+    }
+};
+
 /// How many values an enum of actions may have. Whoever answers to some of them has one bit for
 /// each.
 pub const actions_max = 64;

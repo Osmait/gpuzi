@@ -624,20 +624,31 @@ pub const Texts = struct {
     }
 
     /// The rows from the first one, for who wants several of them: `row_at` goes through those
-    /// before it each time. The empty one below a break at the very end is not here.
+    /// before it each time. As there, below a break at the very end is a row with nothing yet.
     pub const RowRanges = struct {
         texts: *Texts,
         rows: Rows,
+        /// Of the text.
+        size: u32,
+        /// That row is the next one.
+        has_empty: bool = false,
 
         pub fn next(ranges: *RowRanges) ?Range {
+            if (ranges.has_empty) {
+                ranges.has_empty = false;
+                return .{ .start = ranges.size, .end = ranges.size };
+            }
             const row = ranges.rows.next() orelse return null;
             ranges.texts.rows_walked += 1;
-            return .{ .start = row.line.offset, .end = ranges.rows.lines.offset };
+            const end = ranges.rows.lines.offset;
+            ranges.has_empty = end == ranges.size and text.ends_with_break(row.line);
+            return .{ .start = row.line.offset, .end = end };
         }
     };
 
     pub fn row_ranges(texts: *Texts, slot: u32, box: scene.Rect) RowRanges {
-        return .{ .texts = texts, .rows = texts.rows_of(slot, box) };
+        const size = texts.entries[slot].fingerprint.size;
+        return .{ .texts = texts, .rows = texts.rows_of(slot, box), .size = size };
     }
 
     fn rows_of(texts: *const Texts, slot: u32, box: scene.Rect) Rows {

@@ -285,6 +285,8 @@ test "frame: what follows a group knows nothing of one in the view around" {
     content.views[0] = &.{ .{ .paint = &.{ .is_group = true } }, .{ .view = view_of(1) } };
     content.views[1] = &.{ .{}, follower };
     frame.set_root(view_of(0));
+    // Before the first frame nothing is there for the mouse.
+    try show(&frame, &content);
     // Over the group and not over the box, and then over both.
     for ([_]f32{ 50, 5 }, [_]scene.Color{ red, blue }) |x, color| {
         frame.hover(.{ .x = x, .y = 5 });

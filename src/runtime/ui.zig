@@ -21,6 +21,7 @@ const AppWindow = @import("app_window.zig").AppWindow;
 const Finger = @import("finger.zig").Finger;
 const HeldKeys = @import("held_keys.zig").HeldKeys;
 const Gesture = @import("gesture.zig").Gesture;
+const Everywhere = @import("everywhere.zig").Everywhere;
 const loop_zig = @import("loop.zig");
 const Room = @import("screen_reader.zig").Room;
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
@@ -100,6 +101,7 @@ pub const Ui = struct {
     colors_listener: ?core.HandlerOf(stdx.ColorScheme) = null,
     sleep_listener: ?core.HandlerOf(bool) = null,
     links_listener: ?core.Handler = null,
+    everywhere: Everywhere = .{},
     /// What the system shows of the app outside of its windows.
     menus: ?stdx.AppMenus = null,
     /// Somebody wrote since the pointer moved, and the app wants it out of the way.
@@ -525,6 +527,7 @@ pub const Ui = struct {
             .changed = &changed,
             .closed = &closed,
             .asks_to_close = &asks_to_close,
+            .asks_to_quit = &asks_to_quit,
             .windows = &take_opener,
             .speak = &speak,
             .asked = &do_asked,
@@ -561,6 +564,7 @@ pub const Ui = struct {
         ui.store.windows = .{ .context = ui, .do_now = &open_and_close_now };
         ui.window_at(.main).now.title = .of(opener.title);
         ui.show_menus();
+        ui.put_away_at_start();
         // A test that wants to be heard says where.
         if (ui.sources.voice) |*voice| {
             if (opener.is_on_desktop or voice.address != null) voice.start();
@@ -686,8 +690,32 @@ pub const Ui = struct {
                 const opener = ui.opener orelse continue;
                 opener.close(opener.context, window);
             },
+            .keep => |window| if (ui.opener) |opener| if (opener.keep) |keep| {
+                keep(opener.context, window);
+            },
+            .hide => |window| ui.put_away(window),
+            .raise => |window| if (ui.opener) |opener| {
+                const desktop = if (ui.sources.desktop) |*some| some else null;
+                const word = if (desktop) |some| some.take_token() else null;
+                opener.raise(opener.context, window, word orelse "");
+            },
             .command => |command| ui.control(command.window orelse ui.at, command.what),
         };
+    }
+
+    /// Where it cannot be done, the person still finds the window in the desktop.
+    fn put_away(ui: *Ui, window: WindowIndex) void {
+        const opener = ui.opener orelse return;
+        if (opener.hide) |hide| return hide(opener.context, window);
+        ui.control(window, .minimize);
+    }
+
+    /// One that the app wants hidden from the start never comes to the screen. The rest of what it
+    /// asked waits for the first turn, and there this is asked again, which changes nothing.
+    fn put_away_at_start(ui: *Ui) void {
+        for (ui.store.window_wishes[0..ui.store.window_wish_count]) |wish| {
+            if (wish == .hide) ui.put_away(wish.hide);
+        }
     }
 
     /// While a function of the app runs. The window that it answers for has to stay until it ends.
@@ -726,6 +754,14 @@ pub const Ui = struct {
     fn changed(context: *anyopaque) loop_zig.WindowSet {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         return ui.changed_windows;
+    }
+
+    /// As the next one, for the first window, when who asks wants all of the app to end.
+    fn asks_to_quit(context: *anyopaque) ?Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.store.is_quit_asked = true;
+        defer ui.store.is_quit_asked = false;
+        return asks_to_close(context, .main);
     }
 
     /// An app that is stopped cannot answer, and the window has to close all the same.
@@ -1152,6 +1188,9 @@ pub const Ui = struct {
             .tell_file = &tell_file,
             .show_notice = &show_notice,
             .close_notice = &close_notice,
+            .show_tray = &show_tray,
+            .hide_tray = &hide_tray,
+            .ask_global_shortcuts = &ask_global_shortcuts,
         };
         ui.store.measure = .{
             .context = ui,
@@ -1400,6 +1439,29 @@ pub const Ui = struct {
         ui.sources.desktop.?.close_notice(ticket);
     }
 
+    fn show_tray(
+        context: *anyopaque,
+        shown: stdx.Tray,
+        listener: core.HandlerOf(stdx.TrayNews),
+    ) error{TrayFull}!void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.everywhere.show_tray(&ui.sources, shown, listener);
+    }
+
+    fn hide_tray(context: *anyopaque) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.everywhere.hide_tray(&ui.sources);
+    }
+
+    fn ask_global_shortcuts(
+        context: *anyopaque,
+        asked: []const stdx.GlobalShortcut,
+        listener: core.HandlerOf(stdx.GlobalShortcutNews),
+    ) error{ShortcutsFull}!void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.everywhere.ask_global_shortcuts(&ui.sources, asked, listener);
+    }
+
     fn hear_desktop(context: *anyopaque, news: platform.DesktopNews) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         switch (news) {
@@ -1463,8 +1525,14 @@ pub const Ui = struct {
                 _ = ui.store.dispatch_told(listener.with(files.answer), files.paths);
             },
             .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
+            .tray, .global_shortcut => if (!ui.is_stopped()) ui.hear_everywhere(news),
         }
         return ui.look();
+    }
+
+    fn hear_everywhere(ui: *Ui, news: platform.DesktopNews) void {
+        ui.turn_to(ui.window_of_keys());
+        ui.everywhere.hear(&ui.store, news);
     }
 
     fn hear_secret(ui: *Ui, answer: stdx.SecretAnswer, told: []const u8) void {

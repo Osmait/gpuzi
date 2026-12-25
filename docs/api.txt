@@ -43,6 +43,10 @@ gpuzi.Context(T): struct, used through its functions
   fn give_focus(*Context(T), ElementId) void
   fn open_window(*Context(T), WindowIndex, anytype, WindowAsked) void
   fn close_window(*Context(T), WindowIndex) void
+  fn keep_window(*Context(T), WindowIndex) void
+  fn is_quit_asked(*const Context(T)) bool
+  fn hide_window(*Context(T), WindowIndex) void
+  fn raise_window(*Context(T), WindowIndex) void
   fn window_state(*const Context(T)) WindowState
   fn ask_window(*Context(T), WindowCommand) void
   fn ask_window_in(*Context(T), WindowIndex, WindowCommand) void
@@ -90,6 +94,9 @@ gpuzi.Context(T): struct, used through its functions
   fn preview_file(*Context(T), []const u8) void
   fn tell_document(*Context(T), []const u8) void
   fn show_notice(*Context(T), Notice, HandlerOf(NoticeNews)) u32
+  fn show_tray(*Context(T), Tray, HandlerOf(TrayNews)) error{TrayFull}!void
+  fn hide_tray(*Context(T)) void
+  fn ask_global_shortcuts(*Context(T), []const GlobalShortcut, HandlerOf(GlobalShortcutNews)) error{ShortcutsFull}!void
   fn close_notice(*Context(T), u32) void
   fn on(*const Context(T), @EnumLiteral()) anytype
   fn on_with(*const Context(T), @EnumLiteral(), anytype) Handler
@@ -155,6 +162,9 @@ gpuzi.Ui: struct, used through its functions
   fn load_pixels(*Ui, Pixels) error{ImagesFull,WrongSize}!Image
   fn show_video(*Ui, u2, ?VideoFrame) error{NoRoomForVideo,Unsupported,WrongVideoFrame}!void
   fn show_native_view(*Ui, u2, ?*anyopaque) void
+  fn show_tray(*Ui, Tray, HandlerOf(TrayNews)) error{TrayFull}!void
+  fn ask_global_shortcuts(*Ui, []const GlobalShortcut, HandlerOf(GlobalShortcutNews)) error{ShortcutsFull}!void
+  fn hide_window(*Ui, WindowIndex) void
   fn hear_closed(*Ui, WindowIndex, Handler) void
   fn hear_close(*Ui, WindowIndex, Handler) void
   fn listen(*Ui, ChannelIndex, HandlerOf(ChannelNews)) void
@@ -1341,6 +1351,44 @@ gpuzi.NoticeNews: struct
   button: u8
   unused: u16
 
+gpuzi.Tray: struct
+  title: []const u8
+  picture: WindowIcon.Pixels
+  is_symbol: bool
+  menu: []const AppMenuItem
+  click: Tray.Click
+
+gpuzi.TrayNews: struct
+  what: TrayNews.What
+  unused: u8
+  value: u16
+  group: u32
+  fn of(TrayNews.What) TrayNews
+  fn choice(Action) TrayNews
+  fn as(TrayNews, type) anytype
+
+gpuzi.TrayOptions: struct
+  entries_max: u16
+  text_bytes_max: u32
+  side_max: u16
+
+gpuzi.GlobalShortcut: struct
+  action: Action
+  name: []const u8
+  description: []const u8
+  stroke: Stroke
+  const name_max
+  const count_max
+  fn of([]const u8, anytype, []const u8) GlobalShortcut
+
+gpuzi.GlobalShortcutNews: struct
+  what: GlobalShortcutNews.What
+  unused: u8
+  value: u16
+  group: u32
+  fn of(GlobalShortcutNews.What, Action) GlobalShortcutNews
+  fn as(GlobalShortcutNews, type) anytype
+
 gpuzi.PasteAnswer: enum
   .pasted
   .nothing
@@ -1583,6 +1631,8 @@ gpuzi.testing.HeadlessApp: struct, used through its functions
   fn copied(*const testing.HeadlessApp) []const u8
   fn run(*testing.HeadlessApp, low.View, []const testing.Moment) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
   fn replay(*testing.HeadlessApp, low.View, testing.Loaded) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn tray(*const testing.HeadlessApp) ?Tray
+  fn global_shortcuts(*const testing.HeadlessApp) []const GlobalShortcut
   fn shown(*const testing.HeadlessApp) []const testing.Primitive
   fn shown_in(*const testing.HeadlessApp, WindowIndex) []const testing.Primitive
 
@@ -1620,6 +1670,7 @@ gpuzi.testing.Event: union
   geometry: testing.Geometry
   frame_taken: void
   close_requested: void
+  quit_requested: void
   popups_changed: void
   clipboard: low.ClipboardAnswer
   drop: low.DropNews
@@ -1729,6 +1780,8 @@ gpuzi.testing.DesktopNews: union
   screen: ScreenNews
   menu: Action
   links: []const u8
+  tray: TrayNews
+  global_shortcut: UNNAMED global_shortcuts.ShortcutBooks.News
 
 gpuzi.testing.Asked: struct
   window: WindowIndex
@@ -1810,6 +1863,7 @@ gpuzi.low.View: struct
   changed: ?*const fn (*anyopaque) u16
   closed: ?*const fn (*anyopaque, WindowIndex) low.Reaction
   asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?low.Reaction
+  asks_to_quit: ?*const fn (*anyopaque) ?low.Reaction
   runs: ?*const fn (*anyopaque, bool) void
   is_in_window: ?*const fn (*anyopaque) bool
   windows: ?*const fn (*anyopaque, low.Opener) void
@@ -2121,6 +2175,7 @@ gpuzi.AppMenuItem.action: struct
   title: [:0]const u8
   action: Action
   is_checked: bool
+  is_disabled: bool
 
 gpuzi.AppMenuItem.system: struct
   title: [:0]const u8
@@ -2514,6 +2569,22 @@ gpuzi.NoticeNews.what: enum
   .pressed
   .closed
 
+gpuzi.Tray.Click: enum
+  .opens_menu
+  .is_told
+
+gpuzi.TrayNews.What: enum
+  .shown
+  .missing
+  .pressed
+  .chosen
+
+gpuzi.GlobalShortcutNews.What: enum
+  .ready
+  .refused
+  .missing
+  .pressed
+
 gpuzi.Access.Value: struct
   now: f32
   min: f32
@@ -2637,6 +2708,8 @@ gpuzi.low.Sources.DesktopOptions: struct
   name: []const u8
   id: []const u8
   hears_power: bool
+  tray: ?TrayOptions
+  global_shortcuts: u8
 
 gpuzi.low.Sources.VoiceOptions: struct
   name: []const u8

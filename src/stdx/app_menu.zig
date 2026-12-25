@@ -17,7 +17,13 @@ pub const AppMenuItem = union(enum) {
     menu: AppMenu,
     /// Gray while nobody answers it, and done as if its shortcut was pressed. The shortcut is
     /// written beside it.
-    action: struct { title: [:0]const u8, action: Action, is_checked: bool = false },
+    action: struct {
+        title: [:0]const u8,
+        action: Action,
+        is_checked: bool = false,
+        /// Gray, whoever answers it. In the menu of a `Tray` nothing else makes it so.
+        is_disabled: bool = false,
+    },
     /// The system does it.
     system: struct { title: [:0]const u8, does: SystemItem },
 

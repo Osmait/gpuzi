@@ -118,6 +118,9 @@ pub const View = struct {
     /// Called before any window closes because the user asked, the first one too. Null when nobody
     /// has something to say about it, and then it closes. Else it stays until the app closes it.
     asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?Reaction = null,
+    /// The same when who asks wants all of the app to end. Null for what `asks_to_close` says of
+    /// the first window.
+    asks_to_quit: ?*const fn (*anyopaque) ?Reaction = null,
     /// Told when an app starts to run with it, and when that ends.
     runs: ?*const fn (*anyopaque, is_running: bool) void = null,
     /// Whether an app runs with it now. Then it cannot be painted into an image too, which would
@@ -160,6 +163,12 @@ pub const Opener = struct {
     /// A double press in the title bar of a window, where the person chooses what it does. Null
     /// where it maximizes the window, or gives it its size back.
     press_title_bar_twice: ?*const fn (*anyopaque, WindowIndex) void = null,
+    /// The app heard that somebody wants a window closed, and it stays. Null where nobody waits to
+    /// hear it.
+    keep: ?*const fn (*anyopaque, WindowIndex) void = null,
+    /// Off the screen without closing it, until `raise`. Also one that was not shown yet. Null
+    /// where it cannot be done.
+    hide: ?*const fn (*anyopaque, WindowIndex) void = null,
     /// Where a screen reader asks the windows and not a bus. Null elsewhere.
     hear: ?*const fn (*anyopaque, stdx.Hearing) void = null,
     /// What one asked for goes in the queue, as if it came from the desktop.
@@ -545,12 +554,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     part.target.taken();
                     if (!part.pending_is_lost) _ = loop.tell(view, window, .taken);
                 },
-                .close_requested => {
+                .close_requested, .quit_requested => {
                     if (loop.part_of(window) == null) return;
-                    if (view.asks_to_close) |ask| if (ask(view.context, window)) |reaction| {
+                    if (ask_to_close(view, entry)) |reaction| {
                         _ = loop.react_now(view, reaction);
                         return;
-                    };
+                    }
                     if (window == .main) {
                         loop.closing = true;
                         return;
@@ -595,6 +604,15 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 },
                 .time_passed => {},
             }
+        }
+
+        /// Null when it closes.
+        fn ask_to_close(view: View, entry: platform.Entry) ?Reaction {
+            if (entry.event == .quit_requested) if (view.asks_to_quit) |ask| {
+                return ask(view.context);
+            };
+            const ask = view.asks_to_close orelse return null;
+            return ask(view.context, entry.window);
         }
 
         fn pass_timers(loop: *Self, view: View, timers: Timers, time_ns: u64) void {

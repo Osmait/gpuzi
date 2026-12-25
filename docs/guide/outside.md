@@ -1,7 +1,7 @@
 # Time, threads and the desktop
 
-The programs of this page are [work.zig](../../examples/guide/work.zig) and
-[files.zig](../../examples/guide/files.zig).
+The programs of this page are [work.zig](../../examples/guide/work.zig),
+[files.zig](../../examples/guide/files.zig) and [tray.zig](../../examples/guide/tray.zig).
 
 ## Timers
 
@@ -278,6 +278,112 @@ transparency of the background does not count, so an app says one from the start
 `WindowAsked.backdrop` is for the other windows. Their `display`, and `App.Options.display` for the first one,
 say the screen, with the number that `context.display` takes. `.display` is a command too. On Linux the
 desktop places the windows, and the number only counts for one that takes the whole screen.
+
+## An app that goes on without a window
+
+An app that has something to do while nobody looks at it puts its icon in the tray: the corner of a Linux
+desktop, and the end of the bar of menus of a Mac. It also may hear a few keys while any other app has the focus.
+Both have their room from the start:
+
+<!-- from examples/guide/tray.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{
+    .entities = &.{.of(Page, 1)},
+    .sources = .{
+        .desktop = .{
+            .name = "Clock",
+            .id = "org.example.clock",
+            // The usual room for an icon with its menu, and one shortcut.
+            .tray = .{},
+            .global_shortcuts = 1,
+        },
+    },
+};
+```
+
+Ask for them before the app runs with `Ui.show_tray` and `Ui.ask_global_shortcuts`, and from a view with the same
+names in `context`:
+
+<!-- from examples/guide/tray.zig -->
+```zig
+fn start(ui: *gpuzi.Ui) !void {
+    const page = try ui.create(Page, .{});
+    ui.show(page);
+    ui.hear_close(.main, page.on(.close_asked));
+    try ui.show_tray(tray_with(&menu_with(false)), page.on(.hear_tray));
+    try ui.ask_global_shortcuts(&.{
+        .of("Show the clock", Global.show, "ctrl+alt+k"),
+    }, page.on(.hear_shortcut));
+}
+```
+
+The picture of the icon is some pixels: 36 on each side are the exact ones for most Macs. With `is_symbol` a Mac only
+takes its shape, and paints it as the rest of the bar. The menu has the same items as the menus of a Mac, but who
+showed the tray hears what is chosen in it, because there may be no window to answer:
+
+<!-- from examples/guide/tray.zig -->
+```zig
+pub fn hear_tray(page: *Page, context: *Context, news: gpuzi.TrayNews) void {
+    switch (news.what) {
+        .shown => page.state.has_tray = true,
+        .missing => {
+            page.state.has_tray = false;
+            // Without its icon nobody could find the app again.
+            context.raise_window(.main);
+        },
+        .pressed => context.raise_window(.main),
+        .chosen => page.choose(context, news.as(Entry).?),
+    }
+}
+```
+
+To put a mark in the menu, or to change the picture, show it again. A click opens the menu. With
+`.click = .is_told` the app hears `.pressed` instead, and the other button opens the menu.
+
+**The window does not close: it hides.** `context.hide_window(.main)` takes it off the screen, and
+`context.raise_window(.main)` brings it back in front of the others. Closing the first window ends the app, as always.
+Hide it only after `.shown`, and always give a way to end:
+
+<!-- from examples/guide/tray.zig -->
+```zig
+pub fn close_asked(page: *Page, context: *Context) void {
+    const goes_on = page.state.has_tray and !context.is_quit_asked();
+    if (goes_on) context.hide_window(.main) else context.close_window(.main);
+}
+```
+
+`context.is_quit_asked()` is true when it is not about the window but about the app: the Quit of the Dock and of the
+menus of a Mac, and the end of the session. An app that hides then would stop the person from ending their session.
+`ui.hide_window(.main)`, before the app runs, is for one that starts without a window.
+
+A shortcut has a name, which is the one of its value in the enum, a description that the person may read, and the keys
+that the app would like. The person may choose others, so show the ones that come with `.ready`:
+
+<!-- from examples/guide/tray.zig -->
+```zig
+pub fn hear_shortcut(page: *Page, context: *Context, news: gpuzi.GlobalShortcutNews) void {
+    switch (news.what) {
+        .ready => page.keep_keys(context.told()),
+        .refused, .missing => page.keep_keys(""),
+        .pressed => context.raise_window(.main),
+    }
+    context.notify();
+}
+```
+
+`ask_global_shortcuts` takes all of them at once, instead of the ones of before. With an empty list they are let go.
+
+Where it does not work, the app hears it and goes on:
+
+| | On a Mac | On Linux |
+|---|---|---|
+| The tray | Always there. When the bar is full the system hides icons, and tells nobody | Not done yet: `.missing` |
+| Global shortcuts | `.refused` when the system uses the keys, when another app has them for itself alone, when the keyboard cannot write them, and when nothing is held with a key other than F1 to F12. If another app shares them, both hear them, and nobody says so | Not done yet: `.missing` |
+| `hide_window` | Always. Opening the app again shows it | Not done yet: it is minimized |
+| `is_quit_asked` | Always | Always false, so put a Quit in the menu |
+
+In a test, `person.app.tray()` and `person.app.global_shortcuts()` have what the app asked for,
+`person.app.hidden_windows` which windows are hidden, and `person.hears` says what the desktop does.
 
 ## What only a Mac has
 

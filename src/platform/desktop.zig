@@ -6,6 +6,8 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const EventQueue = @import("event.zig").EventQueue;
+const ShortcutBooks = @import("global_shortcuts.zig").ShortcutBooks;
+const TrayBooks = @import("tray.zig").TrayBooks;
 const Head = @import("bus/envelope.zig").Head;
 const Instance = @import("instance.zig").Instance;
 const Message = @import("bus/envelope.zig").Message;
@@ -77,6 +79,11 @@ pub const DesktopNews = union(enum(u8)) {
     menu: stdx.Action,
     /// Links and files that the system gives the app to open. Each one ends with a zero.
     links: []const u8,
+    /// Whether the icon of the app is in the tray, or what the person did there.
+    tray: stdx.TrayNews,
+    /// What became of a shortcut that the app wants to hear in any app, or that somebody pressed
+    /// it. The keys are as the desktop writes them, and only when it is ready.
+    global_shortcut: ShortcutBooks.News,
 };
 
 /// Nobody reads letters of other sizes than these, and a desktop that says one is wrong.
@@ -128,6 +135,9 @@ pub const Desktop = struct {
     /// What the compositor wants to hear to raise a window for the notice that was pressed last.
     token_bytes: [256]u8 = undefined,
     token_size: u16 = 0,
+    /// Null when the app said at the start that it has none.
+    tray: ?TrayBooks = null,
+    shortcuts: ShortcutBooks,
 
     pub const Options = struct {
         /// For people.
@@ -143,6 +153,9 @@ pub const Desktop = struct {
         hears_power: bool = false,
         /// Null for the bus of the system.
         system_address: ?[]const u8 = null,
+        /// Null for an app without an icon in the tray.
+        tray: ?stdx.TrayOptions = null,
+        global_shortcuts: u8 = 0,
     };
 
     /// The two ways to ask the portal for a setting. Those before 1.17.1 only have `Read`, which
@@ -186,10 +199,13 @@ pub const Desktop = struct {
         }
         var instance: Instance = try .init(allocator, is_real);
         errdefer instance.deinit(allocator);
-        const power: ?Power = if (is_real and options.hears_power)
+        var power: ?Power = if (is_real and options.hears_power)
             try .init(allocator, options.system_address)
         else
             null;
+        errdefer if (power) |*some| some.deinit(allocator);
+        var tray: ?TrayBooks = if (options.tray) |room| try .init(allocator, room) else null;
+        errdefer if (tray) |*some| some.deinit(allocator);
         var desktop: Desktop = .{
             .bus = bus,
             .name = options.name,
@@ -198,6 +214,8 @@ pub const Desktop = struct {
             .dialogs = dialogs,
             .instance = instance,
             .power = power,
+            .tray = tray,
+            .shortcuts = try .init(allocator, options.global_shortcuts),
         };
         if (!options.is_scripted) desktop.connect(options.address);
         return desktop;
@@ -208,6 +226,8 @@ pub const Desktop = struct {
         for (&desktop.screens) |*screen| screen.deinit();
         if (desktop.power) |*power| power.deinit(allocator);
         desktop.instance.deinit(allocator);
+        if (desktop.tray) |*tray| tray.deinit(allocator);
+        desktop.shortcuts.deinit(allocator);
         desktop.bus.deinit(allocator);
         desktop.* = undefined;
     }
@@ -871,6 +891,41 @@ pub const Desktop = struct {
         desktop.secrets.close();
     }
 
+    /// Whether the app said at the start that it may have an icon there.
+    pub fn has_tray(desktop: *const Desktop) bool {
+        return desktop.tray != null;
+    }
+
+    /// What the app shows there now.
+    pub fn shown_tray(desktop: *const Desktop) ?stdx.Tray {
+        const books = &(desktop.tray orelse return null);
+        return books.shown;
+    }
+
+    /// The icon of the app in the tray as it is from now on, or null for none. What does not fit
+    /// changes nothing. The app hears whether there is a tray, which a script says.
+    pub fn show_tray(desktop: *Desktop, tray: ?stdx.Tray) error{TrayFull}!void {
+        const books = &desktop.tray.?;
+        try books.fill(tray);
+        // Nobody asks this desktop yet, so it is as one that has none.
+        if (tray != null and !desktop.is_scripted) books.say_place(false);
+    }
+
+    pub fn asked_shortcuts(desktop: *const Desktop) []const stdx.GlobalShortcut {
+        return desktop.shortcuts.asked();
+    }
+
+    /// The shortcuts that the app wants to hear in any app, instead of the ones of before. It hears
+    /// what became of each one, which a script says.
+    pub fn ask_global_shortcuts(
+        desktop: *Desktop,
+        asked: []const stdx.GlobalShortcut,
+    ) error{ShortcutsFull}!void {
+        try desktop.shortcuts.fill(asked);
+        // The same as with the tray.
+        if (!desktop.is_scripted) desktop.shortcuts.answer_all(.missing);
+    }
+
     fn give_up_dialogs(desktop: *Desktop) void {
         desktop.dialogs_unwanted = @splat(0);
         for (&desktop.dialogs) |*dialog| {
@@ -961,6 +1016,8 @@ pub const Desktop = struct {
             };
         }
         if (desktop.instance.news()) |links| return .{ .links = links };
+        if (desktop.tray) |*tray| if (tray.next()) |news| return .{ .tray = news };
+        if (desktop.shortcuts.next()) |news| return .{ .global_shortcut = news };
         // The last ones, because they never end.
         for (&desktop.screens, 0..) |*screen, index| {
             const video: u8 = @intCast(index);
@@ -1015,6 +1072,11 @@ pub const Desktop = struct {
             .keyboard_layout, .menu => {},
             // On a Mac they come from the window, and then there are none here.
             .links => |links| desktop.instance.hears(links),
+            .tray => |tray| {
+                const books = if (desktop.tray) |*some| some else return false;
+                return books.hears(tray, desktop.is_scripted);
+            },
+            .global_shortcut => |said| return desktop.shortcuts.hears(said, desktop.is_scripted),
             .display => |display| return display.number < stdx.displays_max,
             .screen => |screen_news| {
                 if (screen_news.video >= stdx.videos_max) return false;
@@ -1072,6 +1134,43 @@ pub fn clean(
         size += @intCast(written.len);
     }
     return room[0..size];
+}
+
+test "desktop: one that has no tray nor shortcuts says so, once for each thing" {
+    const allocator = std.testing.allocator;
+    var desktop: Desktop = try .init(allocator, .{
+        .name = "test",
+        .tray = .{},
+        .global_shortcuts = 2,
+    });
+    defer desktop.deinit(allocator);
+    try desktop.show_tray(.{
+        .title = "Notes",
+        .picture = .{ .side = 1, .bytes = &.{ 0, 0, 0, 255 } },
+    });
+    const Global = enum { show, pause };
+    try desktop.ask_global_shortcuts(&.{
+        .of("Show", Global.show, "ctrl+alt+n"),
+        .of("Pause", Global.pause, "ctrl+alt+p"),
+    });
+    var tray_count: u32 = 0;
+    var shortcut_count: u32 = 0;
+    while (desktop.next_news()) |news| {
+        try std.testing.expect(desktop.hears(news));
+        switch (news) {
+            .tray => |tray| {
+                try std.testing.expectEqual(.missing, tray.what);
+                tray_count += 1;
+            },
+            .global_shortcut => |said| {
+                try std.testing.expectEqual(.missing, said.news.what);
+                shortcut_count += 1;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expectEqual(1, tray_count);
+    try std.testing.expectEqual(2, shortcut_count);
 }
 
 test "desktop: a text that is none, and one that is too long" {

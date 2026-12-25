@@ -62,6 +62,8 @@ pub fn build(b: *std.Build) void {
         harness.add_mac_check("dialog", dialog, "two dialogs that close by themselves");
         const title_bar = b.path("tests/macos/title_bar_check.zig");
         harness.add_mac_check("title-bar", title_bar, "a title bar of the app");
+        const tray = b.path("tests/macos/tray_check.zig");
+        harness.add_mac_check("tray", tray, "an icon in the bar and a shortcut of any app");
     }
     harness.add_images();
     harness.add_animation();
@@ -288,6 +290,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .name = "once",
         .file = "once.zig",
         .help = "Open an app that runs only once, of the guide",
+    },
+    .{
+        .name = "tray",
+        .file = "tray.zig",
+        .help = "Open a clock that goes on in the tray without a window, of the guide",
     },
     .{
         .name = "stage",
@@ -669,8 +676,9 @@ fn add_platform_imports(
     target: std.Build.ResolvedTarget,
 ) void {
     if (is_macos(target)) {
+        // Carbon is for the shortcuts that are heard in any app.
         const names = [_][]const u8{
-            "AppKit", "CoreText", "QuartzCore", "Security", "UserNotifications",
+            "AppKit", "Carbon", "CoreText", "QuartzCore", "Security", "UserNotifications",
         };
         return add_frameworks(module, &names);
     }
@@ -1071,7 +1079,7 @@ const Harness = struct {
             .optimize = .debug,
             .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
         });
-        for ([_][]const u8{ "dialog", "popup", "text", "title_bar", "window" }) |name| {
+        for ([_][]const u8{ "dialog", "popup", "text", "title_bar", "tray", "window" }) |name| {
             const program = b.addExecutable(.{
                 .name = b.fmt("mac-{s}-check", .{name}),
                 .root_module = b.createModule(.{

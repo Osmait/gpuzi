@@ -97,6 +97,32 @@ pub const Ui = struct {
         ui.inner.show_native_view(index, object);
     }
 
+    /// The icon of the app in the tray, from before it runs. A view does it, and changes it, with
+    /// `Context.show_tray`, which says the rest.
+    pub fn show_tray(
+        ui: *Ui,
+        tray: stdx.Tray,
+        handler: core.HandlerOf(stdx.TrayNews),
+    ) error{TrayFull}!void {
+        return ui.inner.everywhere.show_tray(&ui.inner.sources, tray, handler);
+    }
+
+    /// The shortcuts that the app hears while any other has the focus, from before it runs. A view
+    /// does it with `Context.ask_global_shortcuts`, which says the rest.
+    pub fn ask_global_shortcuts(
+        ui: *Ui,
+        asked: []const stdx.GlobalShortcut,
+        handler: core.HandlerOf(stdx.GlobalShortcutNews),
+    ) error{ShortcutsFull}!void {
+        return ui.inner.everywhere.ask_global_shortcuts(&ui.inner.sources, asked, handler);
+    }
+
+    /// Takes a window off the screen, as `Context.hide_window`. Before the app runs it is how it
+    /// starts without one.
+    pub fn hide_window(ui: *Ui, window: WindowIndex) void {
+        ui.inner.store.wish_window(.{ .hide = window });
+    }
+
     /// `handler` hears that the user closed this window, or that it could not open. It is not the
     /// first one, whose closing ends the app.
     pub fn hear_closed(ui: *Ui, window: WindowIndex, handler: core.Handler) void {

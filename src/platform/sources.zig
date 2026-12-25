@@ -5,6 +5,7 @@ const Channels = @import("channels.zig").Channels;
 const Desktop = system.Desktop;
 const EventQueue = @import("event.zig").EventQueue;
 const PollList = @import("poll_list.zig").PollList;
+const stdx = @import("stdx");
 const Wanted = @import("event.zig").Wanted;
 const Voice = @import("voice.zig").Voice;
 const WallClock = system.WallClock;
@@ -48,6 +49,10 @@ pub const Sources = struct {
         /// To hear when the computer sleeps and wakes up, how hot it is, and whether it saves
         /// energy. On Linux that is one more connection.
         hears_power: bool = false,
+        /// The room for `Context.show_tray`. Null for an app without an icon in the tray.
+        tray: ?stdx.TrayOptions = null,
+        /// How many `Context.ask_global_shortcuts` may ask for, up to 64.
+        global_shortcuts: u8 = 0,
     };
 
     pub const VoiceOptions = struct {
@@ -81,6 +86,8 @@ pub const Sources = struct {
             .address = options.linux.session_bus,
             .hears_power = wanted_desktop.hears_power,
             .system_address = options.linux.system_bus,
+            .tray = wanted_desktop.tray,
+            .global_shortcuts = wanted_desktop.global_shortcuts,
         }) else null;
         errdefer if (desktop) |*some| some.deinit(allocator);
         var voice: ?Voice = null;
