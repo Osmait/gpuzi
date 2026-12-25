@@ -210,7 +210,7 @@ pub const Desktop = struct {
     const Shown = struct {
         /// Zero when nobody uses this one. The oldest one gives its place, and these go first.
         ticket: u32 = 0,
-        state: State = .{ .closed = null },
+        state: State = .closed,
         /// The app hears it before it hears that the notice closed, so it outlives what is shown.
         pressed: ?struct { is_button: bool, button: u8 = 0 } = null,
 
@@ -222,25 +222,15 @@ pub const Desktop = struct {
             shown: Id,
             /// A script shows it, or a Mac, which knows it by its ticket.
             elsewhere,
-            /// What the desktop called it, if it said so.
-            closed: ?Id,
+            /// It has no name any more: another program that shows notices may give it to its own.
+            closed,
         };
 
         /// What the desktop calls it. The app has a ticket, which is another number.
         const Id = enum(u32) { _ };
 
-        fn desktop_id(shown: *const Shown) ?Id {
-            return switch (shown.state) {
-                .asked, .unwanted, .elsewhere => null,
-                .shown => |id| id,
-                .closed => |id| id,
-            };
-        }
-
         pub fn close(shown: *Shown) void {
-            // Read before, because writing a union changes first which one it is.
-            const id = shown.desktop_id();
-            shown.state = .{ .closed = id };
+            shown.state = .closed;
         }
     };
 
@@ -633,7 +623,8 @@ pub const Desktop = struct {
             const serial = shown.state.asked;
             shown.state = .{ .unwanted = serial };
         }
-        const id = shown.desktop_id() orelse return;
+        if (shown.state != .shown) return;
+        const id = shown.state.shown;
         var draft = desktop.bus.start(.{
             .kind = .call,
             .wants_no_reply = true,

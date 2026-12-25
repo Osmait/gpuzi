@@ -32,6 +32,9 @@ const secret_place = "https://example.org";
 const portal_name = "org.freedesktop.portal.Desktop";
 const notifier_name = "org.freedesktop.Notifications";
 
+/// Whether the app takes its last notice away when one closes.
+var tidies = false;
+
 /// What the view read the last time that it was described.
 var seen: struct { text_scale: f32 = 0, buttons: gpuzi.TitleButtons = .{}, saves: bool = false } =
     .{};
@@ -156,7 +159,8 @@ const Asker = struct {
         }
     }
 
-    pub fn noticed(asker: *Asker, _: *Context, news: gpuzi.NoticeNews) void {
+    pub fn noticed(asker: *Asker, context: *Context, news: gpuzi.NoticeNews) void {
+        if (tidies and news.what == .closed) context.close_notice(asker.state.ticket);
         const state = &asker.state;
         state.news[state.news_count % state.news.len] = news;
         state.news_count += 1;
@@ -876,6 +880,29 @@ fn nobody_shows(case: *Case, count: u32) !void {
     try expect(case.stage.state().news_count == count + 2, "both close");
 }
 
+/// The app takes away one that closed too, before it heard so. Who shows them now is another
+/// program, and its notice with that number is of somebody else.
+fn closes_too_late(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    try case.click(.notice);
+    desk.start_owner(notifier_name, Desk.portal_sender);
+    desk.show_notice(70);
+    try case.hear();
+    try case.click(.notice);
+    desk.show_notice(71);
+    try case.hear();
+    tidies = true;
+    defer tidies = false;
+    desk.change_owner(notifier_name, ":1.3");
+    try case.hear();
+    try case.stage.run(&.{.pointer_left});
+    try expect(case.stage.state().news_count == 2, "both close");
+    try expect(desk.closed_id == 0, "and nobody is asked to close them");
+}
+
 const seeds = 200;
 const steps = 40;
 
@@ -1106,6 +1133,7 @@ pub fn main(init: std.process.Init) !void {
     try dialogs_given_up(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try notices(gpa);
+    try closes_too_late(gpa);
     std.debug.print("portals: notices are shown, pressed, taken away and closed\n", .{});
     try screens.check(gpa);
     std.debug.print("portals: a screen is chosen, seen, refused and ended\n", .{});
