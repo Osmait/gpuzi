@@ -1315,6 +1315,7 @@ test {
     _ = @import("ico.zig");
     _ = @import("pnm.zig");
     _ = @import("tiff.zig");
+    _ = @import("webp_lossy.zig");
     _ = @import("samples.zig");
     _ = @import("photo_target.zig");
     _ = @import("webp.zig");
