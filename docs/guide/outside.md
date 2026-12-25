@@ -319,14 +319,21 @@ fn start(ui: *gpuzi.Ui) !void {
 `Ui.hear_links` is for what the system gives the app to open: its own links, and files that are opened with it.
 Which links are its own is said in the `Info.plist` of the bundle. On Linux they come with the arguments.
 
+A file is a link too, which starts with `file://` and has some bytes written as `%XX`: `my notes.txt` is
+`file:///Users/ana/my%20notes.txt`. Undo that before you use it as a path. What `told_paths` gives, after a dialog
+or a drop, is a path already.
+
 <!-- from examples/guide/mac.zig -->
 ```zig
     /// A link of the app, or a file that was let go over its icon, as `file://`.
     pub fn take_links(page: *Page, context: *Context) void {
         var links = context.told_links();
         while (links.next()) |link| {
-            const path = std.mem.cutPrefix(u8, link, "file://") orelse continue;
-            page.show(context, path);
+            const written = std.mem.cutPrefix(u8, link, "file://") orelse continue;
+            // A link writes a space as `%20`, and an ñ as `%C3%B1`.
+            var room: [3 * 512]u8 = undefined;
+            if (written.len > room.len) continue;
+            page.show(context, std.Uri.percentDecodeBackwards(&room, written));
         }
     }
 ```
