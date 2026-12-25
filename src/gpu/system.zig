@@ -46,6 +46,7 @@ test {
         _ = @import("metal/offscreen.zig");
         _ = @import("metal/popups.zig");
         _ = @import("metal/renderer.zig");
+        _ = @import("metal/popup_test.zig");
         _ = @import("metal/video_test.zig");
         _ = @import("metal/video_textures.zig");
         _ = @import("metal/window.zig");

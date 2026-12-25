@@ -35,8 +35,9 @@ pub const Popup = struct {
         const pool: objc.Pool = .start();
         defer pool.end();
         const layer: Id = @ptrCast(content.surface);
-        // Each popup that opens brings a new layer, perhaps where the last one was in memory.
-        const is_new = send(Id, layer, "device", .{}) == null;
+        // Each popup that opens brings a new layer, perhaps where the last one was in memory. And
+        // one that is open has the device that was there before, when that one was lost.
+        const is_new = send(Id, layer, "device", .{}) != device.handle;
         if (is_new) prepare_layer(layer, device, colors);
         if (is_new or popup.size.width != content.size.width or
             popup.size.height != content.size.height)
