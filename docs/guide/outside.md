@@ -377,9 +377,9 @@ Where it does not work, the app hears it and goes on:
 
 | | On a Mac | On Linux |
 |---|---|---|
-| The tray | Always there. When the bar is full the system hides icons, and tells nobody | Not done yet: `.missing` |
-| Global shortcuts | `.refused` when the system uses the keys, when another app has them for itself alone, when the keyboard cannot write them, and when nothing is held with a key other than F1 to F12. If another app shares them, both hear them, and nobody says so | Not done yet: `.missing` |
-| `hide_window` | Always. Opening the app again shows it | Not done yet: it is minimized |
+| The tray | Always there. When the bar is full the system hides icons, and tells nobody | `.missing` where no bar shows icons, as in GNOME without its extension, and `.shown` when one starts later |
+| Global shortcuts | `.refused` when the system uses the keys, when another app has them for itself alone, when the keyboard cannot write them, and when nothing is held with a key other than F1 to F12. If another app shares them, both hear them, and nobody says so | The portal of the desktop asks the person, and what they chose comes with `.ready`. `.refused` when they say no, `.missing` where the portal does not have them. In Hyprland no key is bound by itself: the person writes one in its settings, and `.ready` comes without keys |
+| `hide_window` | Always. Opening the app again shows it | Always, also a bar of the desktop. When it comes back the desktop places it as a new one |
 | `is_quit_asked` | Always | Always false, so put a Quit in the menu |
 
 In a test, `person.app.tray()` and `person.app.global_shortcuts()` have what the app asked for,

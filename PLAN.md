@@ -523,6 +523,8 @@ And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and o
 - **The screen of others [W11].** The person chooses a screen or a window of another program in the dialog of the
   desktop, and an element shows it as a video (ADR 0133).
 - **X11 [W12]**, where there is no Wayland. It is being tried, as macOS is (ADR 0134).
+- **An app without a window [W13]**, with its icon in the tray and keys that it hears in any app (ADR 0139). It may
+  ask to be one process, and then the first one gets what the others were given (ADR 0138).
 
 ### After 1.0
 

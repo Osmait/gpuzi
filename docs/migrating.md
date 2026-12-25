@@ -13,15 +13,23 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   [ADR 0127](adr/0127-the-icon-and-the-pace-of-a-window.md),
   [ADR 0128](adr/0128-the-screen-and-the-backdrop-of-a-window.md)).
 - `testing.Input` has `.pushed` too. A recording made with 0.7.0 is not read any more, because the format has
-  another version ([ADR 0129](adr/0129-how-hard-a-trackpad-is-pressed.md)).
+  another version ([ADR 0129](adr/0129-how-hard-a-trackpad-is-pressed.md),
+  [ADR 0139](adr/0139-an-app-without-a-window.md)).
 - An app reads BMP, TIFF, ICO, CUR, PBM, PGM, PPM and PAM files too, which were `error.NotAnImage`, and
   `photo.Header.kind` names them ([ADR 0125](adr/0125-more-kinds-of-images.md)).
 - `low.PrimitiveKind` has `.pattern` and `.video`, which a `switch` without `else` has to name
   ([ADR 0126](adr/0126-springs-patterns-and-poses.md), [ADR 0130](adr/0130-videos.md)).
 - `Ui.Options` and `low.View` have `colors`. An app that says nothing about them is painted as before
   ([ADR 0132](adr/0132-colors-of-display-p3.md)).
-- `low.DesktopNews` has `.screen`, which a `switch` without `else` has to name
-  ([ADR 0133](adr/0133-the-screen-of-others.md)).
+- `low.DesktopNews` has `.screen`, `.tray` and `.global_shortcut`, which a `switch` without `else` has to name
+  ([ADR 0133](adr/0133-the-screen-of-others.md), [ADR 0139](adr/0139-an-app-without-a-window.md)).
+- A link, a change between light and dark, and that the computer sleeps are heard in the window with the focus.
+  Before, it was the one with the last input. The same is so for a timer, a channel and the time of day:
+  `ask_window` there is for the window with the focus. To ask another one, use `ask_window_in`.
+- The files that a person chose in a window that closed are heard in the first one, also when another window
+  opened in its place.
+- When a window closes, or another app starts with the same `Ui`, the keys and the modifiers that were held are
+  heard as let go.
 - Without Wayland but with X11 an app opens there, where before it was `error.NoDesktop`. X11 is being tried
   ([ADR 0134](adr/0134-x11.md)).
 - `ImageApp.init` has `error.ImageTooLarge`, where before the app ended, and `ImageApp.draw` has

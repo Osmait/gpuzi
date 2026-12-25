@@ -549,6 +549,17 @@
             "test.platform.x11: a server that ends is an error with a name",
             "test.faults.faults: a window of X11 that changed its size is drawn when the app hears it",
         } } },
+        .{ .id = "W13", .verification = .{ .automatic = .{
+            "portals.instances",
+            "test.faults.faults: a window that was hidden comes back as another one, with all that it was told",
+            "test.platform.shortcut portal: another list is another session",
+            "test.platform.shortcut portal: the person says which ones there are, and with which keys",
+            "test.platform.tray item: a list that is not there may come later, and go away",
+            "test.platform.tray menu: the app hears the entry that the person saw",
+            "test.platform.x11: a window that is hidden leaves the desktop, and comes back as it was",
+            "test.runtime.everywhere: an app closes its last window, stays in the tray and opens it again there",
+            "test.runtime.loop: a hidden window is not drawn and wakes nobody up, and is drawn when it is back",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },
