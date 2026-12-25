@@ -41,6 +41,7 @@ When two good ideas collide, the one higher up wins.
 | Every function is used, or at least has a test | `unused_function` |
 | No 120 equal tokens, some fifteen lines, in two places of `src`. Tests may repeat | `repeated_code` |
 | Files of at most 2,000 lines. Tables that a tool writes may be longer | `file_length` |
+| Each mistake of `tests/faults.zon` still fits its file, whose name no other of the layer ends with | `stale_fault` |
 | Tools are written in Zig | `script_language` |
 | Only the dependencies on the list, with their hash | `dependency_allowlist` |
 | Decision records are numbered and complete | `decision_record` |

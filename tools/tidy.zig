@@ -40,6 +40,7 @@ pub const Rule = enum {
     unused_function,
     repeated_code,
     file_length,
+    stale_fault,
 };
 
 pub const File = struct {

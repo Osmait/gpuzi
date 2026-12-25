@@ -556,7 +556,8 @@ pub const Harness = struct {
             change.addArgs(&.{ fault.find, fault.replace });
 
             const copy = b.addWriteFiles();
-            // It leaves out every file whose name ends like this one, so no other may.
+            // It leaves out every file whose name ends like this one, so no other may. The rule
+            // `stale_fault` of tidy looks at that.
             const excluded = [_][]const u8{fault.file};
             _ = copy.addCopyDirectory(b.path(directory), "", .{ .exclude_extensions = &excluded });
             _ = copy.addCopyFile(changed, fault.file);

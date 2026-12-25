@@ -131,7 +131,16 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .bad = source(repeat("\n", 2_001)),
         .good = source(repeat("\n", 2_000)),
     },
+    .stale_fault = .{
+        .bad = source("// one two\n") ++ file(upkeep_rules.faults_path, fault_of("three")),
+        .good = source("// one two\n") ++ file(upkeep_rules.faults_path, fault_of("two")),
+    },
 });
+
+fn fault_of(comptime find: []const u8) [:0]const u8 {
+    return ".{.{ .name = \"a\", .layer = \"core\", .file = \"core.zig\", .find = \"" ++ find ++
+        "\", .replace = \"\", .system = \"b\", .failure = \"C\" }}";
+}
 
 /// The same calls, of four tokens each, in two files. Four more around them are also equal.
 fn twice(comptime calls: u32) []const File {
@@ -159,7 +168,7 @@ const permissions = "on: push\npermissions:\n  contents: read\n";
 /// The samples of the other rules have functions that nobody calls.
 fn is_of_upkeep(rule: Rule) bool {
     return switch (rule) {
-        .unused_function, .repeated_code, .file_length => true,
+        .unused_function, .repeated_code, .file_length, .stale_fault => true,
         else => false,
     };
 }
@@ -229,6 +238,16 @@ test "tidy: other ways to break a rule" {
             .files = file("docs/adr/0001-x.md", "# Title\nStatus: proposed\n## Decision\n## Why\n"),
         },
         .{ .rule = .unknown_layer, .files = file("src/text/text.zig", "") },
+        .{
+            .rule = .stale_fault,
+            .files = comptime source("// two two\n") ++
+                file(upkeep_rules.faults_path, fault_of("two")),
+        },
+        .{
+            .rule = .stale_fault,
+            .files = comptime source("// two\n") ++ file("src/core/other_core.zig", "") ++
+                file(upkeep_rules.faults_path, fault_of("two")),
+        },
         .{
             .rule = .workflow_pinned,
             .files = file(".github/workflows/ci.yml", "on: push\n"),

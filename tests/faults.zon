@@ -1336,7 +1336,7 @@
     .{
         .name = "wheel_to_the_side_goes_down",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "if (distance.x != 0) if (scrolls.move(from, end, .across, distance.x)) |entry| {",
         .replace = "if (distance.x != 0) if (scrolls.move(from, end, .down, distance.x)) |entry| {",
         .system = "scroll",
@@ -1363,7 +1363,7 @@
     .{
         .name = "bar_goes_as_far_as_the_pointer",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "grabbed.offset + moved / track.travel * (track.last() - track.start);",
         .replace = "grabbed.offset + moved;",
         .system = "scroll",
@@ -1984,7 +1984,7 @@
     .{
         .name = "row_asked_for_while_its_list_opens",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "if (tree.scrolls.find(wish.list) != null) reveal_row(frame, wish);",
         .replace = "if (tree.scrolls.find(wish.list) != null) {}",
         .system = "scroll",
@@ -1993,7 +1993,7 @@
     .{
         .name = "asked_row_is_one_of_the_old_ones",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "if (rows.count == 0 or is_marked or wish.is_of_new_rows) {",
         .replace = "if (rows.count == 0) {",
         .system = "rows",
@@ -2011,7 +2011,7 @@
     .{
         .name = "element_brought_only_when_it_has_rows",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "if (frame.node_with_key(wish.list)) |node| reveal_node(frame, node);",
         .replace = "if (frame.node_of(wish.list)) |node| reveal_node(frame, node);",
         .system = "scroll",
@@ -2020,7 +2020,7 @@
     .{
         .name = "goes_to_a_place_only_down",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "entry.across.offset = across;",
         .replace = "",
         .system = "scroll",
@@ -2029,7 +2029,7 @@
     .{
         .name = "list_with_a_limit_called_endless",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "if (is_laid_out and entry.is_endless() and !has_limit(frame, entry)) {",
         .replace = "if (is_laid_out and entry.is_endless()) {",
         .system = "scroll",
@@ -2083,7 +2083,7 @@
     .{
         .name = "rows_described_at_each_step",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "if (entry.lacks_rows(frame.window.height)) frame.mark_again(entry.id.view);",
         .replace = "frame.mark_again(entry.id.view);",
         .system = "scroll",
@@ -2155,7 +2155,7 @@
     .{
         .name = "list_starts_between_two_pixels",
         .layer = "core",
-        .file = "frame_scroll.zig",
+        .file = "frame_scrolling.zig",
         .find = "        if (rows.first == 0) entry.straighten(frame.pixels_per_unit);\n",
         .replace = "",
         .system = "rows",

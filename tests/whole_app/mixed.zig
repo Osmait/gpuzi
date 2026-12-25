@@ -19,6 +19,7 @@ pub const options: gpuzi.Ui.Options = .{
         .of(Desk, 1),
         .of(Card, cards_max),
         .of(Side, 1),
+        .of(Where, 1),
         .of(Question, 1),
         .of(gpuzi.Button, 7),
         .of(gpuzi.Dialog, 1),
@@ -157,6 +158,23 @@ const Card = struct {
     }
 };
 
+/// Who has the focus, for somebody else: the view that gets it is always described again, and this
+/// one only when it hears of it.
+const Where = struct {
+    const Context = gpuzi.Context(Where);
+
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Where, context: *const Context, builder: *gpuzi.Builder) !void {
+        var room: [48]u8 = undefined;
+        const said = if (context.focus()) |id|
+            std.fmt.bufPrint(&room, "at {d}: {d}", .{ id.view.index, id.key }) catch unreachable
+        else
+            "nowhere";
+        try builder.leaf(.{ .text = .{ .bytes = said, .style = theme.text } });
+    }
+};
+
 /// What the other windows show. Both show the same one.
 const Side = struct {
     const Context = gpuzi.Context(Side);
@@ -246,6 +264,7 @@ pub const Desk = struct {
         field: gpuzi.Entity(gpuzi.TextField),
         question: gpuzi.Entity(Question),
         side: gpuzi.Entity(Side),
+        where: gpuzi.Entity(Where),
     };
 
     pub fn choose(desk: *Desk, context: *Context, choice: Choice) void {
@@ -345,6 +364,7 @@ pub const Desk = struct {
         const parts = desk.state.parts.?;
         try builder.open(.{ .style = .{ .direction = .row, .gap = 12, .padding = .all(12) } });
         try builder.open(.{ .style = .{ .gap = 8, .width = .{ .points = 300 } } });
+        try builder.leaf(.{ .view = parts.where.view() });
         try builder.leaf(.{ .view = parts.menu.view() });
         try builder.leaf(.{ .view = parts.select.view() });
         try builder.leaf(.{ .view = parts.slider.view() });
@@ -418,6 +438,7 @@ pub fn open(ui: *gpuzi.Ui, gpa: std.mem.Allocator) !void {
         .field = field,
         .question = try ui.create(Question, .{ .state = .{ .yes = yes, .no = no } }),
         .side = side,
+        .where = try ui.create(Where, .{}),
     };
     tie(ui, desk, parts, .{ yes, no }, shut);
     // Few people make one before they do something else, and most of what can happen needs them.

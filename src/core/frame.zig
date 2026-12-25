@@ -30,7 +30,7 @@ const Source = @import("element.zig").Source;
 const RepeatedKeys = @import("repeated_key.zig").RepeatedKeys;
 const ScrollRef = @import("scroll.zig").Ref;
 const ScrollAxis = @import("scroll.zig").Axis;
-const scrolling = @import("frame_scroll.zig");
+const scrolling = @import("frame_scrolling.zig");
 const Stop = @import("keys.zig").Stop;
 const modal_in = @import("keys.zig").modal_in;
 const part_from_modal = @import("keys.zig").part_from_modal;
@@ -1328,7 +1328,7 @@ pub const Frame = struct {
 
     // Scrolling (ADR 0021).
 
-    // Scrolling (ADR 0021), in `frame_scroll.zig`.
+    // Scrolling (ADR 0021), in `frame_scrolling.zig`.
 
     pub const scroll = scrolling.scroll;
     pub const wheel = scrolling.wheel;

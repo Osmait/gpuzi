@@ -2,6 +2,7 @@
 //! what is not used, or is written twice, is only seen from all of them.
 
 const std = @import("std");
+const registry = @import("registry.zig");
 const tidy = @import("tidy.zig");
 const tree_rules = @import("tidy_tree.zig");
 const File = tidy.File;
@@ -38,6 +39,52 @@ pub fn check(arena: std.mem.Allocator, files: []const File, report: *Report) !vo
     }
     for (codes.items) |code| check_unused(code, words, report);
     try check_repeated(arena, codes.items, report);
+    for (files) |file| {
+        if (std.mem.eql(u8, file.path, faults_path)) try check_faults(arena, file, files, report);
+    }
+}
+
+pub const faults_path = "tests/faults.zon";
+
+/// A fault that fits its file no longer would only be known when all of them are tried, which takes
+/// long.
+fn check_faults(
+    arena: std.mem.Allocator,
+    list: File,
+    files: []const File,
+    report: *Report,
+) !void {
+    var diagnostics: std.zon.parse.Diagnostics = undefined;
+    const faults = try std.zon.parse.fromSlice([]const registry.Fault, .{
+        .gpa = arena,
+        .arena = arena,
+        .source = list.text,
+        .diagnostics = &diagnostics,
+    });
+    for (faults) |fault| {
+        const note = try note_of(arena, fault, files) orelse continue;
+        const quoted = try std.fmt.allocPrint(arena, "\"{s}\"", .{fault.name});
+        const start = std.mem.indexOf(u8, list.text, quoted) orelse 0;
+        const line = 1 + std.mem.countScalar(u8, list.text[0..start], '\n');
+        report.add(.stale_fault, list.path, line, note);
+    }
+}
+
+fn note_of(arena: std.mem.Allocator, fault: registry.Fault, files: []const File) !?[]const u8 {
+    const folder = try std.fmt.allocPrint(arena, "src/{s}/", .{fault.layer});
+    var text: ?[]const u8 = null;
+    for (files) |file| {
+        if (!std.mem.startsWith(u8, file.path, folder)) continue;
+        const name = file.path[folder.len..];
+        if (std.mem.eql(u8, name, fault.file)) {
+            text = file.text;
+        } else if (std.mem.endsWith(u8, name, fault.file)) {
+            // The copy of the layer leaves out all the files that end so.
+            return "the name of another file of the layer ends like the one of this fault";
+        }
+    }
+    const count = std.mem.count(u8, text orelse return "its file is not there", fault.find);
+    return if (count == 1) null else "what it changes has to be in its file exactly once";
 }
 
 /// Tables that a tool writes, and cases that come from somewhere else.
