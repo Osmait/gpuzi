@@ -59,7 +59,7 @@ pub const Listener = struct {
         }
         const ok = "OK 0123456789abcdef0123456789abcdef\r\nAGREE_UNIX_FD\r\n";
         if (std.c.send(socket, ok, ok.len, 0) != ok.len) return error.NoGreeting;
-        bus.descriptor = socket;
+        bus.socket = socket;
         bus.takes_files = true;
         bus.state = .open;
     }
