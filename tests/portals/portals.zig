@@ -6,6 +6,7 @@
 const std = @import("std");
 const gpuzi = @import("gpuzi");
 const ledger = @import("ledger");
+const platform = @import("platform");
 const Desk = @import("desk.zig").Desk;
 const Stage = @import("stage").Stage(Asker);
 const screens = @import("screens.zig");
@@ -707,6 +708,40 @@ fn dialogs(gpa: std.mem.Allocator) !void {
     try case.expect_files(13, .failed, "");
 }
 
+/// Windows that close before the portal said how it calls their dialogs, one after another.
+fn dialogs_given_up(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    const desktop = &case.stage.ui.inner.sources.desktop.?;
+    // Of all the windows of an app there are no more on their way.
+    var serials: [platform.windows_max]u32 = undefined;
+    for (&serials, 1..) |*serial, count| {
+        try case.click(.open);
+        serial.* = desk.dialog_serial;
+        desktop.forget(.main);
+        try case.hear();
+        try case.expect_files(@intCast(count), .cancelled, "");
+    }
+    // From a portal that never answers nobody waits for one more.
+    try case.click(.open);
+    try case.hear();
+    try expect(desk.dialog_count == serials.len, "nothing more is asked");
+    try case.expect_files(serials.len + 1, .failed, "");
+    // Each one goes as soon as it has a name.
+    for (serials, 0..) |serial, index| {
+        var room: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&room, "/request/{d}", .{index});
+        desk.dialog_serial = serial;
+        desk.show_dialog(name);
+        try case.hear();
+        try std.testing.expectEqualStrings(name, desk.closed());
+    }
+    try case.click(.open);
+    try expect(desk.dialog_count == serials.len + 1, "there is room again");
+}
+
 /// A link, and files that are given open.
 fn openings(case: *Case) !void {
     const desk = &case.desk;
@@ -929,6 +964,7 @@ pub fn main(init: std.process.Init) !void {
     try old_portals(gpa);
     try calls(gpa);
     try dialogs(gpa);
+    try dialogs_given_up(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try notices(gpa);
     std.debug.print("portals: notices are shown, pressed, taken away and closed\n", .{});

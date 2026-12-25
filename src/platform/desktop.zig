@@ -112,6 +112,9 @@ pub const Desktop = struct {
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
+    /// The calls of those that nobody wants any more, whose handles did not come yet. Zero for
+    /// none. There is room for the ones that are asked for now too.
+    dialogs_unwanted: [2 * windows_max]u32 = @splat(0),
     notices: [notices_max]Shown = @splat(.{}),
     ticket_last: u32 = 0,
     /// What the compositor wants to hear to raise a window for the notice that was pressed last.
@@ -147,8 +150,6 @@ pub const Desktop = struct {
         serial: u32 = 0,
         handle: [256]u8 = undefined,
         handle_size: u16 = 0,
-        /// The call of one that nobody wants any more, whose handle did not come yet.
-        serial_unwanted: u32 = 0,
     };
 
     const Shown = struct {
@@ -284,6 +285,12 @@ pub const Desktop = struct {
         dialog.size = 0;
         dialog.state = .asked;
         if (desktop.is_scripted) return true;
+        // A portal that does not answer gets no more questions.
+        if (desktop.unwanted_count() >= windows_max) {
+            dialog.state = .answered;
+            dialog.answer = .failed;
+            return true;
+        }
         const member = if (asked.kind == .save) "SaveFile" else "OpenFile";
         var draft = desktop.call_portal("org.freedesktop.portal.FileChooser", member, "ssa{sv}");
         write_question(&draft.values, parent, asked);
@@ -301,12 +308,20 @@ pub const Desktop = struct {
         const dialog = &desktop.dialogs[window.index()];
         switch (dialog.state) {
             .idle, .answered => {},
-            .asked => dialog.serial_unwanted = dialog.serial,
+            .asked => if (!desktop.is_scripted) {
+                const place = std.mem.findScalar(u32, &desktop.dialogs_unwanted, 0).?;
+                desktop.dialogs_unwanted[place] = dialog.serial;
+            },
             .open => desktop.close_dialog(dialog.handle[0..dialog.handle_size]),
         }
         if (dialog.state == .idle or dialog.state == .answered) return;
         dialog.state = .answered;
         dialog.answer = .cancelled;
+    }
+
+    fn unwanted_count(desktop: *const Desktop) usize {
+        const all = &desktop.dialogs_unwanted;
+        return all.len - std.mem.countScalar(u32, all, 0);
     }
 
     fn close_dialog(desktop: *Desktop, handle: []const u8) void {
@@ -667,12 +682,13 @@ pub const Desktop = struct {
         const serial = message.head.reply_to;
         const is_good = message.head.kind == .reply;
         var body = message.body;
+        for (&desktop.dialogs_unwanted) |*unwanted| {
+            if (serial == 0 or unwanted.* != serial) continue;
+            unwanted.* = 0;
+            if (is_good) desktop.close_dialog(try body.string());
+            return;
+        }
         for (&desktop.dialogs) |*dialog| {
-            if (serial != 0 and dialog.serial_unwanted == serial) {
-                dialog.serial_unwanted = 0;
-                if (is_good) desktop.close_dialog(try body.string());
-                return;
-            }
             if (dialog.state != .asked or dialog.serial != serial) continue;
             dialog.state = .answered;
             dialog.answer = .failed;
@@ -805,8 +821,8 @@ pub const Desktop = struct {
     }
 
     fn give_up_dialogs(desktop: *Desktop) void {
+        desktop.dialogs_unwanted = @splat(0);
         for (&desktop.dialogs) |*dialog| {
-            dialog.serial_unwanted = 0;
             if (dialog.state != .asked and dialog.state != .open) continue;
             dialog.state = .answered;
             dialog.answer = .failed;
