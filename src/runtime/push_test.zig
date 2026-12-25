@@ -25,11 +25,16 @@ const Page = struct {
         context: *const core.Context(Page),
         builder: *core.Builder,
     ) !void {
-        try builder.open(.{});
+        try builder.open(.{ .style = .{ .direction = .column } });
         try builder.leaf(.{
             .key = 1,
             .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 50 } },
             .on_click = context.on(.open),
+            .keys = &.{ .on_push = context.on(.push) },
+        });
+        try builder.leaf(.{
+            .key = 2,
+            .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 50 } },
             .keys = &.{ .on_push = context.on(.push) },
         });
         builder.close();
@@ -80,8 +85,8 @@ test "push: a click is still one, and after a deep press letting go is none" {
         .{ .pointer_entered = .{ .x = 25, .y = 25 } },
         .{ .button_pressed = .left },
         .{ .pushed = .{ .depth = .deep, .amount = 0.25 } },
-        .{ .pointer_moved = .{ .x = 300, .y = 300 } },
-        // The pointer is over something else, so this step is of nobody.
+        // It is over another one that hears it, and this step is of neither.
+        .{ .pointer_moved = .{ .x = 25, .y = 75 } },
         .{ .pushed = .{ .depth = .deep, .amount = 0.5 } },
         .{ .button_released = .left },
         .{ .pushed = .{ .depth = .none } },
