@@ -47,7 +47,7 @@ pub fn check(arena: std.mem.Allocator, device: *const gpu.Device) !void {
         // The first ones have no video at all, so it comes when others are on their way.
         if (turn > 5) {
             offscreen.glyphs.videos = &videos;
-            offscreen.glyphs.videos_named = gpu.video_bit(0) | gpu.video_bit(2);
+            offscreen.glyphs.videos_named = gpu.video_bit(0).unionWith(gpu.video_bit(2));
             try draw(&content, &videos, 0, 0);
             try draw(&content, &videos, 2, 1);
         }

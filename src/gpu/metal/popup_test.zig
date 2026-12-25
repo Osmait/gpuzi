@@ -71,7 +71,7 @@ test "metal: a popup that was open with a device that is gone takes the one in u
             .size = .{ .width = 8, .height = 8 },
             .offset = .{ 0, 0 },
             .primitives = &[_]scene.Primitive{},
-        }, .{ .all = null, .named = 0 });
+        }, .{ .all = null, .named = .empty });
         try std.testing.expect(was_drawn);
         try std.testing.expectEqual(device.handle, answer.device);
         try std.testing.expectEqual(1, answer.told_count);

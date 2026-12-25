@@ -16,7 +16,6 @@ const Held = @import("video_textures.zig").Held;
 const VideoSet = @import("../videos.zig").VideoSet;
 const VideoTextures = @import("video_textures.zig").VideoTextures;
 const Videos = @import("../videos.zig").Videos;
-const bit = @import("../videos.zig").bit;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
 const popups_max = @import("../popups.zig").popups_max;
@@ -98,7 +97,7 @@ pub const Renderer = struct {
         uploads: []const Upload,
         videos: ?*const Videos = null,
         /// The ones that this frame names, and the popups that are drawn after it.
-        videos_named: VideoSet = 0,
+        videos_named: VideoSet = .empty,
     };
 
     pub const Error = Device.Error || error{DeviceLost};
@@ -290,13 +289,13 @@ pub const Renderer = struct {
         content: *const Content,
     ) void {
         const pictures = renderer.textures.get(.picture);
-        var left_out: VideoSet = 0;
+        var left_out: VideoSet = .empty;
         for (0..videos_max) |index| for (0..2) |plane| {
-            const is_named = content.videos_named & bit(@intCast(index)) != 0;
+            const is_named = content.videos_named.isSet(index);
             const own = if (content.videos != null and is_named) own: {
                 const textures = &renderer.videos.?;
                 break :own textures.texture_of(content.videos.?, index, plane, &frame.held) catch {
-                    left_out |= bit(@intCast(index));
+                    left_out.set(index);
                     break :own null;
                 };
             } else null;
@@ -305,7 +304,7 @@ pub const Renderer = struct {
                 renderer.textures.values.len + plane * videos_max + index,
             });
         };
-        if (left_out == 0) return;
+        if (left_out.eql(.empty)) return;
         // The next frame tries again.
         const all: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
         leave_out(all[0..content.primitives.len], left_out);

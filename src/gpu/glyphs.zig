@@ -14,7 +14,6 @@ const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const tile_side = @import("atlas.zig").tile_side;
 const Videos = @import("videos.zig").Videos;
 const VideoSet = @import("videos.zig").VideoSet;
-const bit = @import("videos.zig").bit;
 const shown_in = @import("videos.zig").shown_in;
 const assert = stdx.assert;
 
@@ -106,7 +105,7 @@ pub const Glyphs = struct {
     /// glyphs, and there is room for each one apart from what a frame may bring.
     videos: ?*const Videos = null,
     /// The ones that this frame names, or the last one that was built.
-    videos_named: VideoSet = 0,
+    videos_named: VideoSet = .empty,
 
     /// The defaults are the ones of docs/budgets/phase-3.md.
     pub const Limits = struct {
@@ -340,7 +339,7 @@ pub const Glyphs = struct {
         glyphs.refused = null;
         glyphs.refused_letters = @splat(nobody_refused);
         glyphs.videos = null;
-        glyphs.videos_named = 0;
+        glyphs.videos_named = .empty;
         glyphs.lacks_staging = false;
         glyphs.has_stand_in = false;
         glyphs.lacks_room = .initFill(false);
@@ -456,7 +455,7 @@ pub const Glyphs = struct {
     /// One that nobody named does not go to the graphics card.
     fn check_video(glyphs: *const Glyphs, primitive: *const scene.Primitive) !void {
         if (glyphs.videos == null) return error.VideoNotNamed;
-        if (glyphs.videos_named & bit(shown_in(primitive)) == 0) return error.VideoNotNamed;
+        if (!glyphs.videos_named.isSet(shown_in(primitive))) return error.VideoNotNamed;
     }
 
     /// A strip is a piece of a sheet, and all that it reads has to be inside of it.

@@ -43,7 +43,7 @@ pub const AppWindow = struct {
         /// When an image that is seen in it changes.
         images_due_ns: ?u64 = null,
         /// The videos that its last frame named, also the ones that show nothing yet.
-        videos_named: gpu.VideoSet = 0,
+        videos_named: gpu.VideoSet = .empty,
         /// Where its last frame wants the views of the system.
         native_places: [stdx.native_views_max]?stdx.NativePlace = @splat(null),
         /// Whether its last frame was without some image or drawing, for lack of room.

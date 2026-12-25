@@ -11,15 +11,14 @@ const mac = @import("metal/video_buffer.zig");
 const videos_max = stdx.videos_max;
 const assert = stdx.assert;
 
-/// Which of them, one bit for each.
-pub const VideoSet = u8;
+/// Which of them. The number of one is not a set of them, and does not compile in its place.
+pub const VideoSet = std.StaticBitSet(videos_max);
 
-comptime {
-    assert(videos_max <= @bitSizeOf(VideoSet));
-}
-
+/// The set with only this one.
 pub fn bit(video: VideoIndex) VideoSet {
-    return @as(VideoSet, 1) << video;
+    var only: VideoSet = .empty;
+    only.set(video);
+    return only;
 }
 
 /// The one that a shape shows.
@@ -34,7 +33,7 @@ pub fn shown_in(primitive: *const scene.Primitive) VideoIndex {
 pub fn leave_out(primitives: []scene.Primitive, videos: VideoSet) void {
     for (primitives) |*primitive| {
         if (primitive.kind != .video) continue;
-        if (videos & bit(shown_in(primitive)) == 0) continue;
+        if (!videos.isSet(shown_in(primitive))) continue;
         primitive.color.alpha = 0;
         // The shader reads it anyway, and then only a pixel that every image has.
         const sides: [2]u16 = .{ 1, 1 };
@@ -118,9 +117,9 @@ pub const Videos = struct {
 
     /// The ones whose frame of now is larger than this. A graphics card has no image for them.
     pub fn larger_than(videos: *const Videos, side_max: u32) VideoSet {
-        var result: VideoSet = 0;
+        var result: VideoSet = .empty;
         for (&videos.all, 0..) |*video, index| {
-            if (@max(video.width, video.height) > side_max) result |= bit(@intCast(index));
+            if (@max(video.width, video.height) > side_max) result.set(index);
         }
         return result;
     }
@@ -169,7 +168,7 @@ test "videos: one with a frame that is too large for an image is left out, and n
         .what = .{ .rgba = plane },
     });
     const too_large = videos.larger_than(limit);
-    try std.testing.expectEqual(bit(2) | bit(3), too_large);
+    try std.testing.expectEqual(bit(2).unionWith(bit(3)), too_large);
     var content: scene.Scene = try .init(allocator, 4);
     defer content.deinit(allocator);
     const box: scene.Rect = .{ .x = 0, .y = 0, .width = 9, .height = 9 };

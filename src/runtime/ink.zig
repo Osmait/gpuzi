@@ -223,7 +223,7 @@ const Painter = struct {
     ) error{SceneFull}!void {
         const videos = painter.sources.videos orelse return;
         painter.glyphs.videos = videos;
-        painter.glyphs.videos_named |= gpu.video_bit(index);
+        painter.glyphs.videos_named.set(index);
         const shown = &videos.all[index];
         if (!shown.is_live()) return;
         const size = [2]u32{ shown.width, shown.height };
