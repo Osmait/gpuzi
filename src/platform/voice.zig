@@ -29,16 +29,28 @@ pub const Voice = struct {
     /// Of the app, for people. Empty for the title of its window.
     name: []const u8,
     is_started: bool = false,
+    /// The serial of the question whether somebody reads. It is no part of `way`, because the
+    /// desktop may say it by itself before it answers.
     state_asked: u32 = 0,
-    address_asked: u32 = 0,
-    embed_asked: u32 = 0,
+    way: Way = .none,
     /// Something may have arrived since `next` gave the last one, or there is room again.
     has_calls: bool = false,
-    /// What the app is a part of: the desktop, as the readers see it.
+    /// What the app is a part of: the desktop, as the readers see it. Only when it is embedded.
     parent_name: [name_max]u8 = undefined,
     parent_name_size: u8 = 0,
     parent_path: [name_max]u8 = undefined,
     parent_path_size: u8 = 0,
+
+    /// How far the app got with the bus of the readers.
+    const Way = union(enum) {
+        none,
+        /// The serial of the question where that bus is, which goes to the one of the session.
+        address_asked: u32,
+        connected,
+        /// The serial of the question that makes the app a part of what is read.
+        embed_asked: u32,
+        embedded,
+    };
 
     pub const root_path = "/org/a11y/atspi/accessible/root";
     const status = "org.a11y.Status";
@@ -106,7 +118,7 @@ pub const Voice = struct {
 
     /// Somebody reads, and knows that the app is there.
     pub fn is_heard(voice: *const Voice) bool {
-        return voice.bus.state == .open and voice.parent_path_size > 0;
+        return voice.bus.state == .open and voice.way == .embedded;
     }
 
     pub const Parent = struct { name: []const u8, path: []const u8 };
@@ -141,11 +153,11 @@ pub const Voice = struct {
     /// What the bus of the readers says of the app itself.
     fn hear(voice: *Voice, message: *const Message) !void {
         const head = &message.head;
-        if (head.reply_to == 0 or head.reply_to != voice.embed_asked) return;
-        voice.embed_asked = 0;
+        if (voice.way != .embed_asked or voice.way.embed_asked != head.reply_to) return;
         if (head.kind != .reply) return voice.hang_up();
         // Asking again would bring the same answer.
-        voice.take_parent(message.body) catch voice.hang_up();
+        voice.take_parent(message.body) catch return voice.hang_up();
+        voice.way = .embedded;
     }
 
     /// Whoever answers may be any program of the session, so nothing is kept before it is checked.
@@ -164,8 +176,8 @@ pub const Voice = struct {
 
     fn hang_up(voice: *Voice) void {
         voice.bus.close();
-        voice.embed_asked = 0;
-        voice.parent_path_size = 0;
+        // The answer to where that bus is comes from the other one, and is still wanted.
+        if (voice.way != .address_asked) voice.way = .none;
         voice.has_calls = false;
     }
 
@@ -186,9 +198,11 @@ pub const Voice = struct {
             return;
         }
         if (head.reply_to == 0) return;
+        const is_address = voice.way == .address_asked and
+            voice.way.address_asked == head.reply_to;
+        if (is_address) voice.way = .none;
         if (head.kind == .failure) {
-            // It may work the next time that a reader starts.
-            if (head.reply_to == voice.address_asked) voice.address_asked = 0;
+            // Without an address it may work the next time that a reader starts.
             // Nobody knows whether somebody reads. A place to be read in says that it may be.
             if (head.reply_to == voice.state_asked and voice.readers != null) try voice.turn(true);
             return;
@@ -197,24 +211,24 @@ pub const Voice = struct {
             voice.state_asked = 0;
             var held = try body.open(.variant);
             try voice.turn(try held.boolean());
-        } else if (head.reply_to == voice.address_asked) {
-            voice.address_asked = 0;
+        } else if (is_address) {
             const address = try body.string();
-            if (voice.bus.state == .closed) _ = voice.bus.connect(address);
+            if (voice.bus.state == .closed) voice.connect(address);
         }
+    }
+
+    fn connect(voice: *Voice, address: []const u8) void {
+        if (voice.bus.connect(address)) voice.way = .connected;
     }
 
     fn turn(voice: *Voice, is_on: bool) error{NotSent}!void {
         if (!is_on) {
             // The answer to a question that is on its way is not wanted any more.
-            voice.address_asked = 0;
+            voice.way = .none;
             return voice.hang_up();
         }
-        if (voice.bus.state != .closed or voice.address_asked != 0) return;
-        if (voice.readers) |address| {
-            _ = voice.bus.connect(address);
-            return;
-        }
+        if (voice.bus.state != .closed or voice.way == .address_asked) return;
+        if (voice.readers) |address| return voice.connect(address);
         var draft = voice.session.start(.{
             .kind = .call,
             .destination = starter,
@@ -222,12 +236,14 @@ pub const Voice = struct {
             .interface = starter,
             .member = "GetAddress",
         });
-        voice.address_asked = try draft.send();
+        // Sent before it is written, or a question that never left would be waited for.
+        const serial = try draft.send();
+        voice.way = .{ .address_asked = serial };
     }
 
     /// Once the bus has given the app a name, which the others need to ask it.
     fn introduce(voice: *Voice) void {
-        if (voice.embed_asked != 0 or voice.parent_path_size > 0) return;
+        if (voice.way != .connected) return;
         const name = voice.bus.name();
         if (voice.bus.state != .open or name.len == 0) return;
         var draft = voice.bus.start(.{
@@ -241,7 +257,8 @@ pub const Voice = struct {
         draft.values.structure();
         draft.values.string(name);
         draft.values.path(root_path);
-        voice.embed_asked = draft.send() catch return voice.hang_up();
+        const serial = draft.send() catch return voice.hang_up();
+        voice.way = .{ .embed_asked = serial };
     }
 
     pub fn prepare_wait(voice: *Voice, list: *PollList) void {
@@ -310,4 +327,13 @@ test "voice: the questions that waited for room are heard once there is some" {
     voice.prepare_wait(&list);
     try std.testing.expect(!voice.bus.is_crowded());
     try std.testing.expect(voice.has_calls);
+}
+
+test "voice: a question that could not be sent is not waited for" {
+    const allocator = std.testing.allocator;
+    var voice: Voice = try .init(allocator, .{});
+    defer voice.deinit(allocator);
+    // Nobody is connected, so nothing leaves.
+    try std.testing.expectError(error.NotSent, voice.turn(true));
+    try std.testing.expect(voice.way == .none);
 }
