@@ -976,6 +976,7 @@ pub const Ui = struct {
         const heard = inspector.hear(event.window, input, event.state, app, &ui.store);
         if (inspector.keeps().is_more_than(before)) {
             // The app will not hear that they are let go.
+            ui.held_keys.let_all_go(ui);
             ui.gesture.hold_nothing(ui);
             ui.finger = .{};
         }
@@ -1098,6 +1099,7 @@ pub const Ui = struct {
     fn forget_run(ui: *Ui) void {
         // It says so when it starts to run.
         ui.opener = null;
+        ui.held_keys.let_all_go(ui);
         ui.gesture.hold_nothing(ui);
         ui.gesture = .{};
         ui.finger = .{};

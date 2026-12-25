@@ -28,7 +28,7 @@ pub const HeldKeys = struct {
         switch (event.input) {
             .key_pressed => |press| {
                 const place = place_of(press.key);
-                // The inspector may have kept its release.
+                // Its release may have been lost.
                 keys.let_go(ui, place, modifiers);
                 const id = ui.here().struck_at() orelse return;
                 const free = for (&keys.entries) |*entry| {
@@ -48,11 +48,17 @@ pub const HeldKeys = struct {
                 tell(ui, &entry.*.?, modifiers, .repeat);
             },
             .key_released => |key| keys.let_go(ui, place_of(key), modifiers),
-            .focus_lost, .reset => for (&keys.entries) |*entry| if (entry.*) |*held| {
-                tell(ui, held, .{}, .release);
-                entry.* = null;
-            },
+            .focus_lost, .reset => keys.let_all_go(ui),
             else => {},
+        }
+    }
+
+    /// Nobody will say when they go up.
+    pub fn let_all_go(keys: *HeldKeys, ui: *Ui) void {
+        for (&keys.entries) |*entry| {
+            const held = entry.* orelse continue;
+            entry.* = null;
+            tell(ui, &held, .{}, .release);
         }
     }
 
