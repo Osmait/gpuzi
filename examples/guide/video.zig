@@ -99,7 +99,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 const expect_equal = std.testing.expectEqual;
 
 test "video: it plays from a click to the next one" {

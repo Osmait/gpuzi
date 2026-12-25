@@ -121,7 +121,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 
 test "a file that the system gives is shown, and saved with the menu" {
     const gpa = std.testing.allocator;

@@ -31,9 +31,7 @@ write one, remember this:
   pointer is nowhere until `pointer_entered`.
 - Timers count from the first moment, so start with an empty one.
 
-This is a lot to write each time, and gpuzi has no helper for it in its package.
-[person.zig](../../examples/guide/person.zig) is one that uses only the public API. Copy it into your project
-and change it as you like. With it, a test says what a person does:
+This is a lot to write each time. `gpuzi.testing.Person` does it for you, and a test says what a person does:
 
 <!-- from examples/guide/menus.zig -->
 ```zig
@@ -59,6 +57,33 @@ test "menus: the question closes with a press outside of it, or does what it say
 
 It finds things by their names, as a screen reader does. So what it cannot find, a person who does not see
 cannot find either. An image has no name until you say it, with `builder.say`.
+
+`person.write_tree` writes all that a screen reader finds as text, with a line for each thing: its role, its
+name, its value and its states. The order and the words are always the same, so a test can compare it with a
+file. What is written in a private field is not told. `gpuzi.testing.write_tree` does the same for
+`ui.reading(window)` of an app that is open.
+
+<!-- from examples/guide/form.zig -->
+```zig
+test "form: what a screen reader finds is what the file says" {
+    const gpa = std.testing.allocator;
+    var ui: gpuzi.Ui = try .init(gpa, options);
+    defer ui.deinit(gpa);
+    try show_form(gpa, &ui);
+    var person: Person = try .init(gpa, &ui);
+    defer person.deinit();
+    try person.writes("Ada");
+    try person.clicks("Plan");
+
+    var tree: std.Io.Writer.Allocating = .init(gpa);
+    defer tree.deinit();
+    try person.write_tree(&tree.writer, .{});
+    try std.testing.expectEqualStrings(@embedFile("form.tree"), tree.written());
+}
+```
+
+With `.has_places = true` each line also says where the thing is and what it measures. Do that only with fonts
+of your own, because a text is not as wide in every computer.
 
 What comes from outside is an event too. With `sources.is_scripted` nothing real is opened, and the test says
 what arrives:

@@ -25,8 +25,11 @@ pub const ImageApp = struct {
     /// The clock of the view, which only goes on with each frame.
     now_ns: u64 = 0,
 
+    pub const side_max = gpu.Offscreen.side_max;
+
     pub const Options = struct {
-        /// In units of the app.
+        /// In units of the app. No side may have more than `side_max` pixels, or fewer on a small
+        /// GPU: then it is `error.ImageTooLarge`.
         size: platform.Size,
         /// In parts of 120: 240 has twice as many pixels on each side.
         scale_120: u32 = 120,
@@ -46,9 +49,22 @@ pub const ImageApp = struct {
         height: u32,
         /// RGBA, row after row, with the colors multiplied by the alpha. Until the next one.
         pixels: []const u8,
+
+        /// The file of the image, for whoever calls to free. A PNG keeps the colors without the
+        /// alpha in them, so where it is nearly clear they are rounded.
+        pub fn to_png(image: Image, allocator: std.mem.Allocator) ![]u8 {
+            const room_size = scene.png.encode_room_size(image.width, image.height);
+            // What does not get smaller takes what it had and a little for each piece of it.
+            const file_size_max = room_size + room_size / 1024 + 4096;
+            const room = try allocator.alloc(u8, room_size + file_size_max);
+            defer allocator.free(room);
+            const file = try scene.png.encode(image.pixels, image.width, image.height, room);
+            return allocator.dupe(u8, file);
+        }
     };
 
-    /// In place, because the target points to the device. The view is `ui.view()`.
+    /// In place, because the target points to the device. The view is `ui.view()`, of a `Ui` that
+    /// no window shows: to paint what an open window has, make another `Ui` with the same state.
     pub fn init(
         app: *ImageApp,
         allocator: std.mem.Allocator,
@@ -73,8 +89,11 @@ pub const ImageApp = struct {
             .prefer = if (options.in_software) .software else .fastest,
         });
         errdefer app.device.deinit();
+        const wanted = to_pixels(app.geometry);
+        const limit = gpu.Offscreen.side_max_of(&app.device);
+        if (@max(wanted.width, wanted.height) > limit) return error.ImageTooLarge;
         app.target = try .init(allocator, &app.device, .{
-            .size = to_pixels(app.geometry),
+            .size = wanted,
             .primitives_max = view.primitives_max,
             .glyphs = options.glyphs,
             .smoothing = options.smoothing,
@@ -89,8 +108,10 @@ pub const ImageApp = struct {
     }
 
     /// Paints until the view rests, as a window would after a while. One that never rests is
-    /// painted as it is after two seconds of its own clock.
+    /// painted as it is after two seconds of its own clock. While an app runs with the same `Ui`
+    /// it is `error.InWindow`.
     pub fn draw(app: *ImageApp, view: View) !Image {
+        if (view.is_in_window) |is_in_window| if (is_in_window(view.context)) return error.InWindow;
         for (0..frames_max) |index| {
             const slot = app.target.start();
             app.content.clear();
@@ -113,3 +134,43 @@ pub const ImageApp = struct {
         unreachable;
     }
 };
+
+test "image app: an image as a PNG has the same colors, but for what is nearly clear" {
+    const allocator = std.testing.allocator;
+    const size = [2]u32{ 60, 40 };
+    var pixels: [size[0] * size[1] * 4]u8 = undefined;
+    for (0..size[0] * size[1]) |index| {
+        const alpha: u8 = @truncate(index * 7);
+        pixels[index * 4 ..][0..4].* = .{ @truncate(index), @truncate(index / 3), 200, alpha };
+    }
+    scene.png.premultiply(&pixels);
+    const image: ImageApp.Image = .{ .width = size[0], .height = size[1], .pixels = &pixels };
+    const file = try image.to_png(allocator);
+    defer allocator.free(file);
+
+    const header = try scene.png.read_header(file);
+    try std.testing.expectEqual(size, .{ header.width, header.height });
+    const room = try allocator.alloc(u8, scene.png.room_size(header, file.len));
+    defer allocator.free(room);
+    var back: [pixels.len]u8 = undefined;
+    _ = try scene.png.decode(file, room, &back);
+    // Without the alpha in them: this one is half clear, and its blue is what it was.
+    try std.testing.expectEqual([2]u8{ 200, 126 }, .{ back[18 * 4 + 2], back[18 * 4 + 3] });
+    scene.png.premultiply(&back);
+    try std.testing.expectEqualSlices(u8, &pixels, &back);
+}
+
+test "image app: what cannot be made smaller has room for its file too" {
+    const allocator = std.testing.allocator;
+    var prng: std.Random.DefaultPrng = .init(3);
+    const pixels = try allocator.alloc(u8, 300 * 200 * 4);
+    defer allocator.free(pixels);
+    prng.random().bytes(pixels);
+    for (pixels, 0..) |*byte, index| if (index % 4 == 3) {
+        byte.* = 255;
+    };
+    const image: ImageApp.Image = .{ .width = 300, .height = 200, .pixels = pixels };
+    const file = try image.to_png(allocator);
+    defer allocator.free(file);
+    try std.testing.expect(file.len > pixels.len * 3 / 4);
+}

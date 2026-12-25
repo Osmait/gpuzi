@@ -144,7 +144,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 const expect = std.testing.expect;
 
 test "windows: it opens a panel, and changes its own size" {

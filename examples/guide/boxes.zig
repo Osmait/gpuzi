@@ -121,7 +121,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 const expect = std.testing.expect;
 
 test "boxes: a click chooses a folder, and everything is where it should be" {

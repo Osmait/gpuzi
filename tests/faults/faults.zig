@@ -353,6 +353,40 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     try std.testing.expectEqual(0, popup_frames[1].instances.bytes.len);
 }
 
+test "faults: an image larger than the device can draw is an error, and leaves nothing" {
+    const allocator = std.testing.allocator;
+    start_again();
+    var ui: gpuzi.Ui = try .init(allocator, .{ .entities = &.{.of(Blank, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    ui.show(try ui.create(Blank, .{}));
+    const side = fake_driver.image_side_max;
+    for ([_]u32{ side / 2 + 1, side / 2 }) |height| {
+        var app: gpuzi.ImageApp = undefined;
+        const result = app.init(allocator, .{
+            .size = .{ .width = 4, .height = height },
+            .scale_120 = 240,
+            .loader = &fake_driver.loader,
+        }, ui.view());
+        if (height > side / 2) {
+            try std.testing.expectError(error.ImageTooLarge, result);
+        } else {
+            try result;
+            app.deinit(allocator);
+        }
+        try expect_clean();
+    }
+}
+
+const Blank = struct {
+    state: struct {} = .{},
+
+    const Context = gpuzi.Context(Blank);
+
+    pub fn describe(_: *const Blank, _: *const Context, builder: *gpuzi.Builder) !void {
+        try builder.leaf(.{ .style = .{ .grow = 1 } });
+    }
+};
+
 test "faults: a popup may be as large as the device can draw" {
     start_again();
     try draw_tall_popup(std.testing.allocator);

@@ -17,7 +17,6 @@ const assert = stdx.assert;
 
 const format: vk.Format = .r8g8b8a8_unorm;
 const bytes_per_pixel = 4;
-const side_max = 8_192;
 
 const readback_memory = [_]vk.MemoryPropertyFlags{
     .{ .host_visible = true, .host_coherent = true, .host_cached = true },
@@ -33,6 +32,14 @@ const Picture = struct {
 };
 
 pub const Offscreen = struct {
+    /// Of an image, in pixels.
+    pub const side_max = 8_192;
+
+    /// A small GPU may have less.
+    pub fn side_max_of(device: *const Device) u32 {
+        return @min(side_max, device.side_max);
+    }
+
     device: *const Device,
     size: Size,
     renderer: ?Renderer = null,

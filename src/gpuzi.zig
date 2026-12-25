@@ -345,6 +345,12 @@ pub const export_code = runtime.export_code;
 /// To run an app without a window, with a script of what a person does.
 pub const testing = struct {
     pub const HeadlessApp = runtime.HeadlessApp;
+    /// Uses an app as a person does: it clicks what has a name, writes, waits and looks.
+    pub const Person = runtime.Person;
+    /// What a screen reader finds in a window, as text: a line for each thing. `Person.write_tree`
+    /// does it for the window of a test, and this one for `ui.reading(window)`.
+    pub const write_tree = runtime.write_tree;
+    pub const TreeOptions = runtime.TreeOptions;
     /// A step of the script.
     pub const Moment = runtime.Moment;
     /// What happens in it, besides the time that passes.
@@ -372,6 +378,7 @@ pub const testing = struct {
     /// An element in a `Reading`.
     pub const Thing = core.Thing;
     pub const ThingChildren = core.ReadingChildren;
+    pub const Things = core.ReadingThings;
     pub const Written = core.Written;
     /// All that an app heard, to do it again: `App.Options.recording`.
     pub const Recording = runtime.Recording;

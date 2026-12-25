@@ -24,6 +24,7 @@ gpuzi
   const version
 
 gpuzi.testing
+  fn write_tree(*const Reading, *Io.Writer, testing.TreeOptions) error{WriteFailed}!void
   fn stroke([]const u8) Stroke
   Stroke = Stroke
   Symbol = Symbol
@@ -134,9 +135,10 @@ gpuzi.App: struct, used through its functions
   fn close(*App) void
 
 gpuzi.ImageApp: struct, used through its functions
-  fn init(*ImageApp, mem.Allocator, ImageApp.Options, low.View) error{CompressionExhaustedEXT,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,LayerNotPresent,MemoryMapFailed,NoSuitableDevice,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,TooManyObjects,Unknown,VulkanMissing}!void
+  const side_max
+  fn init(*ImageApp, mem.Allocator, ImageApp.Options, low.View) error{CompressionExhaustedEXT,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,ImageTooLarge,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,LayerNotPresent,MemoryMapFailed,NoSuitableDevice,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,TooManyObjects,Unknown,VulkanMissing}!void
   fn deinit(*ImageApp, mem.Allocator) void
-  fn draw(*ImageApp, low.View) error{CompressionExhaustedEXT,DeviceLost,FragmentedPool,GpuTimeout,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,MemoryMapFailed,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfPoolMemory,SceneFull,Unknown}!ImageApp.Image
+  fn draw(*ImageApp, low.View) error{CompressionExhaustedEXT,DeviceLost,FragmentedPool,GpuTimeout,InWindow,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,MemoryMapFailed,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfPoolMemory,SceneFull,Unknown}!ImageApp.Image
 
 gpuzi.Ui: struct, used through its functions
   Error = error{ClockUnavailable,FontsUnavailable,NoFont,NoFonts,OutOfMemory}
@@ -1432,6 +1434,7 @@ gpuzi.Reading: struct, used through its functions
   fn known(*const Reading) Reading.Known
   fn index_of(*const Reading, u32) u32
   fn element(*const Reading, u32) ?*const Element
+  fn things(*const Reading) testing.Things
   fn window(*const Reading) testing.Thing
   fn has(*const Reading, testing.Thing) bool
   fn access(*const Reading, testing.Thing) Access
@@ -1439,6 +1442,7 @@ gpuzi.Reading: struct, used through its functions
   fn click(*const Reading, testing.Thing) ?Handler
   fn bounds(*const Reading, testing.Thing) Rect
   fn is_seen(*const Reading, u32) bool
+  fn find(*const Reading, []const u8) ?Rect
   fn parent(*const Reading, testing.Thing) ?testing.Thing
   fn children(*const Reading, testing.Thing) testing.ThingChildren
   fn name(*const Reading, testing.Thing, []u8) []const u8
@@ -1554,6 +1558,30 @@ gpuzi.testing.HeadlessApp: struct, used through its functions
   fn replay(*testing.HeadlessApp, low.View, testing.Loaded) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
   fn shown(*const testing.HeadlessApp) []const testing.Primitive
   fn shown_in(*const testing.HeadlessApp, WindowIndex) []const testing.Primitive
+
+gpuzi.testing.Person: struct
+  gpa: mem.Allocator
+  ui: *Ui
+  app: testing.HeadlessApp
+  now_ns: u64
+  RunError = @typeInfo(@typeInfo(@TypeOf(person.Person.does)).@"fn".return_type.?).error_union.error_set
+  fn init(mem.Allocator, *Ui) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!testing.Person
+  fn init_with(mem.Allocator, *Ui, testing.HeadlessApp.Options) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!testing.Person
+  fn deinit(*testing.Person) void
+  fn does(*testing.Person, []const testing.Input) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn waits(*testing.Person, u64) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn hears(*testing.Person, testing.Event) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn clicks(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,NotSeen,VideoNotNamed}!void
+  fn clicks_with(*testing.Person, testing.MouseButton, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,NotSeen,VideoNotNamed}!void
+  fn clicks_at(*testing.Person, f32, f32) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn presses(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn writes(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn sees(*testing.Person, []const u8) bool
+  fn write_tree(*testing.Person, *Io.Writer, testing.TreeOptions) error{NotSeen,WriteFailed}!void
+  fn find(*testing.Person, []const u8) ?Rect
+
+gpuzi.testing.TreeOptions: struct
+  has_places: bool
 
 gpuzi.testing.Moment: struct
   time_ns: u64
@@ -1716,6 +1744,9 @@ gpuzi.testing.Thing: struct
 gpuzi.testing.ThingChildren: struct, used through its functions
   fn next(*testing.ThingChildren) ?testing.Thing
 
+gpuzi.testing.Things: struct, used through its functions
+  fn next(*testing.Things) ?testing.Thing
+
 gpuzi.testing.Written: struct
   bytes: []const u8
   caret: ?u32
@@ -1752,6 +1783,8 @@ gpuzi.low.View: struct
   changed: ?*const fn (*anyopaque) u16
   closed: ?*const fn (*anyopaque, WindowIndex) low.Reaction
   asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?low.Reaction
+  runs: ?*const fn (*anyopaque, bool) void
+  is_in_window: ?*const fn (*anyopaque) bool
   windows: ?*const fn (*anyopaque, low.Opener) void
   asked: ?*const fn (*anyopaque, testing.Asked) low.Reaction
   window_count: u8
@@ -2030,6 +2063,7 @@ gpuzi.ImageApp.Image: struct
   width: u32
   height: u32
   pixels: []const u8
+  fn to_png(ImageApp.Image, mem.Allocator) error{NoRoom,OutOfMemory}![]u8
 
 gpuzi.Ui.Options: struct
   entities: []const Kind

@@ -1,28 +1,36 @@
-//! Uses an app as a person would, without a screen, for tests. It is made with the public API
-//! alone, so it can be copied into any project.
+//! Uses an app as a person would, without a screen, for tests.
 
 const std = @import("std");
-const gpuzi = @import("gpuzi");
-
-/// What a window hears, such as an input, or a line from another program.
-const Event = std.meta.Child(@FieldType(gpuzi.testing.Moment, "event"));
+const core = @import("core");
+const platform = @import("platform");
+const scene = @import("scene");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Moment = platform.Moment;
+const TreeOptions = @import("reading_text.zig").TreeOptions;
+const Ui = @import("app_ui.zig").Ui;
+const write_tree_of = @import("reading_text.zig").write_tree;
 
 pub const Person = struct {
     gpa: std.mem.Allocator,
-    ui: *gpuzi.Ui,
-    app: gpuzi.testing.HeadlessApp,
+    ui: *Ui,
+    app: HeadlessApp,
     now_ns: u64 = 0,
 
+    /// What may end a run of the app.
+    pub const RunError = @typeInfo(
+        @typeInfo(@TypeOf(does)).@"fn".return_type.?,
+    ).error_union.error_set;
+
     /// The interface must not move from here on.
-    pub fn init(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !Person {
+    pub fn init(gpa: std.mem.Allocator, ui: *Ui) !Person {
         return .init_with(gpa, ui, .{});
     }
 
     /// In another window than the usual one, or in several.
     pub fn init_with(
         gpa: std.mem.Allocator,
-        ui: *gpuzi.Ui,
-        options: gpuzi.testing.HeadlessApp.Options,
+        ui: *Ui,
+        options: HeadlessApp.Options,
     ) !Person {
         var person: Person = .{ .gpa = gpa, .ui = ui, .app = try .init(gpa, options) };
         errdefer person.app.deinit(gpa);
@@ -36,8 +44,8 @@ pub const Person = struct {
 
     /// Each run is a window of its own, which has the focus only after `focus_gained`. Each input
     /// has a few empty moments after it: in one of them the app draws what changed.
-    pub fn does(person: *Person, inputs: []const gpuzi.testing.Input) !void {
-        var moments: [256]gpuzi.testing.Moment = undefined;
+    pub fn does(person: *Person, inputs: []const platform.Input) !void {
+        var moments: [256]Moment = undefined;
         var count: u32 = 0;
         for (0..inputs.len + 1) |index| {
             // With an empty one the app learns what time it is, before any timer.
@@ -58,7 +66,7 @@ pub const Person = struct {
     }
 
     /// Something that comes from outside of the window.
-    pub fn hears(person: *Person, event: Event) !void {
+    pub fn hears(person: *Person, event: platform.Event) !void {
         const start = person.after(1, null);
         var moment = person.after(1, null);
         moment.event = event;
@@ -66,7 +74,7 @@ pub const Person = struct {
         try person.app.run(person.ui.view(), &.{ start, moment, later, person.after(1, null) });
     }
 
-    fn after(person: *Person, milliseconds: u64, input: ?gpuzi.testing.Input) gpuzi.testing.Moment {
+    fn after(person: *Person, milliseconds: u64, input: ?platform.Input) Moment {
         person.now_ns += milliseconds * std.time.ns_per_ms;
         const event = input orelse return .{ .time_ns = person.now_ns };
         return .{ .time_ns = person.now_ns, .event = .{ .input = event } };
@@ -77,7 +85,7 @@ pub const Person = struct {
         try person.clicks_with(.left, name);
     }
 
-    pub fn clicks_with(person: *Person, button: gpuzi.testing.MouseButton, name: []const u8) !void {
+    pub fn clicks_with(person: *Person, button: platform.Button, name: []const u8) !void {
         const place = person.find(name) orelse return error.NotSeen;
         try person.does(&.{
             .{ .pointer_entered = .{
@@ -97,16 +105,16 @@ pub const Person = struct {
         });
     }
 
-    pub fn presses(person: *Person, comptime stroke: []const u8) !void {
+    pub fn presses(person: *Person, comptime stroke: []const u8) RunError!void {
         try person.does(&.{
-            .{ .key_pressed = .{ .key = .any, .stroke = gpuzi.testing.stroke(stroke) } },
+            .{ .key_pressed = .{ .key = .any, .stroke = core.stroke(stroke) } },
             .{ .key_released = .any },
         });
     }
 
     pub fn writes(person: *Person, text: []const u8) !void {
         for (text) |letter| try person.does(&.{
-            .{ .key_pressed = .{ .key = .any, .text = gpuzi.testing.KeyText.of(&.{letter}).? } },
+            .{ .key_pressed = .{ .key = .any, .text = platform.KeyText.of(&.{letter}).? } },
             .{ .key_released = .any },
         });
     }
@@ -115,24 +123,19 @@ pub const Person = struct {
         return person.find(name) != null;
     }
 
-    /// Goes through the window as a screen reader does, from the outside in.
-    pub fn find(person: *Person, name: []const u8) ?gpuzi.Rect {
+    /// What a screen reader finds in the window, as text: a line for each thing.
+    pub fn write_tree(
+        person: *Person,
+        writer: *std.Io.Writer,
+        options: TreeOptions,
+    ) !void {
+        const reading = person.ui.reading(.main) orelse return error.NotSeen;
+        try write_tree_of(&reading, writer, options);
+    }
+
+    /// Where the first one with this name is, from the outside in.
+    pub fn find(person: *Person, name: []const u8) ?scene.Rect {
         const reading = person.ui.reading(.main) orelse return null;
-        var waiting: [1_024]@TypeOf(reading.window()) = undefined;
-        waiting[0] = reading.window();
-        var count: u32 = 1;
-        while (count > 0) {
-            count -= 1;
-            const thing = waiting[count];
-            var room: [1_024]u8 = undefined;
-            const said = reading.name(thing, &room);
-            if (std.mem.eql(u8, said, name)) return reading.bounds(thing);
-            var inside = reading.children(thing);
-            while (inside.next()) |child| {
-                waiting[count] = child;
-                count += 1;
-            }
-        }
-        return null;
+        return reading.find(name);
     }
 };

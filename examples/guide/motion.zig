@@ -110,7 +110,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 const expect = std.testing.expect;
 
 test "motion: the drawer goes over its place and stays in it, and the star is only turned" {

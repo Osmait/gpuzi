@@ -159,7 +159,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 const expect = std.testing.expect;
 
 test "form: it is filled with the keyboard and with the mouse" {
@@ -199,4 +199,20 @@ test "form: the list of the select opens with a click" {
     try person.clicks("Plan");
     try person.clicks("Company");
     try expect(person.sees(", Company, without news, saved 0"));
+}
+
+test "form: what a screen reader finds is what the file says" {
+    const gpa = std.testing.allocator;
+    var ui: gpuzi.Ui = try .init(gpa, options);
+    defer ui.deinit(gpa);
+    try show_form(gpa, &ui);
+    var person: Person = try .init(gpa, &ui);
+    defer person.deinit();
+    try person.writes("Ada");
+    try person.clicks("Plan");
+
+    var tree: std.Io.Writer.Allocating = .init(gpa);
+    defer tree.deinit();
+    try person.write_tree(&tree.writer, .{});
+    try std.testing.expectEqualStrings(@embedFile("form.tree"), tree.written());
 }

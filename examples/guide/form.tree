@@ -1,0 +1,10 @@
+window
+  text_field "Name" holds "Ada"
+  check_box "Send me news"
+  combo_box "Plan" focused open
+    list
+      list_item "Free" row 1 of 3 chosen
+      list_item "Team" row 2 of 3
+      list_item "Company" row 3 of 3
+  button "Save"
+  label "Ada, Free, without news, saved 0"

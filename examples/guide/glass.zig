@@ -76,24 +76,17 @@ fn open(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
     try app.run();
 }
 
-/// The colors are multiplied by the alpha, as they come from the GPU.
 fn paint(gpa: std.mem.Allocator, io: std.Io, ui: *gpuzi.Ui, path: []const u8) !void {
     var app: gpuzi.ImageApp = undefined;
     try app.init(gpa, .{ .size = .{ .width = 420, .height = 320 }, .scale_120 = 240 }, ui.view());
     defer app.deinit(gpa);
     const image = try app.draw(ui.view());
-    var file = try std.Io.Dir.cwd().createFile(io, path, .{});
-    defer file.close(io);
-    var room: [4096]u8 = undefined;
-    var writer = file.writer(io, &room);
-    // The simplest kind of picture with an alpha, which most programs open.
-    try writer.interface.print("P7\nWIDTH {d}\nHEIGHT {d}\nDEPTH 4\nMAXVAL 255\n" ++
-        "TUPLTYPE RGB_ALPHA\nENDHDR\n", .{ image.width, image.height });
-    try writer.interface.writeAll(image.pixels);
-    try writer.interface.flush();
+    const file = try image.to_png(gpa);
+    defer gpa.free(file);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = file });
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 
 test "glass: the card is there" {
     const gpa = std.testing.allocator;

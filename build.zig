@@ -868,7 +868,9 @@ const Harness = struct {
                 harness.add_test(step, layer.name, layer.module);
             }
             harness.add_test(step, "simulator", harness.create_simulator(optimize, null, ""));
-            for ([_][]const u8{ "tidy", "comments", "plan", "mutate", "guide", "taffy_cases" }) |name| {
+            for ([_][]const u8{
+                "tidy", "comments", "plan", "mutate", "guide", "taffy_cases",
+            }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
             }

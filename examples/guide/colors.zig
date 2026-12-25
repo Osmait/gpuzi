@@ -62,7 +62,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 
 test "colors: the field takes the colors of the desktop, each time that they change" {
     const gpa = std.testing.allocator;

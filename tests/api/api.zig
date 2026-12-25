@@ -21,15 +21,15 @@ const Named = struct { name: []const u8, type: type };
 
 /// What an app uses only through its functions. Their fields are not of the interface.
 const closed = [_]type{
-    gpuzi.Handler,             gpuzi.HandlerOf(u32), gpuzi.testing.ThingChildren,
-    gpuzi.App,                 gpuzi.Ui,             gpuzi.Context(Sample),
-    gpuzi.Lease(Sample),       gpuzi.Builder,        gpuzi.Pen,
-    gpuzi.Timers,              gpuzi.Reading,        gpuzi.Channels,
-    gpuzi.Paths,               gpuzi.IconFinder,     gpuzi.Kind,
-    gpuzi.testing.HeadlessApp, gpuzi.testing.Loaded, gpuzi.testing.Recording,
-    gpuzi.low.Glyphs,          gpuzi.low.InputState, gpuzi.low.Scene,
-    gpuzi.low.Sources,         gpuzi.low.Clipboard,  gpuzi.ChannelEnd,
-    gpuzi.ImageApp,
+    gpuzi.Handler,           gpuzi.HandlerOf(u32),      gpuzi.testing.ThingChildren,
+    gpuzi.testing.Things,    gpuzi.App,                 gpuzi.Ui,
+    gpuzi.Context(Sample),   gpuzi.Lease(Sample),       gpuzi.Builder,
+    gpuzi.Pen,               gpuzi.Timers,              gpuzi.Reading,
+    gpuzi.Channels,          gpuzi.Paths,               gpuzi.IconFinder,
+    gpuzi.Kind,              gpuzi.testing.HeadlessApp, gpuzi.testing.Loaded,
+    gpuzi.testing.Recording, gpuzi.low.Glyphs,          gpuzi.low.InputState,
+    gpuzi.low.Scene,         gpuzi.low.Sources,         gpuzi.low.Clipboard,
+    gpuzi.ChannelEnd,        gpuzi.ImageApp,
 };
 
 /// Zig has no way to say that something is public only for the rest of the framework. These are,
@@ -68,8 +68,8 @@ const hidden = [_]struct { type, []const []const u8 }{
 
 /// Of the standard library, which has its own promises.
 const foreign = [_]type{
-    std.mem.Allocator, std.Io, std.SemanticVersion, std.mem.Allocator.Error, std.Io.Dir,
-    anyopaque,
+    std.mem.Allocator, std.Io,    std.Io.Writer, std.SemanticVersion, std.mem.Allocator.Error,
+    std.Io.Dir,        anyopaque,
 };
 
 const roots = [_]Named{

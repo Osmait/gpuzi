@@ -240,23 +240,26 @@ picture that a person saves. It waits until its texts and pictures are ready.
 
 <!-- from examples/guide/glass.zig -->
 ```zig
-/// The colors are multiplied by the alpha, as they come from the GPU.
 fn paint(gpa: std.mem.Allocator, io: std.Io, ui: *gpuzi.Ui, path: []const u8) !void {
     var app: gpuzi.ImageApp = undefined;
     try app.init(gpa, .{ .size = .{ .width = 420, .height = 320 }, .scale_120 = 240 }, ui.view());
     defer app.deinit(gpa);
     const image = try app.draw(ui.view());
-    var file = try std.Io.Dir.cwd().createFile(io, path, .{});
-    defer file.close(io);
-    var room: [4096]u8 = undefined;
-    var writer = file.writer(io, &room);
-    // The simplest kind of picture with an alpha, which most programs open.
-    try writer.interface.print("P7\nWIDTH {d}\nHEIGHT {d}\nDEPTH 4\nMAXVAL 255\n" ++
-        "TUPLTYPE RGB_ALPHA\nENDHDR\n", .{ image.width, image.height });
-    try writer.interface.writeAll(image.pixels);
-    try writer.interface.flush();
+    const file = try image.to_png(gpa);
+    defer gpa.free(file);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = file });
 }
 ```
+
+`image.pixels` has the colors multiplied by the alpha, as they come from the GPU. In a PNG they are not, so
+`to_png` rounds the colors of what is nearly clear.
+
+Paint with a `Ui` that no window shows. While an app runs, `draw` with its `Ui` gives `error.InWindow`: a view
+has one size at a time. To save what an open window shows, make another `Ui`, give its entities a copy of the
+state, and paint with that one, also inside of a handler.
+
+No side may have more than 8,192 pixels, or fewer on a small GPU. Beyond that `init` gives
+`error.ImageTooLarge`. At twice the size, that is 4,096 units.
 
 ## Icons of the desktop
 

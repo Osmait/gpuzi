@@ -17,11 +17,18 @@ const objc = stdx.objc;
 const assert = stdx.assert;
 
 const bytes_per_pixel = 4;
-const side_max = 8_192;
 
 const Picture = struct { texture: Id = null, pixels: Buffer = .{} };
 
 pub const Offscreen = struct {
+    /// Of an image, in pixels.
+    pub const side_max = 8_192;
+
+    /// Every GPU with Metal has at least as much.
+    pub fn side_max_of(_: *const Device) u32 {
+        return side_max;
+    }
+
     size: Size,
     renderer: Renderer,
     /// What the caller asks between `start` and `submit`.

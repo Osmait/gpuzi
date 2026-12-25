@@ -114,7 +114,7 @@ pub fn main(init: std.process.Init) !void {
     try app.run();
 }
 
-const Person = @import("person.zig").Person;
+const Person = gpuzi.testing.Person;
 
 test "it says that it was saved" {
     const gpa = std.testing.allocator;

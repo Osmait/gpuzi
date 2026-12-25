@@ -178,7 +178,7 @@ pub fn prepare(ui: *gpuzi.Ui) !gpuzi.Entity(Basket) {
     return basket;
 }
 
-const Person = @import("guide/person.zig").Person;
+const Person = gpuzi.testing.Person;
 const expect = std.testing.expect;
 
 test "basket: it counts with the mouse and with keys, and the shelf scrolls" {

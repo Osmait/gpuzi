@@ -24,6 +24,11 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   ([ADR 0133](adr/0133-the-screen-of-others.md)).
 - Without Wayland but with X11 an app opens there, where before it was `error.NoDesktop`. X11 is being tried
   ([ADR 0134](adr/0134-x11.md)).
+- `ImageApp.init` has `error.ImageTooLarge`, where before the app ended, and `ImageApp.draw` has
+  `error.InWindow`, for a `Ui` whose app runs at that moment ([guide](guide/images.md)).
+- `gpuzi.testing.Person` is what `person.zig` of the examples was. A copy of it goes on working.
+- A handler that asks for more things of the windows than there is room for ends the app with a message that
+  says so. The pixels of an icon count as given when `ask_window` returns.
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0
