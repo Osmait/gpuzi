@@ -210,6 +210,20 @@ pub const WindowEdge = enum {
 /// In units of the app, which are pixels only at scale 1.
 pub const Size = struct { width: u32, height: u32 };
 
+/// The picture of a window that somebody asked to paint: how large it is, in pixels.
+pub const WindowPicture = packed struct(u64) {
+    /// Zero for one that could not be painted, and then there are no pixels.
+    width: u16 = 0,
+    height: u16 = 0,
+    /// The numbers of its colors are those of Display P3, and not those of sRGB.
+    is_display_p3: bool = false,
+    _: u31 = 0,
+
+    pub fn is_painted(picture: WindowPicture) bool {
+        return picture.width > 0;
+    }
+};
+
 /// What an app asks of the desktop for one of its windows. The desktop may not do it: a tiling one
 /// does not minimize, for example. What it did is seen in `WindowState`.
 pub const WindowCommand = union(enum) {

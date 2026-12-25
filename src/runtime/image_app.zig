@@ -64,7 +64,7 @@ pub const ImageApp = struct {
     };
 
     /// In place, because the target points to the device. The view is `ui.view()`, of a `Ui` that
-    /// no window shows: to paint what an open window has, make another `Ui` with the same state.
+    /// no window shows. What an open window has is painted by `Context.paint_window`.
     pub fn init(
         app: *ImageApp,
         allocator: std.mem.Allocator,

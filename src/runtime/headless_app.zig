@@ -219,6 +219,11 @@ pub const HeadlessApp = struct {
                 app.queue.push_in(driver.loop.now_ns, which, .{ .geometry = geometry });
             }
 
+            fn paint(context: *anyopaque, which: WindowIndex) bool {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                return driver.loop.ask_picture(which);
+            }
+
             fn keep(context: *anyopaque, which: WindowIndex) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 driver.app.kept_windows[which.index()] += 1;
@@ -442,6 +447,7 @@ pub const HeadlessApp = struct {
             .set_menus = &Driver(Window).set_menus,
             .keep = &Driver(Window).keep,
             .hide = &Driver(Window).hide,
+            .paint = &Driver(Window).paint,
         });
         try loop.run(view);
         for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {

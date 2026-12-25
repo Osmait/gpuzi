@@ -81,6 +81,8 @@ pub const WindowWish = union(enum) {
     hide: WindowIndex,
     /// On the screen again, in front of the others and with the focus.
     raise: WindowIndex,
+    /// Into a picture, for whoever asked last.
+    paint: struct { window: WindowIndex, handler: HandlerOf(stdx.WindowPicture) },
     /// Null for the window whose input is being answered.
     command: struct { window: ?WindowIndex, what: stdx.WindowCommand },
 };
@@ -291,6 +293,21 @@ pub fn Context(comptime T: type) type {
         /// a desktop may refuse it to who asks without a reason.
         pub fn raise_window(context: *Self, window: WindowIndex) void {
             context.inner.wish_window(.{ .raise = window });
+        }
+
+        /// Paints what a window shows into a picture, with what floats over it, such as for a file
+        /// or for the clipboard. `handler` hears its size after the next frame of the window, and
+        /// `context.told()` has its pixels while it runs: red, green, blue and alpha, row after
+        /// row, with the colors multiplied by the alpha. When there is none, because the window
+        /// closed or the GPU had no room, `WindowPicture.is_painted` says no. A window that is not
+        /// seen is painted when it is seen again. Whoever asks again before that is heard instead.
+        pub fn paint_window(
+            context: *Self,
+            window: WindowIndex,
+            handler: HandlerOf(stdx.WindowPicture),
+        ) void {
+            const wish: WindowWish = .{ .paint = .{ .window = window, .handler = handler } };
+            context.inner.wish_window(wish);
         }
 
         /// How the desktop shows the window that is described or answered now. A view that reads it
@@ -1382,7 +1399,7 @@ pub const Store = struct {
                 },
                 else => {},
             },
-            .close, .keep, .hide, .raise => {},
+            .close, .keep, .hide, .raise, .paint => {},
         }
     }
 

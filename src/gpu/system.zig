@@ -30,6 +30,11 @@ pub const Offscreen = if (has_vulkan)
 else
     @import("metal/offscreen.zig").Offscreen;
 
+pub const Picture = if (has_vulkan)
+    @import("picture.zig").Picture
+else
+    @import("metal/picture.zig").Picture;
+
 pub const PipelineMaker = if (has_vulkan)
     @import("pipeline_maker.zig").PipelineMaker
 else
@@ -51,6 +56,7 @@ test {
         _ = @import("device.zig");
         _ = @import("glyph_textures.zig");
         _ = @import("offscreen.zig");
+        _ = @import("picture.zig");
         _ = @import("pipeline.zig");
         _ = @import("pipeline_maker.zig");
         _ = @import("renderer.zig");
@@ -59,6 +65,8 @@ test {
     } else {
         _ = @import("metal/device.zig");
         _ = @import("metal/offscreen.zig");
+        _ = @import("metal/picture.zig");
+        _ = @import("metal/picture_test.zig");
         _ = @import("metal/popups.zig");
         _ = @import("metal/renderer.zig");
         _ = @import("metal/popup_test.zig");

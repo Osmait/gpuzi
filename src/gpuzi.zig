@@ -35,6 +35,8 @@ pub const Pace = runtime.Pace;
 /// `.main` is the one that the app opens with, and `.of(1)` the next one of `Ui.Options.windows`.
 pub const WindowIndex = core.WindowIndex;
 pub const WindowEdge = core.WindowEdge;
+/// What `Context.paint_window` made.
+pub const WindowPicture = core.WindowPicture;
 /// How the desktop shows a window: `Context.window_state`.
 pub const WindowState = core.WindowState;
 /// What is seen through a window: `App.Options.backdrop`.
@@ -414,6 +416,8 @@ pub const low = struct {
     pub const Reaction = runtime.Reaction;
     pub const Outcome = runtime.Outcome;
     pub const Opener = runtime.Opener;
+    /// What `View.painted` hears of a window.
+    pub const PaintedWindow = runtime.PaintedWindow;
     /// What `Opener.open` needs to know of a window.
     pub const WindowOptions = runtime.WindowOptions;
     /// What `View.floats` says of each one.

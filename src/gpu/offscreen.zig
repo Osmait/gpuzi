@@ -5,32 +5,16 @@ const std = @import("std");
 const vk = @import("vulkan");
 const scene = @import("scene");
 const stdx = @import("stdx");
-const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const Picture = @import("picture.zig").Picture;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
-const color_range = @import("device.zig").color_range;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const assert = stdx.assert;
 
 const format: vk.Format = .r8g8b8a8_unorm;
-const bytes_per_pixel = 4;
-
-const readback_memory = [_]vk.MemoryPropertyFlags{
-    .{ .host_visible = true, .host_coherent = true, .host_cached = true },
-    .{ .host_visible = true, .host_coherent = true },
-};
-
-/// What a frame draws to.
-const Picture = struct {
-    image: vk.Image = .null,
-    memory: vk.DeviceMemory = .null,
-    view: vk.ImageView = .null,
-    pixels: Buffer = .{},
-};
-
 pub const Offscreen = struct {
     /// Of an image, in pixels.
     pub const side_max = 8_192;
@@ -45,7 +29,7 @@ pub const Offscreen = struct {
     renderer: ?Renderer = null,
     /// What the caller asks between `start` and `submit`.
     glyphs: Glyphs,
-    pictures: [frames_in_flight]Picture = @splat(.{}),
+    pictures: [frames_in_flight]?Picture = @splat(null),
     slot_next: u32 = 0,
 
     pub const Options = struct {
@@ -82,53 +66,13 @@ pub const Offscreen = struct {
             .narrows = options.narrows,
             .maker = options.maker,
         });
-        for (&offscreen.pictures) |*picture| try offscreen.init_picture(picture);
+        for (&offscreen.pictures) |*picture| picture.* = try .init(device, size, format);
         return offscreen;
-    }
-
-    fn init_picture(offscreen: *const Offscreen, picture: *Picture) !void {
-        const handle = offscreen.device.handle;
-        const size = offscreen.size;
-        picture.image = try handle.createImage(&.{
-            .image_type = .@"2d",
-            .format = format,
-            .extent = .{ .width = size.width, .height = size.height, .depth = 1 },
-            .mip_levels = 1,
-            .array_layers = 1,
-            .samples = .{ .@"1" = true },
-            .tiling = .optimal,
-            .usage = .{ .color_attachment = true, .transfer_src = true },
-            .sharing_mode = .exclusive,
-            .initial_layout = .undefined,
-        }, null);
-        const requirements = handle.getImageMemoryRequirements(picture.image);
-        const wishes = [_]vk.MemoryPropertyFlags{ .{ .device_local = true }, .{} };
-        picture.memory = try offscreen.device.allocate(requirements, &wishes);
-        try handle.bindImageMemory(picture.image, picture.memory, 0);
-        picture.view = try handle.createImageView(&.{
-            .image = picture.image,
-            .view_type = .@"2d",
-            .format = format,
-            .components = .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
-            .subresource_range = color_range,
-        }, null);
-        picture.pixels = try .init(
-            offscreen.device,
-            size.width * size.height * bytes_per_pixel,
-            .{ .transfer_dst = true },
-            &readback_memory,
-        );
     }
 
     /// Every frame must have been waited for.
     pub fn deinit(offscreen: *Offscreen, allocator: std.mem.Allocator) void {
-        const handle = offscreen.device.handle;
-        for (&offscreen.pictures) |*picture| {
-            picture.pixels.deinit(offscreen.device);
-            handle.destroyImageView(picture.view, null);
-            handle.destroyImage(picture.image, null);
-            handle.freeMemory(picture.memory, null);
-        }
+        for (&offscreen.pictures) |*maybe| if (maybe.*) |*picture| picture.deinit();
         if (offscreen.renderer) |*renderer| renderer.deinit();
         offscreen.glyphs.deinit(allocator);
         offscreen.* = undefined;
@@ -149,7 +93,7 @@ pub const Offscreen = struct {
         content: []const scene.Primitive,
     ) !void {
         assert(slot == offscreen.slot_next);
-        const picture = offscreen.pictures[slot];
+        const picture = &offscreen.pictures[slot].?;
         try offscreen.renderer.?.draw(slot, .{
             .image = picture.image,
             .view = picture.view,
@@ -170,7 +114,7 @@ pub const Offscreen = struct {
     pub fn wait(offscreen: *Offscreen, slot: u32) ![]const u8 {
         try offscreen.renderer.?.wait(slot);
         offscreen.glyphs.rendered(slot);
-        return offscreen.pictures[slot].pixels.bytes;
+        return offscreen.pictures[slot].?.bytes();
     }
 
     /// All of it at once. Starts the frame too, when the caller had no glyphs to ask for.

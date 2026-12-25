@@ -77,6 +77,7 @@ pub const AppMenuItem = @import("stdx").AppMenuItem;
 pub const SystemItem = @import("stdx").SystemItem;
 pub const WindowIndex = @import("stdx").WindowIndex;
 pub const WindowEdge = @import("stdx").WindowEdge;
+pub const WindowPicture = @import("stdx").WindowPicture;
 pub const WindowState = @import("stdx").WindowState;
 pub const TitleButtons = @import("stdx").TitleButtons;
 pub const Heat = @import("stdx").Heat;

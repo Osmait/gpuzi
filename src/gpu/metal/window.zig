@@ -10,14 +10,17 @@ const Frame = @import("../frame_schedule.zig").Frame;
 const FrameSchedule = @import("../frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("../glyphs.zig").Glyphs;
 const Id = objc.Id;
+const Picture = @import("picture.zig").Picture;
 const Popup = @import("popups.zig").Popup;
 const PopupDraw = @import("../popups.zig").PopupDraw;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("../frame_schedule.zig").Size;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
+const picture_slot = @import("renderer.zig").picture_slot;
 const popups_max = @import("../popups.zig").popups_max;
 const send = objc.send;
+const swap_red_and_blue = @import("../picture_pixels.zig").swap_red_and_blue;
 const assert = stdx.assert;
 
 const ColorSpace = *const opaque {};
@@ -249,6 +252,44 @@ pub const Window = struct {
             window.schedule.device_lost();
             return false;
         };
+    }
+
+    /// What a frame that `finish` accepted had, painted again into a picture with what floats over
+    /// it. Waits for the graphics card. Whoever calls ends the picture, which does not need the
+    /// window.
+    pub fn paint(
+        window: *Window,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) (Renderer.Error || Picture.Error)!Picture {
+        assert(!window.schedule.lost);
+        return window.try_paint(background, content) catch |failure| {
+            if (failure == error.DeviceLost) window.schedule.device_lost();
+            return failure;
+        };
+    }
+
+    fn try_paint(
+        window: *Window,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) (Renderer.Error || Picture.Error)!Picture {
+        const renderer = &window.renderer.?;
+        var picture: Picture = try .init(window.device, window.frame_size(), .bgra8);
+        // What is still being drawn keeps what it needs.
+        errdefer picture.deinit();
+        try renderer.draw_popup(picture_slot, .{
+            .texture = picture.texture,
+            .size = picture.size,
+            .after = .{ .copy_to = picture.pixels.handle },
+        }, background, .{
+            .all = window.glyphs.videos,
+            .named = window.glyphs.videos_named,
+        }, content);
+        try renderer.wait_popup(picture_slot);
+        swap_red_and_blue(picture.bytes());
+        picture.is_display_p3 = window.options.colors == .display_p3;
+        return picture;
     }
 
     pub fn is_rendering(window: *const Window) bool {

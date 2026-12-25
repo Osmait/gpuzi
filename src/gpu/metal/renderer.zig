@@ -51,6 +51,8 @@ pub const PipelineMaker = struct {};
 
 /// Each popup draws in turns, as the window does, with its own resources.
 const popup_slots = popups_max * frames_in_flight;
+/// After those of the popups, for the picture of a window (ADR 0142).
+pub const picture_slot = popup_slots;
 
 pub const Target = struct {
     texture: Id,
@@ -85,8 +87,9 @@ pub const Renderer = struct {
     videos: ?VideoTextures = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
     /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
-    /// drawn for the first time, because most windows never show that many.
-    popup_frames: [popup_slots]FrameResources = @splat(.{}),
+    /// drawn for the first time, because most windows never show that many. The last one is of the
+    /// picture.
+    popup_frames: [popup_slots + 1]FrameResources = @splat(.{}),
 
     pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
 
@@ -167,14 +170,14 @@ pub const Renderer = struct {
         renderer: *Renderer,
         slot: u32,
         target: Target,
+        background: scene.Color,
         videos: NamedVideos,
         primitives: []const scene.Primitive,
     ) Error!void {
         const frame = &renderer.popup_frames[slot];
         if (frame.instances.handle == null) frame.instances = try renderer.create_instances();
-        // Its corners are round, so what is around them has to be seen through.
         try renderer.draw_with(frame, null, target, .{
-            .background = .transparent,
+            .background = background,
             .primitives = primitives,
             .uploads = &.{},
             .videos = videos.all,

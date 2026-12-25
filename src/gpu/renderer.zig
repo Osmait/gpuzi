@@ -25,6 +25,8 @@ const leave_out = @import("videos.zig").leave_out;
 const popups_max = @import("popups.zig").popups_max;
 /// Each popup draws in turns, as the window does, with its own resources (ADR 0038).
 pub const popup_slots = popups_max * frames_in_flight;
+/// After those of the popups, for the picture of a window (ADR 0142).
+pub const picture_slot = popup_slots;
 const assert = stdx.assert;
 
 /// A frame that takes longer than this means that the GPU hangs.
@@ -91,8 +93,8 @@ pub const Renderer = struct {
     frames: [frames_in_flight]FrameResources = @splat(.{}),
     primitives_max: u32,
     /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
-    /// needed for the first time: most windows never show a popup.
-    popup_frames: [popup_slots]FrameResources = @splat(.{}),
+    /// needed for the first time: most windows never show a popup. The last one is of the picture.
+    popup_frames: [popup_slots + 1]FrameResources = @splat(.{}),
 
     pub const Options = struct {
         primitives_max: u32,

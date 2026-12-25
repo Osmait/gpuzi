@@ -11,6 +11,7 @@ const Glyphs = @import("glyphs.zig").Glyphs;
 const PopupDraw = @import("popups.zig").PopupDraw;
 const Size = @import("frame_schedule.zig").Size;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const picture_bytes = @import("picture_pixels.zig").picture_bytes;
 const popups_max = @import("popups.zig").popups_max;
 const assert = stdx.assert;
 
@@ -22,6 +23,35 @@ pub const PopupShown = struct {
     digest: u64 = 0,
     /// It could not be drawn the last time, so what it shows is from before.
     is_old: bool = false,
+};
+
+/// Stands for a `Picture` of the GPU.
+pub const BlankPicture = struct {
+    owner: *Recorder,
+    size: Size,
+    pixels: []u8,
+    is_display_p3: bool = false,
+
+    /// Only somebody who asks for one needs the room, and the system gives it already clear.
+    const memory = std.heap.page_allocator;
+
+    fn init(owner: *Recorder, size: Size) !BlankPicture {
+        const count = picture_bytes(size) orelse return error.PictureTooLarge;
+        const pixels = try memory.alloc(u8, count);
+        @memset(pixels, 0);
+        owner.pictures_alive += 1;
+        return .{ .owner = owner, .size = size, .pixels = pixels };
+    }
+
+    pub fn deinit(picture: *BlankPicture) void {
+        picture.owner.pictures_alive -= 1;
+        memory.free(picture.pixels);
+        picture.* = undefined;
+    }
+
+    pub fn bytes(picture: *const BlankPicture) []u8 {
+        return picture.pixels;
+    }
 };
 
 pub const Recorder = struct {
@@ -48,6 +78,11 @@ pub const Recorder = struct {
     trouble_count: u32 = 0,
     /// No frame can start, as when the graphics card still has the last ones.
     is_busy: bool = false,
+    /// Pictures of the window that were asked for, also the ones that were refused.
+    picture_count: u32 = 0,
+    /// Those that nobody has ended.
+    pictures_alive: u32 = 0,
+    refuses_pictures: bool = false,
     /// The same for one frame in this many. Zero for none.
     busy_every: u32 = 0,
     start_count: u32 = 0,
@@ -221,6 +256,18 @@ pub const Recorder = struct {
         };
         recorder.popup_draw_count += 1;
         return true;
+    }
+
+    /// As a window that could be painted, but there is nobody to paint it: every pixel is clear.
+    pub fn paint(
+        recorder: *Recorder,
+        _: scene.Color,
+        content: []const scene.Primitive,
+    ) !BlankPicture {
+        try recorder.glyphs.check_submitted(content);
+        recorder.picture_count += 1;
+        if (recorder.refuses_pictures) return error.OutOfDeviceMemory;
+        return .init(recorder, recorder.frame_size());
     }
 
     pub fn take_duration_ns(_: *Recorder) ?u64 {

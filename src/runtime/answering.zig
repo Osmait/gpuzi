@@ -17,7 +17,7 @@ pub fn turn_to(ui: *Ui, window: WindowIndex) void {
             command.window = ui.at;
         },
         // They say which one.
-        .open, .close, .keep, .hide, .raise => {},
+        .open, .close, .keep, .hide, .raise, .paint => {},
     };
     ui.at = window;
     ui.store.window_state = ui.window_here().now.state;

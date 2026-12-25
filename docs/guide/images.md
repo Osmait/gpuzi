@@ -261,11 +261,50 @@ fn paint(gpa: std.mem.Allocator, io: std.Io, ui: *gpuzi.Ui, path: []const u8) !v
 `to_png` rounds the colors of what is nearly clear.
 
 Paint with a `Ui` that no window shows. While an app runs, `draw` with its `Ui` gives `error.InWindow`: a view
-has one size at a time. To save what an open window shows, make another `Ui`, give its entities a copy of the
-state, and paint with that one, also inside of a handler.
+has one size at a time. What an open window shows is painted by the window itself, as the next part says.
 
 No side may have more than 8,192 pixels, or fewer on a small GPU. Beyond that `init` gives
 `error.ImageTooLarge`. At twice the size, that is 4,096 units.
+
+## A picture of an open window
+
+`context.paint_window` paints what a window shows into a picture, with the menus and the other views that float
+over it. The handler hears how large it is after the next frame, and has its pixels in `context.told()` while it
+runs.
+
+<!-- from examples/guide/glass.zig -->
+```zig
+    pub fn ask(_: *Page, context: *Context) void {
+        context.paint_window(.main, context.on(.save));
+    }
+
+    pub fn save(page: *Page, context: *Context, picture: gpuzi.WindowPicture) void {
+        if (!picture.is_painted()) return std.log.warn("there is no picture", .{});
+        page.write(picture, context.told()) catch |failure| {
+            std.log.warn("the picture was not saved: {t}", .{failure});
+        };
+    }
+
+    fn write(page: *Page, picture: gpuzi.WindowPicture, pixels: []const u8) !void {
+        const image: gpuzi.ImageApp.Image = .{
+            .width = picture.width,
+            .height = picture.height,
+            .pixels = pixels,
+        };
+        const file = try image.to_png(page.data.gpa);
+        defer page.data.gpa.free(file);
+        const place = std.Io.Dir.cwd();
+        try place.writeFile(page.data.io, .{ .sub_path = "glass.png", .data = file });
+    }
+```
+
+- The handler always runs once. When the window closed, or the GPU had no room, `is_painted()` says no.
+- A window that is not seen has no frames. It is painted when it is seen again.
+- There is one picture of each window at a time. Who asks again before the frame is heard instead.
+- What is behind a window that lets the desktop through is not in the picture: there it is clear.
+- With `is_display_p3` the numbers of its colors are those of Display P3. A PNG of `to_png` does not say so.
+- It stops the app until the GPU has finished, so it is for what a person asks for, and not for each frame.
+- In a test without a window, `testing.HeadlessApp` gives a picture of the right size where all is clear.
 
 ## Icons of the desktop
 

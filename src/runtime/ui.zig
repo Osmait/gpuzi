@@ -344,6 +344,7 @@ pub const Ui = struct {
         if ((ui.gesture.window orelse ui.at) == window) ui.gesture.lose();
         if (ui.at == window) ui.turn_to(.main);
         ui.window_at(window).close();
+        ui.window_at(window).lose_picture();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
         if (ui.pasted_in == window) ui.pasted_in = .main;
@@ -449,6 +450,7 @@ pub const Ui = struct {
             .closed = &closed,
             .asks_to_close = &asks_to_close,
             .asks_to_quit = &asks_to_quit,
+            .painted = &hear_painted,
             .windows = &take_opener,
             .speak = &speak,
             .asked = &do_asked,
@@ -484,6 +486,8 @@ pub const Ui = struct {
         ui.opener = opener;
         ui.store.windows = .{ .context = ui, .do_now = &open_and_close_now };
         ui.window_at(.main).now.title = .of(opener.title);
+        // One that was asked for in the app before this one.
+        for (ui.windows) |*some| some.lose_picture();
         ui.desktop.show_menus(ui);
         ui.put_away_at_start();
         // A test that wants to be heard says where.
@@ -615,6 +619,7 @@ pub const Ui = struct {
                 keep(opener.context, window);
             },
             .hide => |window| ui.put_away(window),
+            .paint => |asked| ui.ask_picture(asked.window, asked.handler),
             .raise => |window| if (ui.opener) |opener| {
                 const desktop = if (ui.sources.desktop) |*some| some else null;
                 const word = if (desktop) |some| some.take_token() else null;
@@ -1409,7 +1414,7 @@ pub const Ui = struct {
         if (ui.is_stopped()) return false;
         if (ui.is_aim_lost or ui.keyboard.is_lost or ui.gesture.is_lost) return true;
         for (ui.windows) |*some| {
-            if (some.is_unheard) return true;
+            if (some.is_unheard or some.is_picture_lost) return true;
         }
         return false;
     }
@@ -1423,12 +1428,62 @@ pub const Ui = struct {
             ui.gesture.hold_nothing(ui);
         }
         ui.lose_aim();
-        for (ui.windows) |*some| {
+        for (ui.windows, 0..) |*some, window| {
+            if (some.is_picture_lost) ui.tell_painted(.of(window), .{}, "");
             if (!some.is_unheard) continue;
             some.is_unheard = false;
             // It is not there any more, so who hears it is in the first one.
             answering.run_in(ui, .main, some.on_closed orelse continue, "");
         }
+    }
+
+    fn ask_picture(
+        ui: *Ui,
+        window: WindowIndex,
+        handler: core.HandlerOf(stdx.WindowPicture),
+    ) void {
+        const some = ui.window_at(window);
+        some.on_painted = handler;
+        const opener = ui.opener orelse return some.lose_picture();
+        const wants = opener.paint orelse return some.lose_picture();
+        some.is_picture_lost = !wants(opener.context, window);
+    }
+
+    fn hear_painted(
+        context: *anyopaque,
+        window: WindowIndex,
+        painted: ?loop_zig.PaintedWindow,
+    ) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const picture = painted orelse {
+            ui.window_at(window).lose_picture();
+            return ui.look();
+        };
+        // An app that is stopped hears it when it goes on, and the pixels are gone by then.
+        if (ui.is_stopped()) {
+            ui.window_at(window).lose_picture();
+            return .same;
+        }
+        ui.tell_painted(window, .{
+            .width = @intCast(picture.size.width),
+            .height = @intCast(picture.size.height),
+            .is_display_p3 = picture.is_display_p3,
+        }, picture.pixels);
+        return ui.look();
+    }
+
+    fn tell_painted(
+        ui: *Ui,
+        window: WindowIndex,
+        picture: stdx.WindowPicture,
+        pixels: []const u8,
+    ) void {
+        const some = ui.window_at(window);
+        some.is_picture_lost = false;
+        const handler = some.on_painted orelse return;
+        // Before it runs, because it may ask for another one.
+        some.on_painted = null;
+        answering.run_in(ui, window, handler.with(picture), pixels);
     }
 
     fn tell_hover(ui: *Ui, window: WindowIndex) void {

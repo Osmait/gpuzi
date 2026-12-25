@@ -126,6 +126,9 @@ pub const View = struct {
     /// Whether an app runs with it now. Then it cannot be painted into an image too, which would
     /// give its window another size. Null for what does not know.
     is_in_window: ?*const fn (*anyopaque) bool = null,
+    /// The picture that `Opener.paint` asked for, only for as long as this runs. Null when it could
+    /// not be painted.
+    painted: ?*const fn (*anyopaque, WindowIndex, ?PaintedWindow) Reaction = null,
     /// Called when the app starts to run, with what opens, closes and controls its windows. Null
     /// for an app that does none of it.
     windows: ?*const fn (*anyopaque, Opener) void = null,
@@ -142,6 +145,14 @@ pub const View = struct {
     /// The most shapes that `draw` puts in a scene. 64 bytes each, three times: one in the scene
     /// and one for each frame in flight.
     primitives_max: u32 = 32_768,
+};
+
+/// What a window showed.
+pub const PaintedWindow = struct {
+    size: platform.Size,
+    /// RGBA, row after row, with the colors multiplied by the alpha.
+    pixels: []const u8,
+    is_display_p3: bool,
 };
 
 /// Opens and closes the windows after the first one, for whoever runs the app (ADR 0041).
@@ -173,6 +184,9 @@ pub const Opener = struct {
     hear: ?*const fn (*anyopaque, stdx.Hearing) void = null,
     /// What one asked for goes in the queue, as if it came from the desktop.
     ask: ?*const fn (*anyopaque, platform.Asked) void = null,
+    /// What the window shows after its next frame goes to `View.painted`. False when it is not
+    /// open. Null where nothing can be painted.
+    paint: ?*const fn (*anyopaque, WindowIndex) bool = null,
     /// Of the first window. The others said theirs.
     title: []const u8 = "",
     /// Somebody may be looking at the windows, so a screen reader may be listening too.
@@ -302,6 +316,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             needs_frame: bool = true,
             /// It does not wait for the pace.
             is_urgent: bool = true,
+            /// Somebody waits for a picture of it.
+            is_picture_wanted: bool = false,
             /// When its last frame was drawn, or when it was due if it came on time.
             drawn_ns: u64 = 0,
             /// The app wanted to show more than its scene holds, and somebody was told.
@@ -394,6 +410,15 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const part = &(loop.parts[window.index()] orelse return);
             part.backdrop = backdrop;
             part.ask_now();
+        }
+
+        /// Its next frame that has everything is painted into a picture too. False when it is not
+        /// open.
+        pub fn ask_picture(loop: *Self, window: WindowIndex) bool {
+            const part = loop.part_of(window) orelse return false;
+            part.is_picture_wanted = true;
+            part.ask_now();
+            return true;
         }
 
         pub fn is_open(loop: *const Self, window: WindowIndex) bool {
@@ -728,10 +753,40 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = part.target.take_duration_ns(),
             });
-            if (shown) return .shown;
+            if (shown) {
+                // The last thing too, for the same reason.
+                if (part.is_picture_wanted and wish != .incomplete) {
+                    loop.paint(view, window, part, items);
+                }
+                return .shown;
+            }
             // The last thing, because the window may close when the app hears it.
             _ = loop.tell(view, window, .lost);
             return .lost;
+        }
+
+        /// Right after a frame, whose glyphs are still there. The floats are in it, also those that
+        /// have a popup of their own.
+        fn paint(
+            loop: *Self,
+            view: View,
+            window: WindowIndex,
+            part: *Part,
+            items: []const scene.Primitive,
+        ) void {
+            part.is_picture_wanted = false;
+            const hear = view.painted orelse return;
+            var picture = part.target.paint(part.background_shown(), items) catch |failure| {
+                stdx.log.warn("window {d} could not be painted: {t}", .{ window, failure });
+                _ = loop.react(view, hear(view.context, window, null));
+                return;
+            };
+            defer picture.deinit();
+            _ = loop.react(view, hear(view.context, window, .{
+                .size = .{ .width = picture.size.width, .height = picture.size.height },
+                .pixels = picture.bytes(),
+                .is_display_p3 = picture.is_display_p3,
+            }));
         }
 
         /// A scene without room for everything shows what fitted, and the app goes on.

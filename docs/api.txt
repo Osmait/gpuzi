@@ -48,6 +48,7 @@ gpuzi.Context(T): struct, used through its functions
   fn is_quit_asked(*const Context(T)) bool
   fn hide_window(*Context(T), WindowIndex) void
   fn raise_window(*Context(T), WindowIndex) void
+  fn paint_window(*Context(T), WindowIndex, HandlerOf(WindowPicture)) void
   fn window_state(*const Context(T)) WindowState
   fn ask_window(*Context(T), WindowCommand) void
   fn ask_window_in(*Context(T), WindowIndex, WindowCommand) void
@@ -144,7 +145,7 @@ gpuzi.App: struct, used through its functions
 
 gpuzi.ImageApp: struct, used through its functions
   const side_max
-  fn init(*ImageApp, mem.Allocator, ImageApp.Options, low.View) error{CompressionExhaustedEXT,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,ImageTooLarge,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,LayerNotPresent,MemoryMapFailed,NoSuitableDevice,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,TooManyObjects,Unknown,VulkanMissing}!void
+  fn init(*ImageApp, mem.Allocator, ImageApp.Options, low.View) error{CompressionExhaustedEXT,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,ImageTooLarge,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,LayerNotPresent,MemoryMapFailed,NoSuitableDevice,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,PictureTooLarge,TooManyObjects,Unknown,VulkanMissing}!void
   fn deinit(*ImageApp, mem.Allocator) void
   fn draw(*ImageApp, low.View) error{CompressionExhaustedEXT,DeviceLost,FragmentedPool,GpuTimeout,InWindow,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,MemoryMapFailed,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfPoolMemory,SceneFull,Unknown}!ImageApp.Image
 
@@ -257,6 +258,13 @@ gpuzi.WindowEdge: enum
   .top_right
   .bottom_left
   .bottom_right
+
+gpuzi.WindowPicture: struct
+  width: u16
+  height: u16
+  is_display_p3: bool
+  _: u31
+  fn is_painted(WindowPicture) bool
 
 gpuzi.WindowState: struct
   is_maximized: bool
@@ -1876,6 +1884,7 @@ gpuzi.low.View: struct
   asks_to_quit: ?*const fn (*anyopaque) ?low.Reaction
   runs: ?*const fn (*anyopaque, bool) void
   is_in_window: ?*const fn (*anyopaque) bool
+  painted: ?*const fn (*anyopaque, WindowIndex, ?low.PaintedWindow) low.Reaction
   windows: ?*const fn (*anyopaque, low.Opener) void
   asked: ?*const fn (*anyopaque, testing.Asked) low.Reaction
   window_count: u8
@@ -1909,8 +1918,14 @@ gpuzi.low.Opener: struct
   control: *const fn (*anyopaque, WindowIndex, WindowCommand) void
   raise: *const fn (*anyopaque, WindowIndex, [:0]const u8) void
   name: *const fn (*anyopaque, WindowIndex) []const u8
+  paint: ?*const fn (*anyopaque, WindowIndex) bool
   title: []const u8
   is_on_desktop: bool
+
+gpuzi.low.PaintedWindow: struct
+  size: Size
+  pixels: []const u8
+  is_display_p3: bool
 
 gpuzi.low.WindowOptions: struct
   title: [:0]const u8

@@ -65,6 +65,7 @@ pub const Push = platform.Push;
 pub const Point = platform.Point;
 pub const Opener = @import("loop.zig").Opener;
 pub const Pace = @import("loop.zig").Pace;
+pub const PaintedWindow = @import("loop.zig").PaintedWindow;
 pub const Reaction = @import("loop.zig").Reaction;
 pub const Recording = @import("recording.zig").Recording;
 pub const Reset = platform.Reset;
@@ -375,6 +376,7 @@ pub const App = struct {
             .press_title_bar_twice = if (has_title_bars) &press_title_bar_twice else null,
             .keep = if (comptime @hasDecl(platform.Window, "keep_window")) &keep_window else null,
             .hide = if (comptime @hasDecl(platform.Window, "hide_window")) &hide_window else null,
+            .paint = &paint_window,
             .hear = if (comptime @hasField(platform.Window, "hearing")) &hear else null,
             .ask = if (comptime @hasField(platform.Window, "hearing")) &ask else null,
             .title = std.mem.span(app.title),
@@ -470,6 +472,11 @@ pub const App = struct {
         if (comptime @hasDecl(platform.Window, "keep_window")) app.window.keep_window(which);
     }
 
+    fn paint_window(context: *anyopaque, which: WindowIndex) bool {
+        const app: *App = @ptrCast(@alignCast(context));
+        return app.loop.ask_picture(which);
+    }
+
     fn hide_window(context: *anyopaque, which: WindowIndex) void {
         const app: *App = @ptrCast(@alignCast(context));
         if (comptime @hasDecl(platform.Window, "hide_window")) app.window.hide_window(which);
@@ -551,6 +558,7 @@ test {
     _ = @import("headless_app.zig");
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
+    _ = @import("painting_test.zig");
     _ = @import("past_edge_test.zig");
     _ = @import("text_keys_test.zig");
     _ = @import("chord_test.zig");

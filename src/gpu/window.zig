@@ -12,14 +12,17 @@ const Device = @import("device.zig").Device;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const Picture = @import("picture.zig").Picture;
 const Popup = @import("popups.zig").Popup;
 const PopupDraw = @import("popups.zig").PopupDraw;
+const picture_slot = @import("renderer.zig").picture_slot;
 const popups_max = @import("popups.zig").popups_max;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
 const Swapchain = @import("swapchain.zig").Swapchain;
 const is_lost = @import("device.zig").is_lost;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const swap_red_and_blue = @import("picture_pixels.zig").swap_red_and_blue;
 const swapchains_max = @import("frame_schedule.zig").swapchains_max;
 const assert = stdx.assert;
 
@@ -477,6 +480,43 @@ pub const Window = struct {
             window.schedule.device_lost();
             return false;
         };
+    }
+
+    /// What a frame that `finish` accepted had, painted again into a picture with what floats over
+    /// it. Waits for the GPU. Whoever calls ends the picture, which does not need the window.
+    pub fn paint(
+        window: *Window,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) !Picture {
+        assert(!window.schedule.lost);
+        return window.try_paint(background, content) catch |failure| {
+            if (is_lost(failure)) window.schedule.device_lost();
+            return failure;
+        };
+    }
+
+    fn try_paint(
+        window: *Window,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) !Picture {
+        const device = window.device;
+        const renderer = &window.renderer.?;
+        var picture: Picture = try .init(device, window.frame_size(), window.format.format);
+        errdefer picture.deinit();
+        try renderer.draw_popup(picture_slot, .{
+            .image = picture.image,
+            .view = picture.view,
+            .size = picture.size,
+            .after = .{ .copy_to = picture.pixels.handle },
+        }, background, content);
+        // It may not end while the GPU still draws in it. A device that is lost has stopped.
+        errdefer device.handle.deviceWaitIdle() catch {};
+        try renderer.wait_popup(picture_slot);
+        if (window.format.format == .b8g8r8a8_unorm) swap_red_and_blue(picture.bytes());
+        picture.is_display_p3 = window.format.color_space == .display_p3_nonlinear_ext;
+        return picture;
     }
 
     /// Whether the GPU still works on a frame. While it does, ask `check` from time to time.

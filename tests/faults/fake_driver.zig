@@ -383,7 +383,7 @@ const table = [_]Entry{
     .{ "vkCmdBindVertexBuffers", @ptrCast(&bind_buffers) },
     does_nothing("vkCmdBindPipeline", vk.PfnCmdBindPipeline),
     does_nothing("vkCmdDrawIndirect", vk.PfnCmdDrawIndirect),
-    does_nothing("vkCmdCopyImageToBuffer", vk.PfnCmdCopyImageToBuffer),
+    .{ "vkCmdCopyImageToBuffer", @ptrCast(&copy_image_to_buffer) },
 };
 
 fn find(name: []const u8) vk.PfnVoidFunction {
@@ -694,6 +694,24 @@ fn change_images(
             continue;
         }
         if (barrier.old_layout == .undefined and driver.copied[number]) blame(name);
+    }
+}
+
+/// Every pixel of every image is this one, in the order of its format.
+pub const pixel: [4]u8 = .{ 10, 20, 30, 40 };
+
+fn copy_image_to_buffer(
+    _: vk.CommandBuffer,
+    _: vk.Image,
+    _: vk.ImageLayout,
+    _: vk.Buffer,
+    count: u32,
+    regions: ?[*]const vk.BufferImageCopy,
+) callconv(vk.vulkan_call_conv) void {
+    for (regions.?[0..count]) |region| {
+        const extent = region.image_extent;
+        const bytes = memory[0..@min(memory.len, extent.width * extent.height * pixel.len)];
+        for (bytes, 0..) |*byte, index| byte.* = pixel[index % pixel.len];
     }
 }
 

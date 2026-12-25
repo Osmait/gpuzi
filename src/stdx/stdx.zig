@@ -73,6 +73,7 @@ pub const DisplayIndex = @import("window.zig").DisplayIndex;
 pub const displays_max = @import("window.zig").displays_max;
 pub const WindowIndex = @import("window.zig").WindowIndex;
 pub const WindowEdge = @import("window.zig").WindowEdge;
+pub const WindowPicture = @import("window.zig").WindowPicture;
 pub const WindowState = @import("window.zig").WindowState;
 pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;

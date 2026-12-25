@@ -53,7 +53,8 @@ pub const Popup = struct {
             .size = content.size,
             .offset = content.offset,
             .after = .{ .present = drawable },
-        }, videos, content.primitives);
+            // Its corners are round, so what is around them has to be seen through.
+        }, .transparent, videos, content.primitives);
         popup.turn = (popup.turn + 1) % frames_in_flight;
         return true;
     }

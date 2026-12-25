@@ -20,6 +20,10 @@ pub const AppWindow = struct {
     on_closed: ?core.Handler = null,
     /// Who decides whether it closes when the user asks for it.
     on_close: ?core.Handler = null,
+    /// Who asked for a picture of it last, until it hears of it.
+    on_painted: ?core.HandlerOf(stdx.WindowPicture) = null,
+    /// There will be no picture, and who asked for it has not heard of it yet.
+    is_picture_lost: bool = false,
     /// It closed, and who listens has not heard of it yet.
     is_unheard: bool = false,
 
@@ -80,6 +84,11 @@ pub const AppWindow = struct {
         window.leave_screen();
         window.frame.leave();
         window.now = .{};
+    }
+
+    /// Who waits for a picture of it hears that there is none.
+    pub fn lose_picture(window: *AppWindow) void {
+        window.is_picture_lost = window.on_painted != null;
     }
 
     /// The same for one that opens again at once with what it has, as the first one of an app that

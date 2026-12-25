@@ -393,6 +393,73 @@ test "faults: a popup may be as large as the device can draw" {
     try expect_clean();
 }
 
+/// What a window shows, painted into a picture right after its frame.
+fn paint_window(allocator: std.mem.Allocator) anyerror!void {
+    var display: u32 = 0;
+    var surface: u32 = 0;
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    const size: gpu.Size = .{ .width = 8, .height = 6 };
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surface,
+        .size = size,
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    var is_open = true;
+    defer if (is_open) window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    if (!try window.finish(started, white, &.{})) return error.DeviceLost;
+    // The first one makes what the next ones use again.
+    for (0..2) |_| {
+        var picture = window.paint(white, &.{}) catch |failure| {
+            // The next frame would draw with what is gone.
+            const is_known = failure != error.DeviceLost or window.schedule.lost;
+            return if (is_known) failure else error.WindowDoesNotKnow;
+        };
+        picture.deinit();
+    }
+    var picture = try window.paint(white, &.{});
+    defer picture.deinit();
+    calls.closing = true;
+    window.deinit(allocator);
+    is_open = false;
+    // The images of a window have blue first here.
+    const pixel = fake_driver.pixel;
+    try std.testing.expectEqual(size, picture.size);
+    try std.testing.expectEqual(size.width * size.height * 4, picture.bytes().len);
+    for (0..size.width * size.height) |index| {
+        const expected = [4]u8{ pixel[2], pixel[1], pixel[0], pixel[3] };
+        try std.testing.expectEqual(expected, picture.bytes()[index * 4 ..][0..4].*);
+    }
+}
+
+test "faults: a window is painted into a picture, and any call for it may fail" {
+    try fail_each_call(&paint_window, 60);
+}
+
+test "faults: a window whose device is lost while it is painted knows it" {
+    start_again();
+    fake_driver.driver.loss = .device;
+    try paint_window(std.testing.allocator);
+    const count = fake_driver.driver.loss_calls;
+    try std.testing.expect(count > 6);
+    for (0..count) |call| {
+        start_again();
+        fake_driver.driver.loss = .device;
+        fake_driver.driver.loss_at = @intCast(call);
+        const result = paint_window(std.testing.allocator);
+        try expect_clean();
+        if (!calls.lost_while_closing) try std.testing.expectError(error.DeviceLost, result);
+    }
+}
+
 /// Something that floats and is longer than any image, in both directions one after the other.
 const Tall = struct {
     size: [2]f32,

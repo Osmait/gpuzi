@@ -13,6 +13,7 @@ pub const Glyphs = @import("glyphs.zig").Glyphs;
 pub const KeptCommands = @import("kept_commands.zig").KeptCommands;
 pub const Loader = system.Loader;
 pub const Offscreen = system.Offscreen;
+pub const Picture = system.Picture;
 pub const PipelineMaker = system.PipelineMaker;
 pub const PopupDraw = @import("popups.zig").PopupDraw;
 pub const Recorder = @import("recorder.zig").Recorder;
@@ -38,6 +39,7 @@ test {
     _ = @import("frame_schedule.zig");
     _ = @import("glyphs.zig");
     _ = @import("kept_commands.zig");
+    _ = @import("picture_pixels.zig");
     _ = @import("popups.zig");
     _ = @import("recorder.zig");
     _ = @import("videos.zig");

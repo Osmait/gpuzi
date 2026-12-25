@@ -4,21 +4,17 @@
 const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
-const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 const Glyphs = @import("../glyphs.zig").Glyphs;
-const Id = objc.Id;
+const Picture = @import("picture.zig").Picture;
 const PipelineMaker = @import("renderer.zig").PipelineMaker;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("../frame_schedule.zig").Size;
-const create_picture = @import("renderer.zig").create_picture;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
 const assert = stdx.assert;
 
 const bytes_per_pixel = 4;
-
-const Picture = struct { texture: Id = null, pixels: Buffer = .{} };
 
 pub const Offscreen = struct {
     /// Of an image, in pixels.
@@ -33,7 +29,7 @@ pub const Offscreen = struct {
     renderer: Renderer,
     /// What the caller asks between `start` and `submit`.
     glyphs: Glyphs,
-    pictures: [frames_in_flight]Picture = @splat(.{}),
+    pictures: [frames_in_flight]?Picture,
     slot_next: u32 = 0,
 
     pub const Options = struct {
@@ -61,13 +57,9 @@ pub const Offscreen = struct {
             .glyphs = options.glyphs,
         });
         errdefer renderer.deinit();
-        var pictures: [frames_in_flight]Picture = @splat(.{});
+        var pictures: [frames_in_flight]?Picture = @splat(null);
         errdefer release_all(&pictures);
-        for (&pictures) |*picture| {
-            picture.texture = try create_picture(device, size, .rgba8);
-            const bytes = size.width * size.height * bytes_per_pixel;
-            picture.pixels = try device.create_buffer(bytes);
-        }
+        for (&pictures) |*picture| picture.* = try .init(device, size, .rgba8);
         return .{ .size = size, .renderer = renderer, .glyphs = glyphs, .pictures = pictures };
     }
 
@@ -79,11 +71,8 @@ pub const Offscreen = struct {
         offscreen.* = undefined;
     }
 
-    fn release_all(pictures: *[frames_in_flight]Picture) void {
-        for (pictures) |*picture| {
-            picture.pixels.deinit();
-            objc.release(picture.texture);
-        }
+    fn release_all(pictures: *[frames_in_flight]?Picture) void {
+        for (pictures) |*maybe| if (maybe.*) |*picture| picture.deinit();
     }
 
     /// From here until `submit` the caller may ask for glyphs. Returns the slot of the frame, whose
@@ -101,7 +90,7 @@ pub const Offscreen = struct {
         content: []const scene.Primitive,
     ) !void {
         assert(slot == offscreen.slot_next);
-        const picture = offscreen.pictures[slot];
+        const picture = &offscreen.pictures[slot].?;
         try offscreen.renderer.draw(slot, .{
             .texture = picture.texture,
             .size = offscreen.size,
@@ -121,7 +110,7 @@ pub const Offscreen = struct {
     pub fn wait(offscreen: *Offscreen, slot: u32) ![]const u8 {
         try offscreen.renderer.wait(slot);
         offscreen.glyphs.rendered(slot);
-        return offscreen.pictures[slot].pixels.bytes;
+        return offscreen.pictures[slot].?.bytes();
     }
 
     /// All of it at once. Starts the frame too, when the caller had no glyphs to ask for.
@@ -210,7 +199,7 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
     for (&renderer.popup_frames) |*frame| {
         try std.testing.expectEqual(0, frame.instances.bytes.len);
     }
-    const picture = offscreen.pictures[0];
+    const picture = &offscreen.pictures[0].?;
     for (0..2) |_| {
         // Nothing was drawn yet the first time, and then there is nothing to wait for.
         try renderer.wait_popup(3);
@@ -219,7 +208,7 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
             .size = offscreen.size,
             .offset = .{ 100, 50 },
             .after = .{ .copy_to = picture.pixels.handle },
-        }, .{ .all = null, .named = .empty }, content.items());
+        }, .transparent, .{ .all = null, .named = .empty }, content.items());
     }
     try renderer.wait_popup(3);
     const size = renderer.frames[0].instances.bytes.len;

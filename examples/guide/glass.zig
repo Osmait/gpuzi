@@ -1,5 +1,6 @@
 //! A window that lets the desktop through, blurred, with a card that has several shadows. The same
-//! app paints itself into a picture: glass --picture FILE
+//! app paints itself into a picture: glass --picture FILE. A click in the window makes one of what
+//! it shows, in glass.png.
 
 const std = @import("std");
 const gpuzi = @import("gpuzi");
@@ -13,9 +14,39 @@ const Page = struct {
     const Context = gpuzi.Context(Page);
 
     state: struct {} = .{},
+    data: struct { gpa: std.mem.Allocator, io: std.Io },
 
-    pub fn describe(_: *const Page, _: *const Context, builder: *gpuzi.Builder) !void {
-        try builder.open(.{ .style = .{ .grow = 1, .padding = .all(40), .gap = 24 } });
+    /// Nothing here is of the page.
+    pub fn deinit(_: *Page) void {}
+
+    pub fn ask(_: *Page, context: *Context) void {
+        context.paint_window(.main, context.on(.save));
+    }
+
+    pub fn save(page: *Page, context: *Context, picture: gpuzi.WindowPicture) void {
+        if (!picture.is_painted()) return std.log.warn("there is no picture", .{});
+        page.write(picture, context.told()) catch |failure| {
+            std.log.warn("the picture was not saved: {t}", .{failure});
+        };
+    }
+
+    fn write(page: *Page, picture: gpuzi.WindowPicture, pixels: []const u8) !void {
+        const image: gpuzi.ImageApp.Image = .{
+            .width = picture.width,
+            .height = picture.height,
+            .pixels = pixels,
+        };
+        const file = try image.to_png(page.data.gpa);
+        defer page.data.gpa.free(file);
+        const place = std.Io.Dir.cwd();
+        try place.writeFile(page.data.io, .{ .sub_path = "glass.png", .data = file });
+    }
+
+    pub fn describe(_: *const Page, context: *const Context, builder: *gpuzi.Builder) !void {
+        try builder.open(.{
+            .style = .{ .grow = 1, .padding = .all(40), .gap = 24 },
+            .on_click = context.on(.ask),
+        });
         try add_card(builder);
         try add_well(builder);
         builder.close();
@@ -55,7 +86,7 @@ pub fn main(init: std.process.Init) !void {
     const words = try init.minimal.args.toSlice(init.arena.allocator());
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
-    ui.show(try ui.create(Page, .{}));
+    ui.show(try ui.create(Page, .{ .data = .{ .gpa = init.gpa, .io = init.io } }));
     if (words.len == 3 and std.mem.eql(u8, words[1], "--picture")) {
         return paint(init.gpa, init.io, &ui, words[2]);
     }
@@ -92,7 +123,7 @@ test "glass: the card is there" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, options);
     defer ui.deinit(gpa);
-    ui.show(try ui.create(Page, .{}));
+    ui.show(try ui.create(Page, .{ .data = .{ .gpa = gpa, .io = std.testing.io } }));
     var person: Person = try .init(gpa, &ui);
     defer person.deinit();
     try std.testing.expect(person.sees("Over the desktop"));
