@@ -73,6 +73,8 @@ pub const Compositor = struct {
     configures: bool = false,
     commit_count: u32 = 0,
     width: u32 = 0,
+    /// What it is after some frames.
+    width_later: u32 = 300,
     /// Since the last commit.
     rounds: u32 = 0,
     /// How many of the turns of the mouse have passed.
@@ -222,7 +224,7 @@ fn commit() void {
     compositor.commit_count += 1;
     compositor.rounds = 0;
     if (compositor.commit_count == commits_before_resize) {
-        compositor.width = 300;
+        compositor.width = compositor.width_later;
         compositor.configures = true;
     }
 }

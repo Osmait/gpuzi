@@ -57,6 +57,21 @@ pub const Box = struct {
         };
     }
 
+    /// Its first corner, or the nearest one from where it still touches the window. The protocol
+    /// wants no less, and some desktops close at once a popup that is apart from its window.
+    pub fn touching(box: Box, window: Size) [2]i32 {
+        const own = box.size();
+        const width: i32 = @intCast(own.width);
+        const height: i32 = @intCast(own.height);
+        const right: i32 = @intCast(window.width);
+        const bottom: i32 = @intCast(window.height);
+        const start = box.corner();
+        const y = std.math.clamp(start[1], -height, bottom);
+        // With only a corner in common they are not side by side.
+        const is_beside: i32 = @intFromBool(y == -height or y == bottom);
+        return .{ std.math.clamp(start[0], is_beside - width, right - is_beside), y };
+    }
+
     fn whole(length: f32) i32 {
         const far: f32 = 1 << 20;
         return @intFromFloat(std.math.clamp(length, -far, far));
@@ -127,7 +142,7 @@ pub const Popups = struct {
             const positioner = try parent.wm_base.createPositioner();
             defer positioner.destroy();
             const size = box.size();
-            const corner = box.corner();
+            const corner = box.touching(parent.window);
             positioner.setSize(@intCast(size.width), @intCast(size.height));
             // The anchor has to be inside of the window, and the popup may go beyond it.
             const right: i32 = @intCast(parent.window.width - 1);
@@ -135,7 +150,8 @@ pub const Popups = struct {
             const x = std.math.clamp(corner[0], 0, right);
             const y = std.math.clamp(corner[1], 0, bottom);
             positioner.setAnchorRect(x, y, 1, 1);
-            // Under a bar, its place is past the last row where the anchor may be.
+            // Under a bar, its place is past the last row where the anchor may be. A gap between
+            // them gets as short as the protocol wants it.
             positioner.setOffset(corner[0] - x, corner[1] - y);
             positioner.setAnchor(.top_left);
             positioner.setGravity(.bottom_right);

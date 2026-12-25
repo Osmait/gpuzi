@@ -1151,7 +1151,7 @@ test "faults: a popup never goes while one that opened later is there" {
     try std.testing.expectEqual(null, calls.misuse);
 }
 
-test "faults: a popup is asked for where its float is, also when that is outside of the window" {
+test "faults: a popup is asked for where its float is, as far as it still touches its window" {
     start_again();
     const allocator = std.testing.allocator;
     var queue: platform.EventQueue = try .init(allocator, 64);
@@ -1166,10 +1166,21 @@ test "faults: a popup is asked for where its float is, also when that is outside
         defer window.deinit();
         try std.testing.expect(try is_told_size(&window));
         fake_popups.desk.window = .{ 90, 90 };
-        // Inside, on the last row, under it, beyond both edges, and before the first corner.
-        for ([_][2]i32{
-            .{ 5, 7 }, .{ 5, 89 }, .{ 5, 94 }, .{ 120, 200 }, .{ -30, 7 }, .{ -12, -40 },
-        }) |corner| {
+        // Inside, on the last row, just under it, with a gap, beyond both edges, and before each
+        // of the first ones. With only a corner in common they would not touch.
+        for ([_][2][2]i32{
+            .{ .{ 5, 7 }, .{ 5, 7 } },
+            .{ .{ 5, 89 }, .{ 5, 89 } },
+            .{ .{ 5, 90 }, .{ 5, 90 } },
+            .{ .{ 5, 94 }, .{ 5, 90 } },
+            .{ .{ 94, 5 }, .{ 90, 5 } },
+            .{ .{ 120, 200 }, .{ 89, 90 } },
+            .{ .{ -30, 7 }, .{ -30, 7 } },
+            .{ .{ -34, 7 }, .{ -30, 7 } },
+            .{ .{ -12, -40 }, .{ -12, -9 } },
+            .{ .{ -40, -40 }, .{ -29, -9 } },
+        }) |case| {
+            const corner, const touching = case;
             const box: platform.PopupBox = .{
                 .x = @floatFromInt(corner[0]),
                 .y = @floatFromInt(corner[1]),
@@ -1178,8 +1189,10 @@ test "faults: a popup is asked for where its float is, also when that is outside
             };
             try window.show_popups(.main, &.{box});
             const popup = fake_popups.desk.open_one(0).?;
-            try std.testing.expectEqual(corner, popup.place);
+            try std.testing.expectEqual(touching, popup.place);
             try std.testing.expectEqual([2]i32{ 30, 9 }, popup.size);
+            try window.wait(.{});
+            try std.testing.expect(window.popup_state(.main, 0) == .ready);
         }
     }
     try std.testing.expectEqual(null, calls.misuse);
@@ -1213,9 +1226,8 @@ const Corner = struct {
 };
 
 /// A tooltip around something of 50 by 50, over which the pointer rests from the start. How many
-/// popups were opened until nothing happened for a while.
-fn run_tooltip(allocator: std.mem.Allocator, bottom: ?i32) !u32 {
-    fake_popups.desk.bottom = bottom;
+/// popups were opened until nothing happened for a while. It has to be seen at `top`.
+fn run_tooltip(allocator: std.mem.Allocator, top: i32) !u32 {
     fake_popups.desk.pointer = .{ 10, 45 };
     // One that blinks has to end too.
     fake_wayland.compositor.commits_before_close = 30;
@@ -1245,17 +1257,27 @@ fn run_tooltip(allocator: std.mem.Allocator, bottom: ?i32) !u32 {
     if (fake_popups.desk.popup_count > 1) return fake_popups.desk.popup_count;
     const popup = fake_popups.desk.open_one(0) orelse return error.TooltipClosed;
     try std.testing.expect(popup.is_seen);
-    // Under what it is about, or as far down as there is room.
-    try std.testing.expectEqual(if (bottom) |end| end - 20 else 54, popup.place[1]);
+    try std.testing.expectEqual(top, popup.place[1]);
     return 1;
 }
 
 test "faults: a tooltip that the desktop moves under the pointer stays open" {
-    for ([_]?i32{ null, 56 }) |bottom| {
+    // Under what it is about, or as far down as there is room.
+    for ([_]?i32{ null, 56 }, [_]i32{ 54, 56 - 20 }) |bottom, top| {
         start_again();
-        try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, bottom));
+        fake_popups.desk.bottom = bottom;
+        try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, top));
         try expect_clean();
     }
+}
+
+test "faults: the tooltip of what ends where its window ends is seen beside the window" {
+    start_again();
+    fake_wayland.compositor.width_later = 52;
+    fake_popups.desk.window = .{ 52, 52 };
+    // It would be at 54, and the desktop closes what is apart from the window.
+    try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, 52));
+    try expect_clean();
 }
 
 /// Shows an image in the first popup, as the loop does, and says whether the pointer is in it.

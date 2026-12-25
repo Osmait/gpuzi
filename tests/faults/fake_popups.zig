@@ -30,6 +30,17 @@ pub const Popup = struct {
         }
         return true;
     }
+
+    /// Whether it neither covers a part of the window nor is beside it. With only a corner in
+    /// common it is not beside it.
+    fn is_apart(popup: *const Popup, window: [2]i32) bool {
+        var touch_count: u32 = 0;
+        for (popup.place, popup.size, window) |start, length, side| {
+            if (start > side or start + length < 0) return true;
+            touch_count += @intFromBool(start == side or start + length == 0);
+        }
+        return touch_count == 2;
+    }
 };
 
 /// What was said to the last positioner.
@@ -169,6 +180,11 @@ pub fn act() void {
     for (desk.popups[0..desk.popup_count]) |*popup| {
         if (popup.is_configured or !popup.object.alive) continue;
         popup.is_configured = true;
+        // The protocol wants every popup to touch its window, and the desktop of GNOME looks.
+        if (desk.window) |window| if (popup.is_apart(window)) {
+            send(popup.object, 1, &.{});
+            continue;
+        };
         send(popup.object, 0, &.{
             of(popup.place[0]), of(popup.place[1]), of(popup.size[0]), of(popup.size[1]),
         });
