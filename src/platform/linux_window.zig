@@ -25,6 +25,16 @@ pub const LinuxWindow = union(enum) {
 
     /// In place, because both keep pointers to themselves.
     pub fn init(window: *LinuxWindow, queue: *EventQueue, options: Options) !void {
+        return window.init_with(queue, options, null);
+    }
+
+    /// With the libraries of X11 that a test pretends to have.
+    fn init_with(
+        window: *LinuxWindow,
+        queue: *EventQueue,
+        options: Options,
+        libraries: ?X11Window.Libraries,
+    ) !void {
         const has_x11 = is_set("DISPLAY");
         // Without its name libwayland looks for one anyway, which the person may not want.
         if (is_set("WAYLAND_DISPLAY") or is_set("WAYLAND_SOCKET") or !has_x11) {
@@ -34,6 +44,7 @@ pub const LinuxWindow = union(enum) {
             }
         }
         window.* = .{ .x11 = undefined };
+        if (libraries) |some| return window.x11.init_with(queue, options, some);
         try window.x11.init(queue, options);
     }
 
@@ -187,3 +198,33 @@ pub const LinuxWindow = union(enum) {
         }
     }
 };
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+
+test "linux: with a Wayland that does not answer, the window opens in X11" {
+    const pretended = @import("x11/pretended.zig");
+    const names = [_][:0]const u8{ "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY" };
+    var before: [names.len]?[:0]u8 = @splat(null);
+    defer for (names, before) |name, value| {
+        if (value) |some| _ = setenv(name, some, 1) else _ = unsetenv(name);
+        if (value) |some| std.testing.allocator.free(some);
+    };
+    for (names, &before) |name, *value| {
+        const found = std.c.getenv(name) orelse continue;
+        value.* = try std.testing.allocator.dupeSentinel(u8, std.mem.span(found), 0);
+    }
+    _ = setenv("WAYLAND_DISPLAY", "/nowhere/wayland-9", 1);
+    _ = unsetenv("WAYLAND_SOCKET");
+    _ = setenv("DISPLAY", ":nowhere", 1);
+    var queue: EventQueue = try .init(std.testing.allocator, 64);
+    defer queue.deinit(std.testing.allocator);
+    var window: LinuxWindow = undefined;
+    try window.init_with(&queue, .{
+        .title = "a test",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 400, .height = 300 },
+    }, .{ .server = pretended.start() });
+    defer window.deinit();
+    try std.testing.expect(window.is_x11());
+}

@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const stdx = @import("stdx");
 
 pub const Connection = opaque {};
 
@@ -95,7 +96,11 @@ pub const CursorLibrary = struct {
 /// It stays open until the app ends: opening it again is free.
 fn open_table(comptime Table: type, name: [:0]const u8) ?Table {
     if (builtin.os.tag != .linux) return null;
-    const handle = std.c.dlopen(name, .{ .NOW = true }) orelse return null;
+    const handle = std.c.dlopen(name, .{ .NOW = true }) orelse {
+        // The shapes of the pointer may be missing. Without the others there is no window.
+        if (Table != CursorLibrary) stdx.log.warn("X11 needs {s}, which is not installed", .{name});
+        return null;
+    };
     var table: Table = undefined;
     inline for (@typeInfo(Table).@"struct".field_names) |field| {
         const found = std.c.dlsym(handle, field) orelse return null;

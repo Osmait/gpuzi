@@ -13,8 +13,9 @@ const assert = @import("stdx").assert;
 const requests_max = 512;
 const events_max = 32;
 const request_bytes_max = 512;
-/// Room for an event of the pointer, which has 80 bytes, with what libxcb puts in the middle.
-const event_bytes = 88;
+/// Room for an event of the pointer with its wheels, and what libxcb puts in the middle.
+const event_bytes = 160;
+const answer_bytes = 32 + 64;
 
 pub const Request = struct {
     bytes: [request_bytes_max]u8,
@@ -29,6 +30,8 @@ pub const Request = struct {
         return wire.value(T, request.bytes[0..@min(request.size, request_bytes_max)], offset).?;
     }
 };
+
+pub const Property = struct { window: u32, name: u32, bits: u8, bytes: []const u8 };
 
 pub const first_atom = 1000;
 pub const root = 100;
@@ -50,6 +53,10 @@ pub var owner: ?u32 = null;
 /// The window of another program that is under every point of the screen, and takes what is
 /// dragged there. Zero for none.
 pub var under: u32 = 0;
+/// What the windows have written on them. The first one with that window and that name counts.
+pub var properties: [4]?Property = @splat(null);
+/// What the server says while it answers this request, once.
+pub var meanwhile: ?struct { major: u8, event: [32]u8 } = null;
 var owner_asked: u32 = 0;
 var setup: [120]u8 align(4) = undefined;
 var connection: u32 = 0;
@@ -66,6 +73,8 @@ pub fn start() Library {
     owner = null;
     owner_asked = 0;
     under = 0;
+    properties = @splat(null);
+    meanwhile = null;
     setup = @splat(0);
     std.mem.writeInt(u16, setup[6..8], (setup.len - 8) / 4, .native);
     std.mem.writeInt(u16, setup[26..28], 65_535, .native);
@@ -209,8 +218,7 @@ fn wait_for_reply(
     _: ?*?*anyopaque,
 ) callconv(.c) ?[*]align(4) u8 {
     const request = &requests[sequence - 1];
-    // With room for a property of one number.
-    const memory: *align(4) [36]u8 = @ptrCast(@alignCast(std.c.malloc(36).?));
+    const memory: *align(4) [answer_bytes]u8 = @ptrCast(@alignCast(std.c.malloc(answer_bytes).?));
     memory.* = @splat(0);
     memory[0] = 1;
     const intern = 16;
@@ -218,6 +226,10 @@ fn wait_for_reply(
     const get_owner = 23;
     const translate = 40;
     const query_extension = 98;
+    if (meanwhile) |some| if (some.major == request.major()) {
+        meanwhile = null;
+        say(&some.event);
+    };
     switch (request.major()) {
         intern => {
             memory[8..12].* = @bitCast(first_atom + atoms);
@@ -225,7 +237,14 @@ fn wait_for_reply(
         },
         get_owner => memory[8..12].* = @bitCast(owner orelse owner_asked),
         // Only that one has something to say, and it is the version of the protocol of dragging.
-        get_property => if (under != 0 and request.read(u32, 4) == under) {
+        get_property => if (property_of(request)) |property| {
+            const size: u32 = @intCast(property.bytes.len);
+            memory[1] = property.bits;
+            memory[4..8].* = @bitCast((size + 3) / 4);
+            memory[8..12].* = @bitCast(@as(u32, 1));
+            memory[16..20].* = @bitCast(size / (property.bits / 8));
+            @memcpy(memory[32..][0..size], property.bytes);
+        } else if (under != 0 and request.read(u32, 4) == under) {
             const version = 5;
             memory[1] = 32;
             for ([_]u32{ 1, 4, 0, 1 }, 1..) |number, index| {
@@ -247,4 +266,12 @@ fn wait_for_reply(
         else => {},
     }
     return memory;
+}
+
+fn property_of(request: *const Request) ?Property {
+    return for (properties) |slot| {
+        const property = slot orelse continue;
+        if (property.window != request.read(u32, 4)) continue;
+        if (property.name == request.read(u32, 8)) break property;
+    } else null;
 }

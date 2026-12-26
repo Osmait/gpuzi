@@ -26,6 +26,9 @@ pub const X11Keyboard = struct {
     keymap: Keymap,
     /// The last one that was pressed, if it repeats. One that begins an accent does not.
     repeats: ?Key = null,
+    /// The server has another layout. It is read once, before the next key or when there is nothing
+    /// else to hear.
+    is_old: bool = false,
 
     /// The news of the keyboard: another one, another layout, and what is held.
     const news = 1 | 2 | 4;
@@ -127,14 +130,20 @@ pub const X11Keyboard = struct {
         keyboard.push(.{ .caps_lock_changed = keyboard.keymap.has_caps_lock() });
     }
 
+    /// The layout of now, if it changed. False when it did not.
+    pub fn refresh(keyboard: *X11Keyboard) !bool {
+        if (!keyboard.is_old) return false;
+        keyboard.is_old = false;
+        try keyboard.load();
+        keyboard.tell_held();
+        return true;
+    }
+
     /// An event of the extension of the keyboard.
-    pub fn hear(keyboard: *X11Keyboard, event: wire.View) !void {
+    pub fn hear(keyboard: *X11Keyboard, event: wire.View) void {
         switch (event.detail()) {
             // Many of them come together, and each one has all of it.
-            0, 1 => {
-                try keyboard.load();
-                keyboard.tell_held();
-            },
+            0, 1 => keyboard.is_old = true,
             2 => {
                 keyboard.set_held(.{
                     .depressed = event.read(u8, 10),

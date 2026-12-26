@@ -276,12 +276,20 @@ pub const X11Window = struct {
     }
 
     /// All that the server said until now.
-    fn hear(window: *X11Window) !void {
+    pub fn hear(window: *X11Window) !void {
+        // Asking where a window is may read what comes after, and nothing else would tell of it.
+        while (try window.hear_events()) {}
+    }
+
+    /// Whether the server was asked something after the last one.
+    fn hear_events(window: *X11Window) !bool {
+        var has_asked = false;
         while (window.server.next_event()) |raw| {
             defer std.c.free(raw);
             try window.hear_one(.{ .raw = raw });
         }
         if (window.server.is_lost()) return error.ConnectionLost;
+        if (window.keyboard) |*keyboard| has_asked = try keyboard.refresh();
         // What the driver was told and nobody wants.
         while (window.server.library.xcb_poll_for_queued_event(window.drawing)) |raw| {
             std.c.free(raw);
@@ -291,11 +299,13 @@ pub const X11Window = struct {
             const surface = &(slot.* orelse continue);
             if (!surface.is_shown) continue;
             const has_moved = surface.origin_is_old;
+            has_asked = has_asked or has_moved;
             surface.learn_place(&window.screens);
             const popups = &window.popups[surface.index.index()];
             if (has_moved) popups.follow(window.parent(surface.index));
             window.tell_geometry(surface);
         }
+        return has_asked;
     }
 
     fn tell_geometry(window: *X11Window, surface: *Surface) void {
@@ -318,7 +328,7 @@ pub const X11Window = struct {
             // Something was asked of a window that is gone, which is nearly always one of another
             // program. Nothing depends on it.
             0 => {},
-            2, 3 => window.hear_key(event),
+            2, 3 => try window.hear_key(event),
             9, 10 => window.hear_focus(event),
             // Part of it was lost, and it is drawn whole with the last of these.
             12 => if (event.read(u16, 16) == 0) {
@@ -333,6 +343,7 @@ pub const X11Window = struct {
                 const surface = window.surface_of(event.read(u32, 8)) orelse return;
                 surface.is_shown = true;
                 surface.origin_is_old = true;
+                window.take_focus(surface);
             },
             22 => {
                 const surface = window.surface_of(event.read(u32, 8)) orelse return;
@@ -348,7 +359,7 @@ pub const X11Window = struct {
             35 => window.hear_long(event),
             else => |kind| {
                 if (kind == server.keyboard.event_first) {
-                    if (window.keyboard) |*keyboard| try keyboard.hear(event);
+                    if (window.keyboard) |*keyboard| keyboard.hear(event);
                     return;
                 }
                 const screens = server.screens orelse return;
@@ -359,8 +370,9 @@ pub const X11Window = struct {
         }
     }
 
-    fn hear_key(window: *X11Window, event: wire.View) void {
+    fn hear_key(window: *X11Window, event: wire.View) !void {
         const keyboard = if (window.keyboard) |*some| some else return;
+        _ = try keyboard.refresh();
         const key_press = 2;
         window.pointer.time = event.read(u32, 4);
         if (event.kind() == key_press) {
@@ -414,7 +426,7 @@ pub const X11Window = struct {
         window.screens.learn(&window.server, &window.around);
         window.places.scale_120 = window.screens.scale_120;
         for (&window.surfaces) |*slot| if (slot.*) |*surface| {
-            surface.scale_120 = window.screens.scale_120;
+            surface.set_scale(window.screens.scale_120);
             surface.origin_is_old = true;
         };
     }
@@ -444,9 +456,25 @@ pub const X11Window = struct {
         if (event.read(u32, 20) == surface.frame) window.push(surface.index, .frame_taken);
     }
 
+    /// Without a desktop nobody else gives the keyboard to a window that is shown or pressed.
+    fn take_focus(window: *X11Window, surface: *const Surface) void {
+        if (window.desktop.is_there) return;
+        const now = 0;
+        const to_parent = 2;
+        window.server.send(&wire.Two{
+            .head = .{ .major = 42, .minor = to_parent },
+            .first = surface.id,
+            .second = now,
+        }, "");
+    }
+
     fn hear_pointer(window: *X11Window, event: wire.View) void {
         const pointer = &window.pointer;
         const kind = event.read(u16, 8);
+        const button_press = 4;
+        if (kind == button_press) {
+            if (window.surface_of(event.read(u32, 24))) |surface| window.take_focus(surface);
+        }
         const device_changed = 1;
         if (kind == device_changed) return pointer.hear(event, .main, 1, .{ .x = 0, .y = 0 });
         const id = event.read(u32, 24);

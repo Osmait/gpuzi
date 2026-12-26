@@ -64,7 +64,9 @@ pub const Wheel = struct {
         wheel.place = place;
         if (!std.math.isFinite(steps)) return 0;
         // Nothing says whether it was a wheel. Fingers nearly never move a whole step.
-        const length: f64 = if (steps == @round(steps)) wheel_length else finger_length;
+        // A fine wheel tells each notch in as many as eight parts.
+        const parts = steps * 8;
+        const length: f64 = if (parts == @round(parts)) wheel_length else finger_length;
         return @floatCast(steps * length);
     }
 };
@@ -131,7 +133,8 @@ pub const X11Pointer = struct {
         offset: Point,
     ) void {
         const kind: Kind = @fromBackingInt(event.read(u16, 8));
-        if (kind == .device_changed) return pointer.learn_wheels();
+        // An answer of the server would already have what comes after this event.
+        if (kind == .device_changed) return pointer.hear_device(event);
         const at: Point = .{
             .x = offset.x + event.fixed(40) / scale,
             .y = offset.y + event.fixed(44) / scale,
@@ -141,6 +144,12 @@ pub const X11Pointer = struct {
         switch (kind) {
             .enter => {
                 pointer.learn_wheels();
+                if (pointer.held != null and !has_buttons(event)) {
+                    // It went up while its window was hidden, and nobody said it.
+                    pointer.held = null;
+                    pointer.held_count = 0;
+                    pointer.push(pointer.queue.state.pointer_window, .pointer_left);
+                }
                 pointer.push(window, .{ .pointer_entered = at });
             },
             // While a button is held it goes on telling where it is. When the button goes up
@@ -154,6 +163,24 @@ pub const X11Pointer = struct {
             .pinch_begin, .pinch_update, .pinch_end => pointer.pinch(event, window, kind),
             else => {},
         }
+    }
+
+    /// Another device took the place of the last one. The event brings its wheels, with where each
+    /// one was then.
+    fn hear_device(pointer: *X11Pointer, event: View) void {
+        pointer.wheels = @splat(null);
+        const start = 32;
+        const found = wheels_in(event.bytes_from(start), 0, event.read(u16, 16)) orelse return;
+        pointer.wheels = found.wheels;
+    }
+
+    /// Whether any is down, as an event that enters says it.
+    fn has_buttons(event: View) bool {
+        const size = @as(usize, event.read(u16, 50)) * 4;
+        const at = 72;
+        if (at + size > event.size()) return false;
+        for (at..at + size) |place| if (event.read(u8, place) != 0) return true;
+        return false;
     }
 
     fn move(pointer: *X11Pointer, event: View, window: WindowIndex, at: Point) void {
@@ -305,47 +332,58 @@ fn step_of(number: u32) Point {
 /// Of what the server says of its pointers. The first one with wheels is the one of the person.
 /// Null when it is not whole.
 fn wheels_of(bytes: []const u8) ?[wheels_max]?Wheel {
-    const class_valuator = 2;
-    const class_scroll = 3;
-    const vertical = 1;
-    var wheels: [wheels_max]?Wheel = @splat(null);
     const device_count = value(u16, bytes, 8) orelse return null;
     var at: usize = 32;
     for (0..device_count) |_| {
         const class_count = value(u16, bytes, at + 6) orelse return null;
         const name_size = value(u16, bytes, at + 8) orelse return null;
         at += 12 + name_size + wire.padding(name_size);
-        const first = at;
-        var count: usize = 0;
-        for (0..class_count) |_| {
-            const size = @as(usize, value(u16, bytes, at + 2) orelse return null) * 4;
-            // It would never end.
-            if (size == 0) return null;
-            if (value(u16, bytes, at).? == class_scroll and count < wheels_max) {
-                const kind = value(u16, bytes, at + 8) orelse return null;
-                wheels[count] = .{
-                    .number = value(u16, bytes, at + 6) orelse return null,
-                    .axis = if (kind == vertical) .y else .x,
-                    .step = long_fixed(bytes, at + 16) orelse return null,
-                };
-                if (wheels[count].?.step != 0) count += 1;
-            }
-            at += size;
-        }
-        if (count == 0) continue;
-        if (count < wheels_max) wheels[count] = null;
-        at = first;
-        for (0..class_count) |_| {
-            const size = @as(usize, value(u16, bytes, at + 2) orelse return null) * 4;
-            if (value(u16, bytes, at).? == class_valuator) for (wheels[0..count]) |*wheel| {
-                if (wheel.*.?.number != value(u16, bytes, at + 6) orelse return null) continue;
-                wheel.*.?.place = long_fixed(bytes, at + 28) orelse return null;
-            };
-            at += size;
-        }
-        break;
+        const found = wheels_in(bytes, at, class_count) orelse return null;
+        if (found.wheels[0] != null) return found.wheels;
+        at = found.end;
     }
-    return wheels;
+    return @splat(null);
+}
+
+const Found = struct { wheels: [wheels_max]?Wheel, end: u32 };
+
+/// The wheels of one device, whose classes start at `start`. Null when they are not whole.
+fn wheels_in(bytes: []const u8, start: usize, class_count: u16) ?Found {
+    const class_valuator = 2;
+    const class_scroll = 3;
+    const vertical = 1;
+    var wheels: [wheels_max]?Wheel = @splat(null);
+    var count: usize = 0;
+    var at = start;
+    for (0..class_count) |_| {
+        const size = @as(usize, value(u16, bytes, at + 2) orelse return null) * 4;
+        // It would never end.
+        if (size == 0) return null;
+        if (value(u16, bytes, at).? == class_scroll and count < wheels_max) {
+            const kind = value(u16, bytes, at + 8) orelse return null;
+            const wheel: Wheel = .{
+                .number = value(u16, bytes, at + 6) orelse return null,
+                .axis = if (kind == vertical) .y else .x,
+                .step = long_fixed(bytes, at + 16) orelse return null,
+            };
+            if (wheel.step != 0) {
+                wheels[count] = wheel;
+                count += 1;
+            }
+        }
+        at += size;
+    }
+    const end = at;
+    at = start;
+    for (0..class_count) |_| {
+        const size = @as(usize, value(u16, bytes, at + 2) orelse return null) * 4;
+        if (value(u16, bytes, at).? == class_valuator) for (wheels[0..count]) |*wheel| {
+            if (wheel.*.?.number != value(u16, bytes, at + 6) orelse return null) continue;
+            wheel.*.?.place = long_fixed(bytes, at + 28) orelse return null;
+        };
+        at += size;
+    }
+    return .{ .wheels = wheels, .end = @intCast(end) };
 }
 
 fn long_fixed(bytes: []const u8, at: usize) ?f64 {
@@ -463,6 +501,13 @@ test "x11: a wheel says where it is, and fingers move less than a step" {
     try std.testing.expectEqual(-90, wheel.move(480));
     try std.testing.expectEqual(3, wheel.move(504));
     try std.testing.expectEqual(0, wheel.move(504));
+    // A fine one, whose notch comes in 1, 2, 4 or 8 parts, is a wheel all the same.
+    wheel.place = 600;
+    for ([_]f64{ 1, 2, 4, 8 }) |parts| {
+        var length: f32 = 0;
+        for (0..@intFromFloat(parts)) |_| length += wheel.move(wheel.place + 120 / parts);
+        try std.testing.expectEqual(45, length);
+    }
     wheel.step = 0;
     try std.testing.expectEqual(0, wheel.move(504));
 }

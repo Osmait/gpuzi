@@ -187,6 +187,13 @@ pub const View = struct {
         return 32 + @as(usize, view.read(u32, 4)) * 4;
     }
 
+    /// All that a long one has from there on.
+    pub fn bytes_from(view: View, offset: usize) []const u8 {
+        assert(offset >= 32);
+        const bytes: [*]const u8 = @ptrCast(view.raw);
+        return bytes[offset + 4 .. @max(offset, view.size()) + 4];
+    }
+
     /// A length in parts of 65,536.
     pub fn fixed(view: View, offset: usize) f32 {
         return @floatCast(@as(f64, @floatFromInt(view.read(i32, offset))) / 65_536);

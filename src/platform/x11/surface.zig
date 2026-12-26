@@ -336,6 +336,19 @@ pub const Surface = struct {
         surface.configure(4 | 8, &.{ wanted.width, wanted.height });
     }
 
+    /// It keeps the size that it has for the app, and so its limits.
+    pub fn set_scale(surface: *Surface, scale_120: u32) void {
+        const before = surface.scale_120;
+        if (before == scale_120) return;
+        const size: Size = .{
+            .width = (surface.pixels.width * 120 + before / 2) / before,
+            .height = (surface.pixels.height * 120 + before / 2) / before,
+        };
+        surface.scale_120 = scale_120;
+        surface.limit();
+        surface.resize(size);
+    }
+
     pub fn set_size_min(surface: *Surface, size: Size) void {
         // A dialog has the size that it opened with.
         if (surface.is_fixed) return;

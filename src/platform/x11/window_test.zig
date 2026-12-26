@@ -12,12 +12,12 @@ const X11Window = @import("window.zig").X11Window;
 /// Three pieces and a bit, as the server of the test takes them.
 const text_max = 256 << 10;
 
-const Fixture = struct {
+pub const Fixture = struct {
     queue: EventQueue,
     memory: ClipboardMemory,
     window: X11Window,
 
-    fn init(fixture: *Fixture) !void {
+    pub fn init(fixture: *Fixture) !void {
         const gpa = std.testing.allocator;
         fixture.queue = try .init(gpa, 64);
         errdefer fixture.queue.deinit(gpa);
@@ -32,29 +32,29 @@ const Fixture = struct {
         fixture.forget();
     }
 
-    fn deinit(fixture: *Fixture) void {
+    pub fn deinit(fixture: *Fixture) void {
         fixture.window.deinit();
         fixture.memory.deinit(std.testing.allocator);
         fixture.queue.deinit(std.testing.allocator);
     }
 
-    fn forget(fixture: *Fixture) void {
+    pub fn forget(fixture: *Fixture) void {
         while (fixture.queue.pop()) |_| {}
     }
 
-    fn hear(fixture: *Fixture) !void {
+    pub fn hear(fixture: *Fixture) !void {
         try fixture.window.wait(.{ .timeout_ms = 0 });
     }
 
     /// How many of these came.
-    fn count(fixture: *Fixture, kind: std.meta.Tag(Event)) usize {
+    pub fn count(fixture: *Fixture, kind: std.meta.Tag(Event)) usize {
         var found: usize = 0;
         while (fixture.queue.pop()) |entry| found += @intFromBool(entry.event == kind);
         return found;
     }
 
     /// How many times the app heard that a button went down.
-    fn presses(fixture: *Fixture) usize {
+    pub fn presses(fixture: *Fixture) usize {
         var found: usize = 0;
         while (fixture.queue.pop()) |entry| switch (entry.event) {
             .input => |input| found += @intFromBool(input == .button_pressed),
@@ -64,7 +64,7 @@ const Fixture = struct {
     }
 
     /// The mouse did something over the window, at this pixel of it and of the screen.
-    fn point(fixture: *Fixture, kind: u16, button: u32, x: u32, y: u32) !void {
+    pub fn point(fixture: *Fixture, kind: u16, button: u32, x: u32, y: u32) !void {
         var event: [80]u8 align(4) = @splat(0);
         event[0] = long;
         event[1] = pretended.first_major;
@@ -86,11 +86,11 @@ const Fixture = struct {
         try fixture.hear();
     }
 
-    fn id(fixture: *const Fixture) u32 {
+    pub fn id(fixture: *const Fixture) u32 {
         return fixture.window.surfaces[0].?.id;
     }
 
-    fn atom(fixture: *const Fixture, name: @import("server.zig").Atom) u32 {
+    pub fn atom(fixture: *const Fixture, name: @import("server.zig").Atom) u32 {
         return fixture.window.server.atom(name);
     }
 };
