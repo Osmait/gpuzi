@@ -261,7 +261,10 @@ fn desktop_entry(arena: std.mem.Allocator, about: *const About, program: []const
         try write_escaped(writer, about.comment);
     }
     const opens = about.links.items.len + about.files.items.len > 0;
-    try writer.print("\nExec={s}{s}\nIcon={s}\nTerminal=false\nStartupWMClass={s}\n", .{
+    // `StartupNotify` asks for the word that brings a window to the front. Without it the desktop
+    // gives none, also when the app runs already.
+    try writer.print("\nExec={s}{s}\nIcon={s}\nTerminal=false\nStartupNotify=true\n" ++
+        "StartupWMClass={s}\n", .{
         program,
         if (opens) " %U" else "",
         about.id,
@@ -516,6 +519,7 @@ test "bundle: what a desktop of Linux reads" {
         \\Exec=notes %U
         \\Icon=org.example.notes
         \\Terminal=false
+        \\StartupNotify=true
         \\StartupWMClass=org.example.notes
         \\Categories=Utility;
         \\MimeType=x-scheme-handler/notes;x-scheme-handler/notes-dev;text/markdown;
@@ -530,6 +534,7 @@ test "bundle: what a desktop of Linux reads" {
         \\Exec=a
         \\Icon=a.b
         \\Terminal=false
+        \\StartupNotify=true
         \\StartupWMClass=a.b
         \\
     , try desktop_entry(arena.allocator(), &plain, "a"));

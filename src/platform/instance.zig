@@ -36,6 +36,8 @@ pub const Instance = struct {
     told: u32 = 0,
     /// Another process started, or this one was asked to open something.
     is_news: bool = false,
+    /// Somebody opened the app again, and its window has not come to the front yet.
+    is_called: bool = false,
     state: State = .idle,
     /// Of the question that waits for an answer.
     serial: ?Serial = null,
@@ -230,6 +232,7 @@ pub const Instance = struct {
         } else if (!std.mem.eql(u8, head.member, "Activate")) return null;
         const called: Called = .{ .word = try word_in(&body) };
         instance.is_news = true;
+        instance.is_called = true;
         if (!head.wants_no_reply) {
             var draft = bus.reply(head, "");
             // Then the other one opens it too, which is better than nobody.

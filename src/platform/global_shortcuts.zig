@@ -138,6 +138,8 @@ pub const ShortcutBooks = struct {
             kept.state = news.what;
             kept.keys = .of(said.keys);
         }
+        // It was said of those that were asked for before. These have no answer yet.
+        if (kept.state == null) return false;
         // It may have changed again since.
         const is_same = std.mem.eql(u8, said.keys, kept.keys.slice());
         if (kept.state == news.what and is_same) kept.state_is_news = false;
@@ -211,6 +213,21 @@ test "global shortcuts: nothing is heard of the ones of before" {
     try std.testing.expect(!books.hears(.{ .news = .of(.pressed, .of(Global.show)) }, false));
     try books.fill(&.{});
     try std.testing.expectEqual(0, books.asked().len);
+}
+
+test "global shortcuts: what was said of the last ones is not told of those asked for later" {
+    const allocator = std.testing.allocator;
+    var books: ShortcutBooks = try .init(allocator, 2);
+    defer books.deinit(allocator);
+    try books.fill(&sample());
+    books.answer(0, .ready, "F1");
+    const waits = books.next().?.news;
+    try books.fill(&sample());
+    // Its keys are gone, because their room was emptied.
+    try std.testing.expect(!books.hears(.{ .news = waits, .keys = "\x00\x00" }, false));
+    books.answer(0, .ready, "F1");
+    try std.testing.expect(books.hears(books.next().?, false));
+    try std.testing.expectEqual(null, books.next());
 }
 
 test "global shortcuts: a script only does what the person and the desktop could" {

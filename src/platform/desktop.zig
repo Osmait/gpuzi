@@ -24,6 +24,7 @@ const ScreenCast = @import("screen_cast.zig").ScreenCast;
 const Secrets = @import("secrets.zig").Secrets;
 const secret_service = @import("secrets.zig").service;
 const Reader = @import("bus/reader.zig").Reader;
+const is_path = @import("bus/reader.zig").is_path;
 const Writer = @import("bus/writer.zig").Writer;
 const session_address = @import("bus/address.zig").session_address;
 const windows_max = @import("event.zig").windows_max;
@@ -803,6 +804,13 @@ pub const Desktop = struct {
         return desktop.token_bytes[0..size :0];
     }
 
+    /// The same after somebody opened the app again, once. Without a word it is empty, and the
+    /// window comes back all the same. Null when nobody did.
+    pub fn take_call(desktop: *Desktop) ?[:0]const u8 {
+        defer desktop.instance.is_called = false;
+        return desktop.take_token() orelse if (desktop.instance.is_called) "" else null;
+    }
+
     fn hear_answer(desktop: *Desktop, message: *const Message) Reader.Error!void {
         const is_good = message.head.kind == .reply;
         var body = message.body;
@@ -855,7 +863,9 @@ pub const Desktop = struct {
         for (&desktop.dialogs_unwanted) |*unwanted| {
             if (!message.head.answers(unwanted.*)) continue;
             unwanted.* = null;
-            if (is_good) desktop.close_dialog(try body.string());
+            if (!is_good) return;
+            const handle = try body.string();
+            if (is_path(handle)) desktop.close_dialog(handle);
             return;
         }
         for (&desktop.dialogs) |*dialog| {
@@ -864,7 +874,7 @@ pub const Desktop = struct {
             dialog.answer = .failed;
             if (!is_good) return;
             const handle = try body.string();
-            if (handle.len > dialog.handle.len) return;
+            if (handle.len > dialog.handle.len or !is_path(handle)) return;
             desktop.portal_owner.keep(message.head.sender);
             @memcpy(dialog.handle[0..handle.len], handle);
             dialog.handle_size = @intCast(handle.len);
@@ -1207,6 +1217,10 @@ pub const Desktop = struct {
     fn hears_screen(desktop: *Desktop, news: stdx.ScreenNews) bool {
         if (news.video >= stdx.videos_max) return false;
         const screen = &desktop.screens[news.video];
+        // The app may have left that screen since this was said, and asked for another one. Nothing
+        // that waits here is of a screen that was left.
+        const is_there = if (news.what == .shown) screen.has_frame else screen.news == news.what;
+        if (!is_there and !desktop.is_scripted) return false;
         const is_known = screen.step == .elsewhere or !desktop.is_scripted;
         screen.has_frame = false;
         if (news.what == .shown) return is_known;

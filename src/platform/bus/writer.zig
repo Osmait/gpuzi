@@ -60,6 +60,8 @@ pub const Writer = struct {
     /// The same, for who reads one of these letters as a sign when it is alone.
     pub fn text_with(writer: *Writer, bytes: []const u8, doubled: []const u8) void {
         writer.number(u32, 0);
+        // There may be no place for the size, and it is written last.
+        if (writer.is_full) return;
         const start = writer.size;
         var letters: stdx.Letters = .{ .bytes = bytes };
         while (letters.next()) |letter| {

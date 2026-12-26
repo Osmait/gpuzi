@@ -10,6 +10,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const system = @import("system.zig");
 const assert = stdx.assert;
+const now_ns = @import("clock.zig").now_ns;
 
 /// Longer paths are skipped, as if their file did not exist.
 pub const path_max = 4096;
@@ -137,7 +138,7 @@ pub const IconFinder = struct {
         // The themes that each one inherits are added while reading it, so the list grows.
         var position: u32 = 0;
         while (position < finder.theme_count) : (position += 1) {
-            try finder.read_theme(position, index);
+            try finder.read_theme(allocator, position, index);
             if (position + 1 == finder.theme_count) try finder.add_theme("hicolor");
         }
         return finder;
@@ -328,7 +329,12 @@ pub const IconFinder = struct {
     }
 
     /// The first index.theme of that name, in the order of the places.
-    fn read_theme(finder: *IconFinder, position: u32, buffer: []u8) Error!void {
+    fn read_theme(
+        finder: *IconFinder,
+        allocator: std.mem.Allocator,
+        position: u32,
+        buffer: []u8,
+    ) Error!void {
         const theme = &finder.themes[position];
         theme.first = finder.directory_count;
         var path: Path = undefined;
@@ -342,14 +348,15 @@ pub const IconFinder = struct {
                 // Gone since it was seen, or not readable: as if there were none.
                 error.Unreadable => continue,
             };
-            return finder.parse(position, bytes);
+            var sections = try find_sections(allocator, bytes);
+            defer sections.deinit(allocator);
+            return finder.parse(position, &sections);
         }
     }
 
     /// The directories in the order of `Directories`, which is the order of the search.
-    fn parse(finder: *IconFinder, position: u32, bytes: []const u8) Error!void {
-        var sections: Sections = .{ .bytes = bytes };
-        const header = sections.find("Icon Theme") orelse return;
+    fn parse(finder: *IconFinder, position: u32, sections: *Sections) Error!void {
+        const header = sections.get("Icon Theme") orelse return;
         var lists = [_][]const u8{
             value(header, "Directories") orelse "",
             value(header, "ScaledDirectories") orelse "",
@@ -358,8 +365,9 @@ pub const IconFinder = struct {
             var names = std.mem.tokenizeScalar(u8, list, ',');
             while (names.next()) |raw| {
                 const name = std.mem.trim(u8, raw, " \t");
-                const keys = sections.find(name) orelse continue;
-                try finder.add_directory(position, name, keys);
+                // One that is listed again says nothing new.
+                const section = sections.fetchRemove(name) orelse continue;
+                try finder.add_directory(position, name, section.value);
             }
         }
         var parents = std.mem.tokenizeScalar(u8, value(header, "Inherits") orelse "", ',');
@@ -410,33 +418,37 @@ pub const IconFinder = struct {
     }
 };
 
-/// Finds the sections of a file. The index of a theme has as many as directories, nearly always in
-/// the order in which it lists them, so each one is looked for from where the last one ended.
-const Sections = struct {
-    bytes: []const u8,
-    at: u32 = 0,
+/// The lines of each section of a file, up to the next one, by its name.
+const Sections = std.StringHashMapUnmanaged([]const u8);
 
-    fn find(sections: *Sections, name: []const u8) ?[]const u8 {
-        const lines = section(sections.bytes[sections.at..], name) orelse
-            section(sections.bytes, name) orelse return null;
-        const start = @intFromPtr(lines.ptr) - @intFromPtr(sections.bytes.ptr);
-        sections.at = @intCast(start + lines.len);
-        return lines;
-    }
-};
-
-/// The lines of a section, up to the next one. Null when there is none.
-fn section(bytes: []const u8, name: []const u8) ?[]const u8 {
-    var start: ?usize = null;
+/// The index of a theme is a file of anybody, which may list more folders than it describes. So it
+/// is read once for all of them. Of two sections with one name the first counts.
+fn find_sections(allocator: std.mem.Allocator, bytes: []const u8) error{OutOfMemory}!Sections {
+    var sections: Sections = .empty;
+    errdefer sections.deinit(allocator);
+    var name: ?[]const u8 = null;
+    var start: usize = 0;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.index) |line_start| {
         const line = std.mem.trim(u8, lines.next().?, " \t\r");
         const is_header = line.len >= 2 and line[0] == '[' and line[line.len - 1] == ']';
         if (!is_header) continue;
-        if (start) |first| return bytes[first..line_start];
-        if (std.mem.eql(u8, line[1 .. line.len - 1], name)) start = lines.index orelse bytes.len;
+        try keep_section(&sections, allocator, name, bytes[start..line_start]);
+        name = line[1 .. line.len - 1];
+        start = lines.index orelse bytes.len;
     }
-    return if (start) |first| bytes[first..] else null;
+    try keep_section(&sections, allocator, name, bytes[start..]);
+    return sections;
+}
+
+fn keep_section(
+    sections: *Sections,
+    allocator: std.mem.Allocator,
+    name: ?[]const u8,
+    lines: []const u8,
+) error{OutOfMemory}!void {
+    const entry = try sections.getOrPut(allocator, name orelse return);
+    if (!entry.found_existing) entry.value_ptr.* = lines;
 }
 
 /// Of `key=value`, without spaces around either. A localized key, such as `Name[es]`, is another.
@@ -695,6 +707,32 @@ test "icons: a theme larger than the limits says so, and a missing one is no err
     try std.testing.expectEqual(0, finder.directory_count);
 }
 
+test "icons: a theme that lists folders without a section is read as fast as a good one" {
+    const allocator = std.testing.allocator;
+    var tree: Tree = try .init();
+    defer tree.directory.cleanup();
+    // Half of it is the list, and the other half are lines that may be the start of a section.
+    var file: std.Io.Writer.Allocating = .init(allocator);
+    defer file.deinit();
+    const writer = &file.writer;
+    try writer.writeAll("[Icon Theme]\nDirectories=right");
+    const size = 128 << 10;
+    var count: u32 = 0;
+    while (writer.end < size / 2) : (count += 1) try writer.print(",{d}", .{count});
+    try writer.writeByte('\n');
+    while (writer.end < size) try writer.writeAll("[\n");
+    try writer.writeAll("[right]\nSize=16\n");
+    try tree.write("mine/index.theme", file.written());
+    try tree.write("mine/right/x.png", "png");
+    const start_ns = now_ns();
+    var finder = try test_finder(&tree, 64);
+    defer finder.deinit(allocator);
+    const taken_ms = (now_ns() - start_ns) / std.time.ns_per_ms;
+    try std.testing.expectEqualStrings("/mine/right/x.png", tree.found(&finder, "x", 16, 1).?);
+    // It was many seconds, and is some milliseconds. This has room for a busy computer.
+    try std.testing.expect(taken_ms < 2_000);
+}
+
 test "icons: a file is read whole, or said to be too large" {
     var tree: Tree = try .init();
     defer tree.directory.cleanup();
@@ -728,11 +766,12 @@ test "icons: one that is missing is looked for once, until a folder of a theme c
     try std.testing.expectEqualStrings("/loose.png", tree.found(&finder, "loose", 16, 1).?);
 }
 
-test "icons: the sections of an index are found in any order" {
-    var sections: Sections = .{ .bytes = "[a]\nx=1\n[b]\n[c]\nx=3\n" };
-    try std.testing.expectEqualStrings("x=1\n", sections.find("a").?);
-    try std.testing.expectEqualStrings("x=3\n", sections.find("c").?);
-    try std.testing.expectEqualStrings("", sections.find("b").?);
-    try std.testing.expectEqual(null, sections.find("d"));
-    try std.testing.expectEqualStrings("x=1\n", sections.find("a").?);
+test "icons: the sections of an index are found by their names, and of two the first" {
+    const allocator = std.testing.allocator;
+    var sections = try find_sections(allocator, "x=0\n[a]\nx=1\n[b]\n[ c ]\nx=3\n[a]\nx=4");
+    defer sections.deinit(allocator);
+    try std.testing.expectEqual(3, sections.count());
+    try std.testing.expectEqualStrings("x=1\n", sections.get("a").?);
+    try std.testing.expectEqualStrings("", sections.get("b").?);
+    try std.testing.expectEqualStrings("x=3\n", sections.get(" c ").?);
 }

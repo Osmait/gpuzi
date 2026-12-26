@@ -772,6 +772,17 @@ fn dialogs_given_up(gpa: std.mem.Allocator) !void {
     }
     try case.click(.open);
     try expect(desk.dialog_count == serials.len + 1, "there is room again");
+    // One without a name can neither answer nor be closed.
+    desk.show_dialog("not a path");
+    try case.hear();
+    try case.expect_files(serials.len + 2, .failed, "");
+    try case.click(.open);
+    desktop.forget(.main);
+    try case.hear();
+    try case.expect_files(serials.len + 3, .cancelled, "");
+    desk.show_dialog("not a path");
+    try case.hear();
+    try std.testing.expectEqualStrings("/request/15", desk.closed());
 }
 
 /// A link, and files that are given open.
@@ -955,8 +966,10 @@ fn say_anything(desk: *Desk, random: std.Random) void {
     const handle = handles[random.uintLessThan(usize, handles.len)];
     const uris: []const []const u8 = &.{ "file:///a%20b", "file:///c", "http://no" };
     const id = random.uintLessThan(u32, 6);
+    // Another program with the name of the desktop may say anything there.
+    const named = if (random.uintLessThan(u32, 4) == 0) "not a path" else handle;
     switch (random.uintLessThan(u32, 19)) {
-        0, 1 => desk.show_dialog(handle),
+        0, 1 => desk.show_dialog(named),
         2 => desk.choose(handle, random.uintLessThan(u32, 4), uris[0..random.uintAtMost(usize, 3)]),
         3 => desk.refuse_dialog(),
         4, 5 => desk.show_notice(id),
@@ -967,12 +980,12 @@ fn say_anything(desk: *Desk, random: std.Random) void {
         10 => desk.change_owner(notifier_name, ""),
         11 => desk.open_session(),
         12 => desk.find_items(if (random.boolean()) "7" else "", if (random.boolean()) "8" else ""),
-        13 => desk.unlock(if (random.boolean()) "" else handle),
+        13 => desk.unlock(if (random.boolean()) "" else named),
         14 => desk.end_prompt(handle, random.boolean()),
         15 => desk.tell_secret("a"),
         16 => desk.refuse_secret(),
         17 => desk.miss_collection(no_object),
-        18 => desk.tell_collection(if (random.boolean()) "" else handle),
+        18 => desk.tell_collection(if (random.boolean()) "" else named),
         else => unreachable,
     }
 }
@@ -1084,6 +1097,13 @@ fn first_instance(gpa: std.mem.Allocator) !void {
     try case.expect_links(3, "");
     try std.testing.expectEqualStrings("", desk.failure_of(seen_only).?);
     try expect_raised(&case.stage.app, "old");
+    // Whoever has no word wants to see it too.
+    case.stage.app.raised = null;
+    _ = desk.start_again(path, &.{}, Desk.no_word);
+    try case.hear();
+    try case.hear();
+    try case.expect_links(4, "");
+    try expect_raised(&case.stage.app, "");
 
     // Another object, and what does not fit, are refused, and nothing of them is heard.
     const long: [9 << 10]u8 = @splat('a');
@@ -1093,13 +1113,13 @@ fn first_instance(gpa: std.mem.Allocator) !void {
         try case.hear();
         try case.hear();
         try std.testing.expectEqualStrings(unknown_method, desk.failure_of(refused).?);
-        try case.expect_links(3, "");
+        try case.expect_links(4, "");
     }
     const last = desk.start_again(path, &.{ "a:1", "a:4" }, "");
     try case.hear();
     try case.hear();
     try std.testing.expectEqualStrings("", desk.failure_of(last).?);
-    try case.expect_links(4, "a:1|a:4|");
+    try case.expect_links(5, "a:1|a:4|");
 }
 
 fn expect_raised(app: *const gpuzi.testing.HeadlessApp, word: []const u8) !void {

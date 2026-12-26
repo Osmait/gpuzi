@@ -157,6 +157,8 @@ pub const TrayBooks = struct {
         if (books.shown == null) return false;
         switch (news.what) {
             .shown, .missing => {
+                // It was said of an icon that was taken away. Nobody knows yet about this one.
+                if (books.has_place == null and !is_scripted) return false;
                 const has_place = news.what == .shown;
                 if (is_scripted) books.has_place = has_place;
                 // It may have changed again since.
@@ -342,6 +344,21 @@ test "tray: what the person did waits in its order, after whether there is a tra
     try std.testing.expect(!books.hears(.of(.pressed), false));
     try books.fill(sample);
     try std.testing.expect(!books.hears(.of(.pressed), false));
+}
+
+test "tray: whether the last icon was seen is not told of the next one" {
+    const allocator = std.testing.allocator;
+    var books: TrayBooks = try .init(allocator, .{});
+    defer books.deinit(allocator);
+    try books.fill(sample);
+    books.say_place(true);
+    const waits = books.next().?;
+    try books.fill(null);
+    try books.fill(sample);
+    try std.testing.expect(!books.hears(waits, false));
+    books.say_place(false);
+    try std.testing.expect(books.hears(books.next().?, false));
+    try std.testing.expectEqual(null, books.next());
 }
 
 test "tray: a script only does what the person could" {

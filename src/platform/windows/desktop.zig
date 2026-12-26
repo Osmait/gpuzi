@@ -169,6 +169,10 @@ pub const WinDesktop = struct {
         return desktop.books.take_token();
     }
 
+    pub fn take_call(desktop: *WinDesktop) ?[:0]const u8 {
+        return desktop.books.take_call();
+    }
+
     // The loop of the app.
 
     pub fn is_behind(desktop: *const WinDesktop) bool {

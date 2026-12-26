@@ -486,6 +486,8 @@ A path arrives as a file. There are no links when somebody started the app again
 
 - `id` in `sources.desktop` is the name by which they find each other: the one of the `.desktop` file, with a dot in
   it, as `org.example.notes`.
+- A `.desktop` file that you write yourself needs the line `StartupNotify=true`. Without it GNOME gives no word for
+  the window, and it stays behind the others. The one of a packed app has it.
 - Without a session bus, or when the other process does not answer in two seconds, the app opens as always.
 - A Mac starts an app only once by itself, and the same code works there.
 

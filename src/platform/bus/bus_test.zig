@@ -317,6 +317,18 @@ test "bus: of what is too long the head is heard, and the next one whole" {
     try expect_equal(2, count);
 }
 
+test "bus: a text without room for its size writes nothing, however little is left" {
+    for (0..5) |size| for ([_][]const u8{ "", "a" }) |text| {
+        var room: [8]u8 = @splat('x');
+        var writer: Writer = .{ .room = room[2..][0..size] };
+        writer.text(text);
+        try std.testing.expect(writer.is_full);
+        // Of what is around it, nothing.
+        try expect_text("xx", room[0..2]);
+        for (room[2 + size ..]) |letter| try expect_equal('x', letter);
+    };
+}
+
 test "bus: bytes that are no message end the connection" {
     var case: Case = try .init_open(.{});
     defer case.deinit();

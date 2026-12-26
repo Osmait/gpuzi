@@ -126,8 +126,8 @@ pub const AppDesktop = struct {
             },
             .links => |links| {
                 // Also when nothing was given: then the person only wants to see the app.
-                if (ui.sources.desktop) |*some| if (some.take_token()) |token| {
-                    if (ui.opener) |opener| opener.raise(opener.context, .main, token);
+                if (ui.sources.desktop) |*some| if (some.take_call()) |word| {
+                    if (ui.opener) |opener| opener.raise(opener.context, .main, word);
                 };
                 return tell_links(ui, desktop.links_listener orelse return false, links);
             },

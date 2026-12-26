@@ -322,6 +322,11 @@ pub const MacDesktop = struct {
         return if (desktop.notices.raises) "" else null;
     }
 
+    /// The system brings the app to the front by itself when it is opened again.
+    pub fn take_call(desktop: *MacDesktop) ?[:0]const u8 {
+        return if (desktop.is_own) desktop.take_token() else desktop.books.take_call();
+    }
+
     // The loop of the app.
 
     pub fn is_behind(desktop: *const MacDesktop) bool {

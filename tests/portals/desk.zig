@@ -5,6 +5,17 @@ const gpuzi = @import("gpuzi");
 const platform = @import("platform");
 const Listener = @import("far_end").Listener;
 
+/// Whether the bus would take it as one. What is none goes as a text, which it does not look at.
+fn is_path(name: []const u8) bool {
+    if (name.len == 0 or name[0] != '/') return false;
+    if (std.mem.find(u8, name, "//") != null) return false;
+    return name.len == 1 or name[name.len - 1] != '/';
+}
+
+fn kind_of(name: []const u8) []const u8 {
+    return if (is_path(name)) "o" else "s";
+}
+
 pub const Desk = struct {
     listener: Listener,
     /// Our end of the connection, once the greeting is over.
@@ -403,6 +414,8 @@ pub const Desk = struct {
         _ = try draft.send();
     }
 
+    pub const no_word = "none";
+
     /// Another process of the app started. Without links it only wants to be seen.
     pub fn start_again(
         desk: *Desk,
@@ -424,8 +437,11 @@ pub const Desk = struct {
             draft.values.close_array(list);
         }
         const said = draft.values.open_array("{sv}");
-        draft.values.option("desktop-startup-id", .{ .string = "old" });
-        if (token.len > 0) draft.values.option("activation-token", .{ .string = token });
+        // A terminal or a script gives no word at all.
+        const has_word = !std.mem.eql(u8, token, no_word);
+        const new = if (has_word) token else "";
+        if (has_word) draft.values.option("desktop-startup-id", .{ .string = "old" });
+        if (new.len > 0) draft.values.option("activation-token", .{ .string = new });
         draft.values.close_array(said);
         return @backingInt(draft.send() catch unreachable);
     }
@@ -487,8 +503,8 @@ pub const Desk = struct {
 
     /// How it calls what was asked last.
     pub fn name_question(desk: *Desk, handle: []const u8) void {
-        var draft = desk.answer(desk.screen_serial, "o");
-        draft.values.path(handle);
+        var draft = desk.answer(desk.screen_serial, kind_of(handle));
+        draft.values.string(handle);
         _ = draft.send() catch unreachable;
     }
 
@@ -648,9 +664,10 @@ pub const Desk = struct {
 
     /// Nothing is locked any more, or the person is asked in `prompt`.
     pub fn unlock(desk: *Desk, prompt: []const u8) void {
-        var draft = desk.answer(desk.secret_serial, "aoo");
+        const is_named = is_path(prompt) or prompt.len == 0;
+        var draft = desk.answer(desk.secret_serial, if (is_named) "aoo" else "aos");
         draft.values.close_array(draft.values.open_array("o"));
-        draft.values.path(if (prompt.len == 0) "/" else prompt);
+        draft.values.string(if (prompt.len == 0) "/" else prompt);
         _ = draft.send() catch unreachable;
     }
 
@@ -719,10 +736,11 @@ pub const Desk = struct {
 
     /// There is a collection now, or the person has to choose a password for it in `prompt`.
     pub fn tell_collection(desk: *Desk, prompt: []const u8) void {
-        var draft = desk.answer(desk.secret_serial, "oo");
+        const is_named = is_path(prompt) or prompt.len == 0;
+        var draft = desk.answer(desk.secret_serial, if (is_named) "oo" else "os");
         const is_asked = prompt.len > 0;
         draft.values.path(if (is_asked) "/" else "/org/freedesktop/secrets/collection/new");
-        draft.values.path(if (is_asked) prompt else "/");
+        draft.values.string(if (is_asked) prompt else "/");
         _ = draft.send() catch unreachable;
     }
 
@@ -758,8 +776,8 @@ pub const Desk = struct {
     }
 
     pub fn show_dialog(desk: *Desk, handle: []const u8) void {
-        var draft = desk.answer(desk.dialog_serial, "o");
-        draft.values.path(handle);
+        var draft = desk.answer(desk.dialog_serial, kind_of(handle));
+        draft.values.string(handle);
         _ = draft.send() catch unreachable;
     }
 

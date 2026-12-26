@@ -18,7 +18,7 @@ const Viewer = struct {
     state: State = .{},
 
     const Context = gpuzi.Context(Viewer);
-    const State = struct { news: [32]gpuzi.ScreenNews = undefined, count: u32 = 0 };
+    const State = struct { news: [64]gpuzi.ScreenNews = undefined, count: u32 = 0 };
 
     pub fn describe(_: *const Viewer, context: *const Context, builder: *gpuzi.Builder) !void {
         try builder.open(.{ .style = .{ .direction = .column } });
@@ -356,6 +356,8 @@ pub fn check(gpa: std.mem.Allocator) !void {
     try seen(&case);
     try refused(&case);
     try left(&case);
+    try misnamed(&case);
+    try exchanged(&case, gpa);
     // It is closed as many times as it was opened, and has all its memory.
     try expect_equal(fake.opened, fake.closed);
     try expect_equal(0, fake.lent);
@@ -451,6 +453,76 @@ fn refused(case: *Case) !void {
     desk.answer_question("/request/3", 0, .nothing);
     try case.hear();
     try case.expect_news(11, .failed, .{ 0, 0 });
+}
+
+/// The portal gives names that are no paths, and the app goes on.
+fn misnamed(case: *Case) !void {
+    const desk = &case.desk;
+    for ([_][]const u8{ "", "not a path", "/a//b", "/a/" }) |name| {
+        // Of the session.
+        const count = case.stage.state().count;
+        try case.click(.see);
+        desk.say_kinds(3);
+        try case.hear();
+        try case.answer("/request/1", .{ .session = name });
+        try case.expect_news(count + 1, .failed, .{ 0, 0 });
+        // Of the question.
+        try case.click(.see);
+        desk.say_kinds(3);
+        try case.hear();
+        desk.name_question(name);
+        try case.hear();
+        try case.expect_news(count + 2, .failed, .{ 0, 0 });
+        // Of a session that nobody wants any more.
+        try case.click(.see);
+        desk.say_kinds(3);
+        try case.hear();
+        try case.click(.stop);
+        try case.answer("/request/1", .{ .session = name });
+        try expect_equal(count + 2, case.stage.state().count);
+    }
+}
+
+/// The app leaves a screen and asks for another one while news of the first wait in the queue of
+/// the window, behind the click that did it. A real window hears the desktop before it answers a
+/// click, and the one of the tests after it, so here the desktop is asked without a window.
+fn exchanged(case: *Case, gpa: std.mem.Allocator) !void {
+    const desk = &case.desk;
+    const desktop = case.books();
+    var queue: platform.EventQueue = try .init(gpa, platform.EventQueue.events_min + 1);
+    defer queue.deinit(gpa);
+    queue.want(.{ .desktop = true });
+    const Next = @TypeOf(fake.next);
+    for ([_]Next{ .picture, .end }) |waiting| {
+        try case.open_dialog(.see);
+        try case.choose(50);
+        const count = case.stage.state().count;
+        fake.show(8, 4, 7);
+        fake.next = waiting;
+        desktop.pump(case.stage.now_ns, &queue);
+        const news = (queue.pop() orelse return error.NothingSaid).event.desktop;
+        const said: gpuzi.ScreenNews.What = if (waiting == .picture) .shown else .ended;
+        try expect_equal(said, news.screen.what);
+        desktop.stop_screen(1);
+        const is_asked = desktop.show_screen("", .{ .video = 1 });
+        try expect_equal(true, is_asked);
+        try expect_equal(false, desktop.hears(news));
+        // The second one goes on as any other, once the portal was asked.
+        try case.hear();
+        desk.say_kinds(7);
+        try case.hear();
+        try case.answer("/request/1", .{ .session = session });
+        try case.answer("/request/2", .nothing);
+        desk.name_question("/request/3");
+        try case.hear();
+        try case.choose(51);
+        fake.show(8, 4, 9);
+        try case.hear();
+        try case.expect_news(count + 1, .shown, .{ 8, 4 });
+        try case.expect_shade(9);
+        try case.click(.stop);
+        try expect_equal(fake.opened, fake.closed);
+    }
 }
 
 /// The app leaves before the session has a name, and then it is closed once it has one.
