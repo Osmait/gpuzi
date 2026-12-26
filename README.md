@@ -21,8 +21,8 @@ change.
 
 ## What it has
 
-- **Layout and text.** Rows, columns and grids. Text in any direction and script, with parts of different looks,
-  that can be selected and copied.
+- **Layout and text.** Rows, columns and grids. Text in any script, also from right to left, with parts of
+  different looks, that can be selected and copied. The boxes themselves go only from left to right.
 - **Controls.** Text fields and areas with undo and input methods, buttons, check boxes, switches, sliders,
   lists to choose from, menus, dialogs and tooltips. All of them work with the keyboard and with a screen
   reader.

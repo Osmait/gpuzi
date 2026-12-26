@@ -15,47 +15,47 @@ const examples_all = [_]Example{
     .{
         .name = "rectangles",
         .root = "examples/rectangles.zig",
-        .help = "Open the example of phase 1",
+        .help = "Open a thousand rectangles and ten shadows that move",
     },
     .{
         .name = "lights",
         .root = "examples/lights.zig",
-        .help = "Open the example of phase 2, a game of putting out lights",
+        .help = "Open a game of putting out lights",
     },
     .{
         .name = "counter",
         .root = "examples/counter.zig",
-        .help = "Open the example of phase 3, a number and text in three directions",
+        .help = "Open a counter, with text in three directions of writing",
     },
     .{
         .name = "bar",
         .root = "examples/bar.zig",
-        .help = "Open the bar for Hyprland, the first example of phase 4",
+        .help = "Open a bar for Hyprland",
     },
     .{
         .name = "search",
         .root = "examples/search.zig",
-        .help = "Open the search tool of phase 4, over 3,000 records",
+        .help = "Open a search over 3,000 records, for the keyboard",
     },
     .{
         .name = "gallery",
         .root = "examples/gallery.zig",
-        .help = "Open the controls of phase 6, with a select whose list is a popup",
+        .help = "Open every control, with a select whose list is a popup",
     },
     .{
         .name = "windows",
         .root = "examples/windows.zig",
-        .help = "Open the example of phase 7, two windows that share a count",
+        .help = "Open two windows that share a count",
     },
     .{
         .name = "notes",
         .root = "examples/notes.zig",
-        .help = "Open the editor of phase 8, notes with menus, styles and a title bar",
+        .help = "Open an editor of notes, with menus, styles and a title bar",
     },
     .{
         .name = "shelf",
         .root = "examples/shelf.zig",
-        .help = "Open the example of phase 9, a place for files and a picture on their way",
+        .help = "Open a place to drag files and a picture from and to",
     },
     .{
         .name = "basket",
@@ -65,7 +65,7 @@ const examples_all = [_]Example{
     .{
         .name = "chat",
         .root = "examples/chat.zig",
-        .help = "Open the chat of phase 10, with long messages, photos and a chart",
+        .help = "Open a chat, with long messages, photos and a chart",
     },
 };
 
