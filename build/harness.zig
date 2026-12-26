@@ -426,6 +426,23 @@ pub const Harness = struct {
         if (module.optimize == .debug) harness.short.dependOn(&run.step);
     }
 
+    /// A block without a name that fails is a failure, in the program that says so of all the rest.
+    pub fn add_runner_check(harness: *Harness) void {
+        const b = harness.b;
+        const root = b.path("tests/unnamed_failure.zig");
+        const tests = b.addTest(.{
+            .name = "unnamed_failure",
+            .root_module = harness.create_module(root, .debug, &.{}),
+            .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
+        });
+        const run = modules.run_here(b, tests);
+        run.addArgs(&.{ "--module", "case", "--ledger" });
+        _ = run.addOutputFileArg("tests");
+        run.expectStdErrMatch("FAIL case.unnamed_failure.test_1: TestUnexpectedResult");
+        run.expectExitCode(1);
+        harness.record_step(&run.step, "test_runner.unnamed_failure");
+    }
+
     /// Builds tiny stand-ins for all layers, so the diagram is checked before the layers exist.
     pub fn add_layers(harness: *Harness) void {
         const stubs = harness.b.addWriteFiles();

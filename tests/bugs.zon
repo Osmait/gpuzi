@@ -615,5 +615,235 @@
             },
             .elsewhere = "The letters that a family lacks, which come from other fonts as before",
         },
+        .{
+            .issue = 336,
+            .what = "A test block without a name that failed counted as one that passed",
+            .class = .limit,
+            .checks = .{
+                "test_runner.unnamed_failure",
+            },
+            .elsewhere = "Those that are skipped and those that log an error, which already failed",
+        },
+        .{
+            .issue = 337,
+            .what = "Writing at the end of a line of many thousands of letters was slow, more so with each letter",
+            .class = .speed,
+            .checks = .{
+                "test.elements.editor: writing at the end of a long line does not read the line",
+            },
+            .elsewhere = "boundary_to and the words of a double click, which read from the start of the line and only when somebody moves",
+        },
+        .{
+            .issue = 338,
+            .what = "In a test, a click on something that is cut or covered went to whatever was in its place",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.person: only what is seen of a button is clicked, and nothing else in its place",
+            },
+            .elsewhere = "What Orca and VoiceOver press, which goes to who hears the click and not to a point",
+        },
+        .{
+            .issue = 344,
+            .what = "X11 and Windows: a window or a menu whose size changed at a bad moment could end the app",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: a window of X11 that changed its size is drawn when the app hears it",
+                "test.faults.faults: a window that changes at the wrong moment is drawn again",
+            },
+            .elsewhere = "Images that the desktop says are out of date, which were given up without saying it either; the pretended driver refuses it now",
+        },
+        .{
+            .issue = 345,
+            .what = "A window that heard its first size while the graphics card was still being opened stayed empty",
+            .class = .combination,
+            .checks = .{
+                "test.faults.faults: a window that hears its size while the device opens is drawn",
+            },
+            .elsewhere = "What else is asked of a window while its device opens; the one of a Mac asks nothing of it",
+        },
+        .{
+            .issue = 346,
+            .what = "A menu that moved to another surface waited for its graphics card with a fence that was used already",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: every call of a popup may fail",
+                "test.faults.faults: a popup that changes at the wrong moment is drawn again",
+            },
+            .elsewhere = "Every fence: the pretended driver refuses one that is used twice",
+        },
+        .{
+            .issue = 347,
+            .what = "On a Mac, after a menu was open, news from other threads waited until somebody touched the app",
+            .class = .platform,
+            .checks = .{
+                "mac_test.input method: what is written without a key ends the wait",
+            },
+            .elsewhere = "Windows and Linux, whose wait does not share its events with a menu",
+        },
+        .{
+            .issue = 348,
+            .what = "On a Mac a tooltip took the clicks of what was behind it, and could blink under the pointer",
+            .class = .platform,
+            .checks = .{
+                "mac_test.mac popups: one that takes no input leaves the mouse to what is behind it",
+            },
+            .elsewhere = "Wayland and X11, which already did it",
+        },
+        .{
+            .issue = 349,
+            .what = "Wayland: an answer to the desktop about a window at rest waited for the next thing that it drew",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: a configuration with the same size is answered at once, and nothing is drawn",
+            },
+            .elsewhere = "Popups, whose answer goes with the frame that they ask for",
+        },
+        .{
+            .issue = 350,
+            .what = "Wayland: with a desktop of a few years ago, a menu that moved closed and opened again",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: of the versions of the shell, the newest that both know",
+            },
+            .elsewhere = "The other parts of Wayland that are asked for, which are used with one version only",
+        },
+        .{
+            .issue = 351,
+            .what = "Windows: an icon of more than 128 pixels took away the one of the window",
+            .class = .limit,
+            .checks = .{
+                "windows_test.windows window: an icon of any size is shown, and a wrong one changes nothing",
+            },
+            .elsewhere = "X11, Wayland and the tray, which already left the one of before",
+        },
+        .{
+            .issue = 352,
+            .what = "Windows: a window that closed let the screen go dark while another one wanted it on",
+            .class = .combination,
+            .checks = .{
+                "windows_test.windows window: the screen stays on while any window wants it",
+                "test.platform.x11: each window ends only what it asked for, because the server counts",
+            },
+            .elsewhere = "X11, whose server counts them, so it was right; Wayland and the Mac, where each window has its own",
+        },
+        .{
+            .issue = 353,
+            .what = "Links that filled all the room that they have stopped the app when the last one had no end",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.app desktop: a file to open is its path, and anything else is the link as it was",
+            },
+            .elsewhere = "Recordings, where a larger list is a broken file now",
+        },
+        .{
+            .issue = 354,
+            .what = "The inspector and a screen reader found what is cut or scrolled away under a point",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.person: only what is seen of a button is clicked, and nothing else in its place",
+            },
+            .elsewhere = "Everything that asks whether something is seen, which goes through one function",
+        },
+        .{
+            .issue = 355,
+            .what = "A screen reader said what was already leaving as the chosen one, or as part of a name",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.person: what is leaving is neither what the person is at nor part of a name",
+            },
+            .elsewhere = "The other ways through the tree in reading.zig, which already left it out",
+        },
+        .{
+            .issue = 356,
+            .what = "When the focus moved after a frame that did not fit, something that did not float could be told so",
+            .class = .combination,
+            .checks = .{
+                "test.core.frame: who left a view that floated is told nothing in the name of what took its place",
+            },
+            .elsewhere = "The other lists of the last frame: they are only used once a frame fits",
+        },
+        .{
+            .issue = 357,
+            .what = "A press of the trackpad that the pointer or the window left stayed for ever, and no other was heard",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.push: when the pointer leaves it is over, and another element hears the next one",
+                "test.runtime.windows: one that closes under a press of the trackpad ends it, and the next one is heard",
+            },
+            .elsewhere = "Pinches and what is held, which already ended",
+        },
+        .{
+            .issue = 358,
+            .what = "A drawing with a line that is turned and then flattened could have a stripe across it",
+            .class = .logic,
+            .checks = .{
+                "test.scene.svg_path: no line grows more than a transform says, and some line grows that much",
+            },
+            .elsewhere = "The cut of the lines that are far away, which uses the same number",
+        },
+        .{
+            .issue = 359,
+            .what = "In Hindi and other scripts of India, two letters with a mark between them were taken as one",
+            .class = .logic,
+            .checks = .{
+                "test.text.grapheme: only two consonants with a linker between them are one",
+            },
+            .elsewhere = "The model of the simulation, which had the same mistake",
+        },
+        .{
+            .issue = 360,
+            .what = "With a video that the graphics card cannot show, each frame read its shapes back from the card",
+            .class = .speed,
+            .checks = .{
+                "test.gpu.videos: one with a frame that is too large for an image is left out, and no other one",
+            },
+            .elsewhere = "The rest of what is sent to the card, which is only written; the Mac does the same now",
+        },
+        .{
+            .issue = 366,
+            .what = "PipeWire: a picture without any note about it was read through a pointer to nothing",
+            .class = .platform,
+            .checks = .{
+                "test.platform.pipewire: a picture is inside of its memory, and a window is a part of it",
+            },
+            .elsewhere = "The other pointers of its library, which already may be null",
+        },
+        .{
+            .issue = 367,
+            .what = "Two entities that destroy each other, and one of them asks something of the other, stopped the app",
+            .class = .combination,
+            .checks = .{
+                "test.core.entity: nobody else changes one that is being destroyed",
+            },
+            .elsewhere = "Messages to one that is being destroyed, which are answered as if it were gone",
+        },
+        .{
+            .issue = 383,
+            .what = "Writing in a field a piece of its own text wrote something else",
+            .class = .misuse,
+            .checks = .{
+                "test.elements.editor: a piece of the text itself is written as it was",
+            },
+            .elsewhere = "What is pasted and what an input method writes, which come from other memory",
+        },
+        .{
+            .issue = 386,
+            .what = "Pressing in a text looked for the point in every line, and not only in the one under it",
+            .class = .speed,
+            .checks = .{
+                "test.core.texts: a point is looked for only in the line where it is",
+            },
+            .elsewhere = "Where the cursor is drawn, which already goes to its line",
+        },
+        .{
+            .issue = 390,
+            .what = "After thousands of images, the name of an old one could be the one of a new one",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.images: a name is never of another image, however many there were",
+                "test.runtime.images: a place whose names were all used is not used again",
+            },
+            .elsewhere = "Entities and timers, whose numbers have 32 bits for this",
+        },
     },
 }

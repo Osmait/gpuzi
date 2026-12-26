@@ -8,6 +8,10 @@ Nothing has another name. What an app has to change:
 
 - `ScreenNews.video` is a `VideoIndex`, as `stop_screen` and `Image.video` take it. Take away the `@intCast`.
 - What `testing.Person` does may give `error.OutOfMemory`, which a `switch` over its errors has to name.
+- `person.clicks` gives `error.NotSeen` for what a person could not press: something that is cut, scrolled away or
+  under something else. Scroll to it first in the test, or press what covers it.
+- `context.lease` gives null for an entity whose `before_destroy` is running, and what is sent to it is answered
+  as if it were gone. It may still be read.
 - `add_bundle` refuses a `;` in `category`, which is only one, and a `.deb` for a program whose name does not
   start with a letter or a digit.
 

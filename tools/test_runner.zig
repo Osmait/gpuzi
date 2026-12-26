@@ -1,7 +1,8 @@
 //! Runs the unit tests of one module and writes the name of each one that passed.
 //!
 //! Usage: test --module NAME --ledger FILE. Leaks, logged errors and skipped tests are failures.
-//! With `--only TEXT` at the end, only the tests that have it in their name.
+//! With `--only TEXT` at the end, only the tests that have it in their name. A `test` block without
+//! a name usually only pulls in other files: it runs too, and is in the list only when it fails.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -35,17 +36,17 @@ pub fn main(init: std.process.Init) !void {
     var passed: u32 = 0;
     var failed: u32 = 0;
     for (builtin.test_functions) |function| {
-        // Unnamed `test` blocks only pull in other files.
-        const name = named(function.name) orelse continue;
-        if (std.mem.indexOf(u8, name, wanted) == null) continue;
-        if (run(init, function)) |_| {
-            passed += 1;
-            const line = .{ arguments[2], name, builtin.mode };
-            try writer.interface.print("test.{s}.{s}@{t}\n", line);
-        } else |failure| {
+        const name = named(function.name);
+        if (std.mem.indexOf(u8, name orelse "", wanted) == null) continue;
+        run(init, function) catch |failure| {
             failed += 1;
-            std.debug.print("FAIL {s}.{s}: {t}\n", .{ arguments[2], name, failure });
-        }
+            const shown = name orelse function.name;
+            std.debug.print("FAIL {s}.{s}: {t}\n", .{ arguments[2], shown, failure });
+            continue;
+        };
+        const line = .{ arguments[2], name orelse continue, builtin.mode };
+        try writer.interface.print("test.{s}.{s}@{t}\n", line);
+        passed += 1;
     }
     try writer.interface.flush();
     if (failed > 0) std.process.exit(1);

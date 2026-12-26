@@ -54,6 +54,7 @@ pub fn build(b: *std.Build) void {
     harness.add_mac_code();
     const windows_help = "Add windows-code and windows-test, which download FreeType and HarfBuzz";
     if (b.option(bool, "windows", windows_help) orelse false) harness.add_windows_code();
+    harness.add_runner_check();
     harness.add_layers();
     harness.add_panics();
     harness.add_compile_errors();

@@ -35,13 +35,26 @@ Until 1.0, a new middle number may break an app and a new last number never does
   from another program is written, and an app that asks before closing keeps the session until it is answered.
 - Packages for Linux say which files are of a kind of the app, `1.0.0-rc.1` goes before `1.0.0` in a `.deb`, and
   a `;` in the name of an app is only a `;`.
+- A frame that does not fit, a window that closes or a pointer that leaves no longer loses the end of a press of the
+  trackpad, nor tells the wrong element that the focus left it.
+- Two entities that destroy each other in `before_destroy` no longer end the app.
+- What is cut, scrolled away or leaving is not found by a screen reader at a point, nor read as a part of a name.
+- Hindi and other scripts of India: two letters are one only when a linker joins them.
+- SVG: a line that is turned and then flattened has all of its corners.
+- Writing at the end of a very long line, and pressing in a long text, take as long as in a short one.
+- A window that changes its size at a bad moment in X11 or Windows, and one that hears its first size late, are
+  drawn as the others.
+- Wayland: menus move without closing with desktops that have version 3, 4 or 5 of the shell.
+- Windows: icons of up to 512 pixels, and the screen stays on while any window wants it.
+- On a Mac a tooltip lets the clicks through, and nothing waits after a menu was open.
 
 **Changed**
 
 - A font family that the computer does not have is named once in the log, with the one that is used. On a Mac
   its `fallbacks` go before what the system would choose, as on the others.
 - A packed app has the licenses of what is inside of it.
-- `testing.Person` writes any text, however long.
+- `testing.Person` writes any text, however long. `clicks` presses the middle of what is seen of something, and gives
+  `error.NotSeen` when it is cut, scrolled away or covered.
 - `zig build check` is what to run after each change of gpuzi, and whole apps are used at random
   ([ADR 0144](docs/adr/0144-the-checks-guard-the-code-and-not-the-plan.md)).
 
