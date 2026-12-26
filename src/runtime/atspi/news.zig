@@ -64,6 +64,7 @@ pub const News = struct {
             const is_open = slot.* != null;
             defer was_open.* = is_open;
             if (is_open == was_open.*) continue;
+            if (!is_open) news.alerts.forget(.of(index));
             const window: names.Object = .{ .window = .of(index) };
             send(answers, .app, .Object, "ChildrenChanged", .{
                 .detail = if (is_open) "add" else "remove",
@@ -164,6 +165,8 @@ pub const News = struct {
         }
         const before = news.at;
         news.at = now;
+        // What was written in another thing, or before it was a field, is not compared.
+        if (written == null) news.text_size = null;
         const is_same = if (before) |last|
             last.window == window and std.meta.eql(last.thing, thing)
         else

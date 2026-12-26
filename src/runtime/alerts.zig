@@ -17,6 +17,15 @@ pub const Alerts = struct {
 
     pub const Alert = struct { thing: core.Thing, text: []const u8, is_urgent: bool };
 
+    /// It closed. What the next one there shows when it opens is no news either.
+    pub fn forget(alerts: *Alerts, window: WindowIndex) void {
+        alerts.heard[window.index()] = null;
+    }
+
+    pub fn knows(alerts: *const Alerts, window: WindowIndex) bool {
+        return alerts.heard[window.index()] != null;
+    }
+
     /// One of each kind at most, in `found`, with their texts in `rooms`.
     pub fn news(
         alerts: *Alerts,

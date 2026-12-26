@@ -88,4 +88,8 @@ test "alerts: what is new is said once, and not what the window opened with" {
     const both = try case.shows(.saved, .saved);
     try expect_equal(2, both.len);
     try expect(both[0].is_urgent and !both[1].is_urgent);
+    // The next window in its place opens with what it shows.
+    case.alerts.forget(.main);
+    try expect(!case.alerts.knows(.main));
+    try expect_equal(0, (try case.shows(.full, .full)).len);
 }

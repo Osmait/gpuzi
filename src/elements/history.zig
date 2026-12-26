@@ -26,6 +26,9 @@ pub const History = struct {
     done_bytes: u32 = 0,
     /// The next letter belongs to the same step as the last one.
     is_open: bool = false,
+    /// What was erased backwards since the last step opened, at the end of `bytes`, so that each
+    /// letter goes before the others without moving them. It is not in the step yet.
+    back_size: u32 = 0,
 
     pub const steps_max = 64;
 
@@ -53,6 +56,21 @@ pub const History = struct {
     /// What comes next is another step, also if it is right after.
     pub fn close(history: *History) void {
         history.is_open = false;
+        const size = history.back_size;
+        if (size == 0) return;
+        history.back_size = 0;
+        assert(history.step_count > 0);
+        assert(history.byte_count + size <= history.bytes.len);
+        const last = &history.steps[history.step_count - 1];
+        assert(last.inserted_size == 0);
+        const kept = history.bytes[history.byte_count - last.removed_size ..];
+        const after = last.removed_size;
+        @memmove(kept[after..][0..size], history.bytes[history.bytes.len - size ..]);
+        // What was erased backwards goes first, and there may be no more room to do it with.
+        if (after > 0) std.mem.rotate(u8, kept[0 .. after + size], after);
+        last.removed_size += size;
+        history.byte_count += size;
+        history.done_bytes = history.byte_count;
     }
 
     /// Before the text changes. Returns the room for the bytes that are inserted, which are copied
@@ -66,9 +84,10 @@ pub const History = struct {
         const size = step.removed_size + step.inserted_size;
         assert(size > 0);
         assert(size <= history.bytes.len);
-        if (history.byte_count + size <= history.bytes.len) {
+        if (history.byte_count + history.back_size + size <= history.bytes.len) {
             if (history.join(step, removed)) |room| return room;
         }
+        history.close();
         while (history.step_count == history.steps.len or
             history.byte_count + size > history.bytes.len) history.forget_first();
         history.steps[history.step_count] = step;
@@ -94,14 +113,15 @@ pub const History = struct {
             return room;
         }
         if (step.inserted_size > 0 or last.inserted_size > 0) return null;
-        const kept = history.bytes[history.byte_count - last.removed_size ..];
         if (step.start + step.removed_size == last.start) {
-            @memmove(kept[removed.len..][0..last.removed_size], kept[0..last.removed_size]);
-            @memcpy(kept[0..removed.len], removed);
+            history.back_size += step.removed_size;
+            const place = history.bytes.len - history.back_size;
+            @memcpy(history.bytes[place..][0..removed.len], removed);
             last.start = step.start;
-        } else if (step.start == last.start) {
-            @memcpy(kept[last.removed_size..][0..removed.len], removed);
-        } else return null;
+            return &.{};
+        }
+        if (step.start != last.start) return null;
+        @memcpy(history.bytes[history.byte_count..][0..removed.len], removed);
         last.removed_size += step.removed_size;
         history.grow(step.removed_size);
         return &.{};
@@ -133,7 +153,7 @@ pub const History = struct {
     /// The last one that is done. Whoever asks puts `removed` where `inserted` is.
     pub fn undo(history: *History) ?Change {
         if (history.done_count == 0) return null;
-        history.is_open = false;
+        history.close();
         history.done_count -= 1;
         const step = history.steps[history.done_count];
         history.done_bytes -= step.removed_size + step.inserted_size;
@@ -160,3 +180,64 @@ pub const History = struct {
         };
     }
 };
+
+const testing = std.testing;
+
+/// Erases a piece of `written` and says it to `history`.
+fn erase(history: *History, written: []u8, size: *u32, start: u32, count: u32) void {
+    _ = history.add(.{
+        .start = start,
+        .removed_size = count,
+        .inserted_size = 0,
+        .cursor = start + count,
+        .anchor = start + count,
+    }, written[start..][0..count]);
+    @memmove(written[start .. size.* - count], written[start + count .. size.*]);
+    size.* -= count;
+}
+
+test "history: what is erased backwards and forwards is one step, whatever room is left" {
+    const text = "0123456789abcdefghij";
+    // With room for all of it twice, and with room for exactly what is erased.
+    for ([_]usize{ 2 * text.len, text.len }) |room_size| {
+        for (0..1 << 12) |seed| {
+            var steps: [4]Step = undefined;
+            var room: [2 * text.len]u8 = undefined;
+            var history: History = .{ .steps = &steps, .bytes = room[0..room_size] };
+            var written: [text.len]u8 = text.*;
+            var size: u32 = text.len;
+            var at: u32 = 10;
+            for (0..12) |bit| {
+                const is_back = seed >> @intCast(bit) & 1 == 0;
+                const count: u32 = if (bit % 3 == 0) 2 else 1;
+                if (is_back) {
+                    if (at < count) continue;
+                    at -= count;
+                } else if (size - at < count) continue;
+                erase(&history, &written, &size, at, count);
+            }
+            const change = history.undo().?;
+            try testing.expectEqual(null, history.undo());
+            try testing.expectEqual(at, change.step.start);
+            try testing.expectEqual(text.len - size, change.step.removed_size);
+            try testing.expectEqualStrings(text[at..][0..change.removed.len], change.removed);
+        }
+    }
+}
+
+test "history: a very long text is erased letter by letter as fast as it is written" {
+    const size = 1 << 20;
+    var history: History = try .init(testing.allocator, size);
+    defer history.deinit(testing.allocator);
+    var left: u32 = size;
+    while (left > 0) : (left -= 1) _ = history.add(.{
+        .start = left - 1,
+        .removed_size = 1,
+        .inserted_size = 0,
+        .cursor = left,
+        .anchor = left,
+    }, &.{@truncate(left - 1)});
+    const removed = history.undo().?.removed;
+    try testing.expectEqual(size, removed.len);
+    for (removed, 0..) |letter, index| try testing.expectEqual(@as(u8, @truncate(index)), letter);
+}

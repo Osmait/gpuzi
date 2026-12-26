@@ -1067,10 +1067,15 @@ pub const Update = struct {
                 const slot = tree.drawings.add(drawing, update.builder.words);
                 nodes.items(.drawing)[item.node] = slot;
             }
-            engine.keep_start(tree.links(), item.node, if (element.scroll) |scroll| .{
-                .horizontal = goes_along(scroll.axes, .across),
-                .vertical = goes_along(scroll.axes, .down),
-            } else .{});
+            const is_kept_another_way = engine.keep_start(
+                tree.links(),
+                item.node,
+                if (element.scroll) |scroll| .{
+                    .horizontal = goes_along(scroll.axes, .across),
+                    .vertical = goes_along(scroll.axes, .down),
+                } else .{},
+            );
+            if (is_kept_another_way) item.rest.needs_layout = true;
             if (element.scroll) |scroll| {
                 const id: ElementId = .{ .view = view.handle, .key = element.key };
                 write_scroll(tree, item.node, id, scroll);

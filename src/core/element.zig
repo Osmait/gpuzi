@@ -75,6 +75,9 @@ pub const Element = struct {
     /// `on_click` is told of a press outside of every view that floats, which does nothing else,
     /// so that it closes. It usually has `position = .absolute`, so it takes no room.
     floats: bool = false,
+    /// What it `floats` has to go, because what opened it cannot be used now: its `on_click` is
+    /// told once, as of a press outside.
+    is_dismissed: bool = false,
 };
 
 pub const untinted: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
@@ -540,7 +543,7 @@ pub const Builder = struct {
         builder.described[builder.count].element.paint = paint;
         const item = &builder.described[builder.count].element;
         // `clamp` would hide one that is not a number, and it has to refuse the frame.
-        const is_number = !std.math.isNan(element.opacity);
+        const is_number = std.math.isFinite(element.opacity);
         if (is_number) item.opacity = std.math.clamp(element.opacity, 0, 1);
         if (outer) |around| item.opacity *= around.opacity;
         if (builder.origins) |origins| origins[builder.count] = origin;

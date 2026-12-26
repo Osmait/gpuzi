@@ -476,6 +476,8 @@ pub const Texts = struct {
             .sections = sections,
             .measures = new.measures,
             .ellipsis = new.ellipsis,
+            // How far it is moved to show the caret, which moves it as little as it can.
+            .shift = texts.entries[slot].shift,
         };
         // The sections that stay were measured with the words as they were cut then.
         if (broke_words != breaks_words) texts.measure_again(slot) else texts.add_up_widths(slot);

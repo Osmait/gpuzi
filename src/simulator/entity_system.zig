@@ -174,9 +174,13 @@ pub const EntitySystem = struct {
         var history: ?*core.History = null;
         if (options.moments_max > 0) {
             history = try arena.create(core.History);
+            // As small as it can be without any moment leaving for want of room, so that the end
+            // of the room is often in the middle of them.
+            const entity_bytes_max = 48;
+            const moment_bytes_max = (options.notes_max + options.models_max) * entity_bytes_max;
             history.?.* = try .init(arena, .{
                 .moments_max = options.moments_max,
-                .bytes_max = 64 << 10,
+                .bytes_max = (options.moments_max + 2) * moment_bytes_max,
                 .graves_max = 512,
                 .grave_bytes_max = 64 << 10,
             }, &store);

@@ -337,9 +337,11 @@ pub const Reading = struct {
 
     pub fn thing_named(reading: *const Reading, wanted: []const u8) ?Thing {
         var all = reading.things();
-        var room: [1024]u8 = undefined;
         while (all.next()) |found| {
-            if (std.mem.eql(u8, reading.name(found, &room), wanted)) return found;
+            // Not through a piece of memory, which would cut a long one.
+            var match: Match = .{ .rest = wanted };
+            reading.add_name(found, &match);
+            if (match.is_whole()) return found;
         }
         return null;
     }
@@ -427,23 +429,31 @@ pub const Reading = struct {
     /// What is said of it first: what its view says, or the texts inside, with a space between
     /// them. As much as fits in `room`, in whole letters.
     pub fn name(reading: *const Reading, named: Thing, room: []u8) []const u8 {
-        const told_of = reading.told(named.node) orelse return "";
         var line: Line = .{ .room = room };
-        if (told_of.name.len > 0) {
-            line.add(told_of.name);
-            return line.written();
-        }
+        reading.add_name(named, &line);
+        return line.written();
+    }
+
+    /// To a `Line` or to a `Match`.
+    fn add_name(reading: *const Reading, named: Thing, words: anytype) void {
+        const told_of = reading.told(named.node) orelse return;
+        if (told_of.name.len > 0) return words.add(told_of.name);
         // The window is one also when its first element is clicked.
         const holds = told_of.role.holds() or reading.is_window(named.node);
-        return if (holds) "" else reading.texts(named, room);
+        if (!holds) reading.add_texts(named, words);
     }
 
     /// The texts inside that are not of another thing: the choice that a combo box shows. What is
     /// written in a field is in `written`.
     pub fn texts(reading: *const Reading, named: Thing, room: []u8) []const u8 {
-        const told_of = reading.told(named.node) orelse return "";
-        if (told_of.role.is_written_in()) return "";
         var line: Line = .{ .room = room };
+        reading.add_texts(named, &line);
+        return line.written();
+    }
+
+    fn add_texts(reading: *const Reading, named: Thing, words: anytype) void {
+        const told_of = reading.told(named.node) orelse return;
+        if (told_of.role.is_written_in()) return;
         var walk: Walk = .{ .tree = &reading.frame.tree, .root = named.node };
         while (walk.next()) |node| {
             const what = reading.kept(node) orelse continue;
@@ -452,9 +462,8 @@ pub const Reading = struct {
             walk.skips = node != named.node and
                 (what.floats or reading.is_thing(node) or reading.is_behind(node));
             if (walk.skips) continue;
-            if (what.text) |text| line.add(text.bytes);
+            if (what.text) |text| words.add(text.bytes);
         }
-        return line.written();
     }
 
     fn remembered(reading: *const Reading) *Remembered {
@@ -661,6 +670,30 @@ pub const Children = struct {
             return children.reading.thing(node);
         }
         return null;
+    }
+};
+
+/// Compares words with a text that has a space between each two, whatever their size.
+const Match = struct {
+    rest: []const u8,
+    is_first: bool = true,
+    is_other: bool = false,
+
+    fn add(match: *Match, bytes: []const u8) void {
+        if (bytes.len == 0 or match.is_other) return;
+        if (!match.is_first) match.take(" ");
+        match.take(bytes);
+        match.is_first = false;
+    }
+
+    fn take(match: *Match, bytes: []const u8) void {
+        if (!std.mem.startsWith(u8, match.rest, bytes)) {
+            match.is_other = true;
+        } else match.rest = match.rest[bytes.len..];
+    }
+
+    fn is_whole(match: *const Match) bool {
+        return !match.is_other and match.rest.len == 0;
     }
 };
 

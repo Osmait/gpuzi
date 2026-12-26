@@ -72,6 +72,10 @@ pub fn word_at(bytes: []const u8, offset: u32) Range {
     if (offset < bytes.len and (bytes[offset] == '\n' or bytes[offset] == '\r')) {
         return .{ .start = offset, .end = offset };
     }
+    // The last line too, which nothing ends.
+    if (offset >= bytes.len and (offset == 0 or bytes[bytes.len - 1] == '\n')) {
+        return .{ .start = offset, .end = offset };
+    }
     const line = line_before(bytes, offset);
     var words: text.Words = .init(bytes[line..]);
     while (words.next()) |word| {

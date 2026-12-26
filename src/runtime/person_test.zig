@@ -286,3 +286,47 @@ test "person: what is leaving is neither what the person is at nor part of a nam
     try std.testing.expectEqual(core.Role.list, reading.access(at).role);
     try std.testing.expect(reading.thing_named("Save") != null);
 }
+
+/// One button with a name that is longer than what is shown of it anywhere, and one whose name is
+/// what is written in it.
+const Named = struct {
+    const Context = core.Context(Named);
+
+    state: struct {} = .{},
+
+    const long = @as([1023]u8, @splat('a')) ++ "\u{f1}" ++ "b";
+
+    pub fn describe(_: *const Named, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .column, .grow = 1 } });
+        try builder.leaf(.{ .key = 1, .style = .{ .height = .{ .points = 20 } } });
+        try builder.say(.{ .role = .button, .name = long });
+        try builder.open(.{ .key = 2 });
+        try builder.say(.{ .role = .button });
+        for ([_][]const u8{ "Save", "", "it all" }) |bytes| {
+            try builder.leaf(.{ .text = .{ .bytes = bytes, .style = .{} } });
+        }
+        builder.close();
+        builder.close();
+    }
+};
+
+test "person: a thing is found by its whole name, however long, and by no part of it" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Named, 1)},
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    ui.show(try ui.create(Named, .{}));
+    var person: Person = try .init(allocator, &ui);
+    defer person.deinit();
+    for ([_][]const u8{ Named.long, "Save it all" }) |name| {
+        try std.testing.expect(person.sees(name));
+    }
+    const others = [_][]const u8{
+        Named.long[0..1023], Named.long[0..1025], Named.long ++ "b",
+        "Save",              "Save it",           "Save it all ",
+        "Saveit all",        "Save  it all",
+    };
+    for (others) |name| try std.testing.expect(!person.sees(name));
+}

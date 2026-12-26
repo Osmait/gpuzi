@@ -1500,6 +1500,7 @@ test "frame: a grid changes its columns, refuses a wrong number, and goes" {
     defer frame.deinit(testing.allocator);
     const Cells = struct {
         first: ?f32 = 30,
+        opacity: f32 = 1,
         has_another: bool = false,
 
         fn describe(
@@ -1508,7 +1509,10 @@ test "frame: a grid changes its columns, refuses a wrong number, and goes" {
             builder: *Builder,
         ) error{DescriptionFull}!void {
             const table: *@This() = @ptrCast(@alignCast(context));
-            const element: Element = .{ .style = .{ .direction = .row } };
+            const element: Element = .{
+                .style = .{ .direction = .row },
+                .opacity = table.opacity,
+            };
             if (table.first) |first| {
                 // The builder copies it, so it may be a temporary.
                 const columns = [_]layout.Track{ .{ .points = first }, .{ .share = 1 } };
@@ -1538,6 +1542,13 @@ test "frame: a grid changes its columns, refuses a wrong number, and goes" {
     frame.mark(view_of(0));
     try testing.expectEqual(.wrong_number, frame.build(source).refused.cause);
     table.first = 45;
+    // One that would be as solid as any other, were it only put between its ends.
+    for ([_]f32{ std.math.inf(f32), -std.math.inf(f32) }) |opacity| {
+        table.opacity = opacity;
+        frame.mark(view_of(0));
+        try testing.expectEqual(.wrong_number, frame.build(source).refused.cause);
+    }
+    table.opacity = 1;
     table.has_another = true;
     frame.mark(view_of(0));
     try testing.expectEqual(.grids, frame.build(source).refused.cause.full.pool);

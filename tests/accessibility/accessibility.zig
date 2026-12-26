@@ -756,13 +756,7 @@ fn keep_secret(gpa: std.mem.Allocator) !void {
     try case.init(gpa, true);
     defer case.deinit(gpa);
     const stage = &case.stage;
-    {
-        var lease = stage.ui.lease(stage.state().field).?;
-        defer lease.release();
-        lease.value.data.options.is_private = true;
-        lease.context.notify();
-    }
-    try stage.run(&.{});
+    try set_private(stage, true);
     const field = try case.find("text field", "Name");
     try case.focus(field);
     case.reader.forget_news();
@@ -775,6 +769,26 @@ fn keep_secret(gpa: std.mem.Allocator) !void {
         @as(i32, -1),
     }, "UnknownInterface");
     try expect(std.mem.eql(u8, "Ada", stage.read(stage.state().field).text()), "it is written");
+    // Shown, hidden and shown again, what was written meanwhile is not told either.
+    try set_private(stage, false);
+    try case.settle();
+    try set_private(stage, true);
+    try stage.type_text("XY");
+    case.reader.forget_news();
+    try set_private(stage, false);
+    try case.expect_told("TextCaretMoved  5 0 \n");
+    try stage.type_text("Z");
+    try case.expect_told("TextChanged insert 5 1 Z\nTextCaretMoved  6 0 \n");
+}
+
+fn set_private(stage: anytype, is_private: bool) !void {
+    {
+        var lease = stage.ui.lease(stage.state().field).?;
+        defer lease.release();
+        lease.value.data.options.is_private = is_private;
+        lease.context.notify();
+    }
+    try stage.run(&.{});
 }
 
 /// Nobody who reads: one question, and nothing else for as long as it stays so.

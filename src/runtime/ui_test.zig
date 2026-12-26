@@ -979,6 +979,65 @@ test "ui: closing the window that the inspector stopped in the past lets the app
     try expect(ui.store.read(counter).?.state.count > 0);
 }
 
+test "ui: the inspector goes back in every window, and leaves each one as it was" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{ .windows = 2 });
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Counter, 2)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        .windows = 2,
+        .inspector = .{},
+    });
+    defer ui.deinit(allocator);
+    const counter = try ui.store.create(Counter, .{});
+    ui.show(try ui.store.create(Counter, .{}));
+    ui.show_in(.of(1), counter);
+    try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+    const hears = struct {
+        /// Which windows have to be painted, or null when it was for the app. Then they are.
+        fn hears(
+            seen: *HeadlessApp,
+            asked: *Ui,
+            window: WindowIndex,
+            said: platform.Input,
+        ) !?loop_zig.WindowSet {
+            const state: platform.InputState = .{ .pointer = .{ .x = 5, .y = 5 } };
+            asked.turn_to(window);
+            const event: InputEvent = .{
+                .time_ns = 3,
+                .input = said,
+                .state = &state,
+                .window = window,
+            };
+            _ = asked.inspector_hears(event) orelse return null;
+            const windows = asked.changed_windows;
+            const start_ns = seen.queue.time_last_ns;
+            try seen.run(asked.view(), &.{
+                .{ .time_ns = start_ns + 1 }, .{ .time_ns = start_ns + 2 },
+            });
+            return windows;
+        }
+    }.hears;
+    _ = ui.store.dispatch(counter.on(.tick));
+    try app.run(ui.view(), &.{ .{ .time_ns = 3 }, .{ .time_ns = 4 } });
+    const click: platform.Input = .{ .button_pressed = .left };
+    try expect_equal(0b01, (try hears(&app, &ui, .main, key("ctrl+shift+i"))).?);
+    try expect_equal(null, (try hears(&app, &ui, .of(1), click)));
+    try expect((try hears(&app, &ui, .main, key("t"))) != null);
+    try expect(ui.is_stopped());
+    // What changed is in the other one, and it shows the moment before that.
+    try expect_equal(0b11, (try hears(&app, &ui, .main, key("left"))).?);
+    // The other window is of the same moment, so what is pressed there is not for the app.
+    try expect((try hears(&app, &ui, .of(1), click)) != null);
+    try expect_equal(0b11, (try hears(&app, &ui, .main, key("ctrl+shift+i"))).?);
+    // It is turned off from another window, and the one that had it is painted without it.
+    try expect_equal(0b01, (try hears(&app, &ui, .main, key("ctrl+shift+i"))).?);
+    try expect_equal(0b11, (try hears(&app, &ui, .of(1), key("ctrl+shift+i"))).?);
+    try expect_equal(null, (try hears(&app, &ui, .of(1), click)));
+}
+
 test "ui: an app with something to say about it closes its windows itself" {
     const allocator = std.testing.allocator;
     var app: HeadlessApp = try .init(allocator, .{ .windows = 2 });

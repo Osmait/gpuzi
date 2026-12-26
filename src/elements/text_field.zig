@@ -72,6 +72,13 @@ pub const AreaAction = enum {
 
     const all = std.enums.values(AreaAction);
 
+    fn goes_by_rows(action: AreaAction) bool {
+        return switch (action) {
+            .up, .down, .page_up, .page_down => true,
+            else => action.extends(),
+        };
+    }
+
     /// Whether what is selected grows up to there.
     fn extends(action: AreaAction) bool {
         return switch (action) {
@@ -160,6 +167,9 @@ fn Writable(comptime has_lines: bool) type {
             joining: []u8,
             /// Where `Options.parts_of` writes.
             parts: []core.Text.Part,
+            /// Whether the caret is where the last move by rows left it, so that the next one goes
+            /// on in the same column.
+            column: enum { none, asked, kept } = .none,
         };
 
         /// The key of the element that is written, for `ask_focus`.
@@ -287,6 +297,7 @@ fn Writable(comptime has_lines: bool) type {
             editor.cursor = kept.cursor;
             editor.anchor = kept.anchor;
             editor.hold = .{};
+            field.data.column = .none;
         }
 
         /// What is written. It stays until the field changes.
@@ -298,6 +309,8 @@ fn Writable(comptime has_lines: bool) type {
         /// before cannot be brought back with undo, because it may be about another thing.
         pub fn set_text(field: *Self, context: *Context, given: []const u8) error{TooLong}!void {
             const editor = &field.data.editor;
+            // It writes in the memory that the copy is of.
+            editor.history.close();
             const before = editor.*;
             editor.select_all();
             editor.insert(given) catch |failure| {
@@ -325,7 +338,6 @@ fn Writable(comptime has_lines: bool) type {
 
         /// What the clipboard had, if it had a text.
         pub fn pasted(field: *Self, context: *Context, answer: core.PasteAnswer) void {
-            // What is selected stays when there is nothing to put in its place.
             if (answer != .pasted) return;
             field.data.editor.history.close();
             // The same for what does not fit whole.
@@ -338,13 +350,16 @@ fn Writable(comptime has_lines: bool) type {
         pub fn surround(
             field: *Self,
             context: *Context,
-            mark: []const u8,
+            given: []const u8,
         ) error{TooLong}!void {
             const editor = &field.data.editor;
             const written = editor.bytes();
             const cursor: Editor.Range = .{ .start = editor.cursor, .end = editor.cursor };
             const range = editor.selection() orelse cursor;
             const size = range.end - range.start;
+            const joining = field.data.joining;
+            const mark = editor.cleaned(given, joining) orelse return error.TooLong;
+            if (mark.len == 0) return;
             const width: u32 = @intCast(mark.len);
             var start = range.start;
             editor.history.close();
@@ -352,15 +367,15 @@ fn Writable(comptime has_lines: bool) type {
                 std.mem.startsWith(u8, written[range.end..], mark);
             if (is_there) {
                 start -= width;
-                @memcpy(field.data.joining[0..size], written[range.start..range.end]);
-                editor.press(start, false);
-                editor.press(range.end + width, true);
+                @memcpy(joining[0..size], written[range.start..range.end]);
                 // It is shorter than what it takes the place of.
-                editor.insert(field.data.joining[0..size]) catch unreachable;
+                editor.replace(
+                    .{ .start = start, .end = range.end + width },
+                    joining[0..size],
+                ) catch unreachable;
             } else {
                 if (editor.size + 2 * width > editor.room.len) return error.TooLong;
-                const joined = field.data.joining[0 .. size + 2 * width];
-                @memcpy(joined[0..width], mark);
+                const joined = joining[0 .. size + 2 * width];
                 @memcpy(joined[width..][0..size], written[range.start..range.end]);
                 @memcpy(joined[width + size ..], mark);
                 try editor.insert(joined);
@@ -374,18 +389,21 @@ fn Writable(comptime has_lines: bool) type {
         /// As if it were written: where the cursor is, instead of what is selected. A text that
         /// does not fit is left out whole.
         pub fn insert(field: *Self, context: *Context, given: []const u8) error{TooLong}!void {
-            if (given.len == 0) return;
+            // What is selected stays when there is nothing to put in its place.
+            if (field.data.editor.leaves_nothing(given)) return;
             try field.data.editor.insert(given);
             field.changed(context);
         }
 
         fn changed(field: *Self, context: *Context) void {
+            field.data.column = .none;
             context.notify();
             if (field.state.on_change) |handler| context.tell(handler);
         }
 
         pub fn act(field: *Self, context: *Context, action: TextAction) void {
             const editor = &field.data.editor;
+            field.data.column = .none;
             switch (action) {
                 .left => editor.move(.left, false),
                 .right => editor.move(.right, false),
@@ -428,6 +446,7 @@ fn Writable(comptime has_lines: bool) type {
             // A field has no box that answers them.
             if (!has_lines) return;
             const editor = &field.data.editor;
+            if (!action.goes_by_rows()) field.data.column = .none;
             switch (action) {
                 .text_start => editor.move(.start, false),
                 .text_end => editor.move(.end, false),
@@ -460,7 +479,9 @@ fn Writable(comptime has_lines: bool) type {
                 .extends = action.extends(),
                 .from = editor.cursor,
                 .bytes = editor.bytes(),
+                .is_new_column = field.data.column == .none,
             });
+            field.data.column = .asked;
         }
 
         /// One less than the box shows, and at least one.
@@ -482,6 +503,9 @@ fn Writable(comptime has_lines: bool) type {
 
         pub fn point(field: *Self, context: *Context, pointed: core.Pointed) void {
             const editor = &field.data.editor;
+            // The rows answer as a press does, and any other is of the pointer.
+            const is_of_rows = field.data.column == .asked and pointed.what == .press;
+            field.data.column = if (is_of_rows) .kept else .none;
             switch (pointed.what) {
                 .press => editor.press(pointed.offset, pointed.extends),
                 .drag => editor.drag(pointed.offset),

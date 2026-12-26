@@ -94,6 +94,11 @@ const Form = struct {
             .on_click = context.on(.press),
             .keys = &.{ .takes_focus = true },
         });
+        // Another one that does the same, without a key.
+        try builder.leaf(.{
+            .style = .{ .height = .{ .points = 10 } },
+            .on_click = context.on(.press),
+        });
         builder.close();
     }
 };
@@ -240,4 +245,29 @@ test "keys: a click gives the focus, and a press on nothing leaves it" {
         .{ .button_released = .left },
     });
     try expect_equal(1, case.lit_one());
+}
+
+test "keys: a click ends on the element where it started, also when another one does the same" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const above: platform.Point = .{ .x = 5, .y = 25 };
+    const below: platform.Point = .{ .x = 5, .y = 35 };
+    const down: platform.Input = .{ .button_pressed = .left };
+    const up: platform.Input = .{ .button_released = .left };
+    for ([_][2]platform.Point{ .{ above, below }, .{ below, above } }) |way| {
+        try case.run(&.{
+            .{ .pointer_entered = way[0] }, down, .{ .pointer_moved = way[1] }, up,
+        });
+        try expect_equal(0, case.state().state.pressed);
+    }
+    var count: u32 = 0;
+    for ([_][2]platform.Point{ .{ above, below }, .{ below, above } }) |way| {
+        try case.run(&.{
+            .{ .pointer_entered = way[0] }, down,
+            .{ .pointer_moved = way[1] },   .{ .pointer_moved = way[0] },
+            up,
+        });
+        count += 1;
+        try expect_equal(count, case.state().state.pressed);
+    }
 }

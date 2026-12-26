@@ -48,8 +48,9 @@ pub const History = struct {
         /// What the timers count from.
         now_ns: u64,
 
+        /// With a byte more, so that no two moments start at the same place.
         fn whole_size(moment: *const Moment) u32 {
-            return moment.size + moment.timer_count * @sizeOf(Timers.Waiting);
+            return moment.size + moment.timer_count * @sizeOf(Timers.Waiting) + 1;
         }
     };
 
@@ -139,11 +140,17 @@ pub const History = struct {
     /// may be running.
     pub fn remember(history: *History, store: *Store, time_ns: u64) void {
         if (history.seen != null) return;
+        var is_at_start = false;
         while (true) {
-            const offset = history.end();
-            var writer: Writer = .{ .room = history.bytes[offset..] };
-            const size = write_all(store, &writer, history.left_out) orelse {
-                if (history.compact()) continue;
+            const space = history.space_after_last(is_at_start);
+            const offset = space.start;
+            var writer: Writer = .{ .room = history.bytes[offset..space.end] };
+            const size = history.write_moment(store, &writer) orelse {
+                // It goes around, and only the oldest ones have to leave room for it.
+                if (!is_at_start and !history.goes_around()) {
+                    is_at_start = true;
+                    continue;
+                }
                 if (history.count == 0) {
                     history.lost_count += 1;
                     return history.forget_all(store);
@@ -172,10 +179,30 @@ pub const History = struct {
         }
     }
 
-    fn end(history: *const History) u32 {
-        if (history.count == 0) return 0;
+    const Space = struct { start: u32, end: u32 };
+
+    fn write_moment(history: *const History, store: *Store, writer: *Writer) ?u32 {
+        const size = write_all(store, writer, history.left_out) orelse return null;
+        return if (writer.add(&.{0})) size else null;
+    }
+
+    /// Whether the last moments are before the oldest one, because they came to the end.
+    fn goes_around(history: *const History) bool {
+        if (history.count < 2) return false;
+        return history.moment_at(history.count - 1).offset < history.moment_at(0).offset;
+    }
+
+    /// Where the next moment may be written: after the last one, or `is_at_start` when it did not
+    /// fit there. A moment is always in one piece.
+    fn space_after_last(history: *const History, is_at_start: bool) Space {
+        const size: u32 = @intCast(history.bytes.len);
+        if (history.count == 0) return .{ .start = 0, .end = size };
+        const oldest = history.moment_at(0).offset;
         const last = history.moment_at(history.count - 1);
-        return last.offset + last.whole_size();
+        const after = last.offset + last.whole_size();
+        if (history.goes_around()) return .{ .start = after, .end = oldest };
+        if (is_at_start) return .{ .start = 0, .end = oldest };
+        return .{ .start = after, .end = size };
     }
 
     fn timer_at(history: *const History, moment: *const Moment, index: u32) Timers.Waiting {
@@ -190,17 +217,6 @@ pub const History = struct {
         for (timers.waiting[0..timers.count], 0..) |waiting, index| {
             if (history.timer_at(moment, @intCast(index)).timer != waiting.timer) return false;
         }
-        return true;
-    }
-
-    /// Puts the oldest one at the start. False when it was there.
-    fn compact(history: *History) bool {
-        if (history.count == 0) return false;
-        const start = history.moment_at(0).offset;
-        if (start == 0) return false;
-        const size = history.end() - start;
-        @memmove(history.bytes[0..size], history.bytes[start..][0..size]);
-        for (0..history.count) |index| history.moment_at(@intCast(index)).offset -= start;
         return true;
     }
 

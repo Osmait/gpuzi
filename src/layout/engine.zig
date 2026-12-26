@@ -228,12 +228,15 @@ pub const Engine = struct {
 
     /// On which axes what does not fit in this box goes out of it only at the end, whatever its
     /// style says, as `safe` does in CSS. Nobody could scroll to what is before the start.
-    pub fn keep_start(engine: *Engine, tree: Tree, node: u32, axes: Kept) void {
+    /// Whether it is another answer than before, so `compute` has something to do.
+    pub fn keep_start(engine: *Engine, tree: Tree, node: u32, axes: Kept) bool {
         const flags = &engine.nodes[node].flags;
-        if (flags.keeps_left == axes.horizontal and flags.keeps_top == axes.vertical) return;
+        const is_same = flags.keeps_left == axes.horizontal and flags.keeps_top == axes.vertical;
+        if (is_same) return false;
         flags.keeps_left = axes.horizontal;
         flags.keeps_top = axes.vertical;
         engine.mark(tree, node);
+        return true;
     }
 
     pub const Kept = struct { horizontal: bool = false, vertical: bool = false };

@@ -115,14 +115,18 @@ pub const Float = struct {
     /// Whether the pointer has something to do in it. If not, a popup that shows it lets the
     /// pointer through.
     takes_input: bool,
+    /// Who floats it says that it has to go.
+    is_dismissed: bool,
 
     fn has(float: *const Float, x: f32, y: f32) bool {
         const box = float.box;
         return x >= box.x and x < box.x + box.width and y >= box.y and y < box.y + box.height;
     }
 
-    /// Whether what floats it is leaving, or out of what is modal, so nothing comes to it.
+    /// Whether what floats it is leaving, or out of what is modal, so nothing comes to it, or it
+    /// has to go.
     fn is_cut_off(float: *const Float, shot: *const Shot) bool {
+        if (float.is_dismissed) return true;
         return if (float.stop == none) shot.modal != none else shot.stops[float.stop].is_behind;
     }
 };
@@ -207,6 +211,15 @@ const Next = struct { scene: scene.Scene, areas: []HitArea, stops: []Stop };
 /// What a point of a text means: the closest place for the caret, or the letter under it.
 pub const Near = enum { caret, letter };
 pub const LaidText = struct { size: u32, start: u32 = 0, end: u32 = 0 };
+/// What answers a click, and which element of the frame that is seen it is. Without a node when it
+/// is not there any more.
+pub const Clicked = struct {
+    handler: Handler,
+    node: u32 = none,
+    made: u64 = 0,
+    id: ElementId = .{ .view = .{ .index = 0, .generation = 0 }, .key = 0 },
+};
+
 /// Who wants to know where its text is pressed, and where that is, in bytes.
 pub const PointedAt = struct { handler: HandlerOf(Pointed), offset: u32 };
 
@@ -282,6 +295,8 @@ pub const RowMove = struct {
     extends: bool,
     /// The caret of the app, which the frame may not have seen yet.
     from: u32,
+    /// Something else moved the caret since the last time, also if it is in the same place.
+    is_new_column: bool = false,
     /// The text of the app: `Fingerprint.hash` and size. When the frame has another one, it has to
     /// be laid out first.
     text_hash: u64,
@@ -1178,6 +1193,7 @@ pub const Frame = struct {
                 .on_outside = tree.nodes.items(.on_click)[view.mount],
                 .stop = paint.index_of(tree, view.place.keyed),
                 .takes_input = frame.takes_input(slot),
+                .is_dismissed = tree.nodes.items(.look)[view.mount].is_dismissed,
             };
         }
     }
@@ -1209,13 +1225,42 @@ pub const Frame = struct {
 
     /// Who answers a click at this point of the window, in what the user is looking at.
     pub fn resolve(frame: *const Frame, x: f32, y: f32) ?Handler {
+        return if (frame.clicked_at(x, y)) |clicked| clicked.handler else null;
+    }
+
+    /// The same, with which element it is.
+    pub fn clicked_at(frame: *const Frame, x: f32, y: f32) ?Clicked {
+        const shot = frame.presented() orelse return null;
         const area = frame.area_at(x, y) orelse {
-            const shot = frame.presented() orelse return null;
             if (shot.modal == none) return null;
             const node = frame.node_of_stop(&shot.stops[shot.modal]) orelse return null;
-            return frame.tree.keyed_of(node).keys.on_click_outside;
+            const handler = frame.tree.keyed_of(node).keys.on_click_outside orelse return null;
+            return frame.clicked_of(node, handler, shot);
         };
-        return area.handler;
+        return frame.clicked_of(area.answers, area.handler orelse return null, shot);
+    }
+
+    fn clicked_of(frame: *const Frame, node: u32, handler: Handler, shot: *const Shot) Clicked {
+        const nodes = frame.tree.nodes;
+        const made = nodes.items(.made)[node];
+        // Something else may be there since that frame.
+        if (made > shot.epoch) return .{ .handler = handler };
+        const id: ElementId = .{
+            .view = frame.tree.views[nodes.items(.owner)[node]].handle,
+            .key = nodes.items(.key)[node],
+        };
+        return .{ .handler = handler, .node = node, .made = made, .id = id };
+    }
+
+    /// Whether letting go of the button on the second one ends a click that started on the first
+    /// one. Two elements may have the same handler.
+    pub fn is_same_click(frame: *const Frame, first: *const Clicked, second: *const Clicked) bool {
+        if (!std.meta.eql(first.handler, second.handler)) return false;
+        if (first.node == none) return true;
+        if (first.node == second.node and first.made == second.made) return true;
+        if (first.id.key != 0) return std.meta.eql(first.id, second.id);
+        // One without a key that was made again meanwhile cannot be told from another one.
+        return frame.tree.nodes.items(.made)[first.node] != first.made;
     }
 
     // The mouse over something (ADR 0029).
@@ -1449,7 +1494,7 @@ pub const Frame = struct {
         const caret = texts.caret_at(slot, box, wish.from);
         var x = caret.x;
         if (frame.row_goal) |goal| {
-            const is_kept = std.meta.eql(goal.id, wish.id) and
+            const is_kept = !wish.is_new_column and std.meta.eql(goal.id, wish.id) and
                 std.meta.eql(goal.text, entry.fingerprint) and goal.offset == wish.from;
             if (is_kept) x = goal.x;
         }

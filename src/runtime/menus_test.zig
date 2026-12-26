@@ -618,3 +618,46 @@ test "menus: one entry too many is left out, and the menu goes on" {
     try case.run(&.{key("enter")}, 0);
     try case.expect(0, .new, 1);
 }
+
+test "menus: a submenu does not open once the pointer left its entry for a place without one" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.press(.left, 20, 10);
+    // Over `more`, and then over the line above it before it opens.
+    try case.move(60, 90, 0);
+    try case.move(60, 73, 400);
+    try case.expect(1, .none, 0);
+    try case.move(60, 90, 400);
+    try case.expect(2, .none, 0);
+}
+
+test "menus: escape closes one whose only entry that can be used was left out" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var many: [elements.menu_entries_max + 1]elements.MenuEntry = undefined;
+    try give_many(&case, &many);
+    for (many[0..elements.menu_entries_max]) |*entry| entry.item.is_enabled = false;
+    try case.run(&.{ key("tab"), key("enter") }, 0);
+    try case.expect(1, .none, 0);
+    try case.run(&.{key("escape")}, 0);
+    try case.expect(0, .none, 0);
+}
+
+test "menus: one whose button cannot be used any more closes, and does not come back" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const file = case.ui.store.read(case.page).?.state.file;
+    try case.run(&.{ key("tab"), key("enter") }, 0);
+    try case.expect(1, .none, 0);
+    for ([_]bool{ false, true }) |is_enabled| {
+        {
+            var lease = case.ui.store.lease(file).?;
+            defer lease.release();
+            lease.value.state.is_enabled = is_enabled;
+            lease.context.notify();
+        }
+        try case.run(&.{}, 40);
+        try case.expect(0, .none, 0);
+        try expect_equal(null, case.ui.store.read(file).?.state.opened);
+    }
+}

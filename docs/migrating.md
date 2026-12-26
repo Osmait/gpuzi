@@ -26,6 +26,10 @@ What an app may notice:
   boxes that scroll.
 - `ImageApp.draw` hears the timers, and `ImageApp.Image` has `colors`, which `to_png` writes in the file.
 - A log says once when the drawings that are seen at once have more shapes than `shapes_max` of `drawings`.
+- A click has to end on the element where it started, and not on another one with the same handler.
+- The end of a `Slider` is a step too, when the last one does not fit whole.
+- A dialog in Windows has the size that it opened with, as in the other systems.
+- A test finds a thing by all of its name, however long.
 
 ## From 0.7.0 to 0.8.0
 

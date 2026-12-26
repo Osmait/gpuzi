@@ -930,20 +930,26 @@ const Viewer = struct {
         builder.close();
     }
 
+    /// Until there is nothing new.
+    fn show(viewer: *Viewer) !void {
+        for (0..3) |_| {
+            switch (viewer.frame.build(.{ .context = viewer, .describe = &describe })) {
+                .prepared => |number| {
+                    viewer.frame.submit(number);
+                    _ = viewer.frame.present(number);
+                },
+                .nothing => return,
+                .refused => return error.Refused,
+            }
+        }
+        return error.NeverRests;
+    }
+
     /// Where the picture is after the wheel went that far.
     fn place_after(viewer: *Viewer, distance: f32) ![2]f32 {
         viewer.frame.mark(view);
         for (0..2) |_| {
-            for (0..3) |_| {
-                switch (viewer.frame.build(.{ .context = viewer, .describe = &describe })) {
-                    .prepared => |number| {
-                        viewer.frame.submit(number);
-                        _ = viewer.frame.present(number);
-                    },
-                    .nothing => break,
-                    .refused => return error.Refused,
-                }
-            } else return error.NeverRests;
+            try viewer.show();
             viewer.frame.scroll(50, 50, .{ .x = distance, .y = distance });
         }
         _ = viewer.frame.build(.{ .context = viewer, .describe = &describe });
@@ -1480,5 +1486,39 @@ test "scroll: each view of a window with many lists knows the place of its own" 
         board.frame.scroll(x, 50, .{ .y = 1_000 });
         try board.show();
         try expect(board.said[index].?.is_at_end);
+    }
+}
+
+test "scroll: what starts to scroll, and nothing else, is laid out from its start" {
+    const small = 100;
+    var viewer: Viewer = .{
+        .frame = try .init(std.testing.allocator, .{ .nodes = 8, .keys = 4 }, .{
+            .width = small,
+            .height = small,
+        }),
+        .style = .{
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .align_items = .center,
+            .justify_content = .center,
+        },
+        .picture = .{ 300, 260 },
+        .axes = null,
+    };
+    defer viewer.frame.deinit(std.testing.allocator);
+    viewer.frame.set_root(view);
+    const steps = [_]struct { ?Axes, [2]f32 }{
+        .{ null, .{ -100, -80 } },
+        .{ .both, .{ 0, 0 } },
+        .{ .vertical, .{ -100, 0 } },
+        .{ .horizontal, .{ 0, -80 } },
+        .{ null, .{ -100, -80 } },
+    };
+    for (steps) |step| {
+        viewer.axes = step[0];
+        viewer.frame.mark(view);
+        try viewer.show();
+        const box = viewer.frame.bounds(.{ .view = view, .key = Viewer.picture_key }).?;
+        try expect_equal(step[1], .{ box.x, box.y });
     }
 }

@@ -89,7 +89,23 @@ pub const Editor = struct {
         };
     }
 
-    fn replace(editor: *Editor, range: Range, given: []const u8) error{TooLong}!void {
+    /// Whether nothing of this would be written.
+    pub fn leaves_nothing(editor: *const Editor, given: []const u8) bool {
+        var cleaner: Cleaner = .{ .reader = .init(given), .has_lines = editor.has_lines };
+        return cleaner.next() == null;
+    }
+
+    /// As it would be written, in `storage`. Null when it does not fit there.
+    pub fn cleaned(editor: *const Editor, given: []const u8, storage: []u8) ?[]u8 {
+        const size = clean_size(given, editor.has_lines);
+        if (size > storage.len) return null;
+        write_clean(given, storage[0..size], editor.has_lines);
+        return storage[0..size];
+    }
+
+    /// Puts a text instead of a piece of this one. Undoing it selects again what is selected now,
+    /// which may be another piece.
+    pub fn replace(editor: *Editor, range: Range, given: []const u8) error{TooLong}!void {
         const left = editor.size - (range.end - range.start);
         const size_wanted = clean_size(given, editor.has_lines);
         if (size_wanted > editor.room.len - left) return error.TooLong;
@@ -270,7 +286,10 @@ pub const Editor = struct {
 
     /// Where this place is once the text is clean.
     fn place_of(editor: *const Editor, given: []const u8, offset: u32) u32 {
-        return @intCast(clean_size(given[0..@min(offset, given.len)], editor.has_lines));
+        var end = @min(offset, given.len);
+        // Half of a letter would count as one that is no letter, which is another size.
+        while (end < given.len and given[end] & 0xc0 == 0x80) end += 1;
+        return @intCast(clean_size(given[0..end], editor.has_lines));
     }
 
     fn put_cursor(editor: *Editor, offset: u32, extends: bool) void {
@@ -766,6 +785,13 @@ test "editor: what is being composed goes where it would be written, and nothing
             .bytes = "a漢d",
             .end = 4,
             .caret = .{ .start = 4, .end = 4 },
+        },
+        // Of one that is shorter than what stands for half of it.
+        .{
+            .composed = .{ .text = "ñxy", .caret = .{ .start = 0, .end = 1 } },
+            .bytes = "añxyd",
+            .end = 5,
+            .caret = .{ .start = 1, .end = 3 },
         },
     }) |case| {
         var storage: [8]u8 = undefined;

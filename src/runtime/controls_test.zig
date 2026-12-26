@@ -959,3 +959,79 @@ test "controls: enter runs what the focused element says, seen or not, and nothi
     try std.testing.expect(ui.frame_of(.main).focus.current != null);
     for (app.shown()) |_| return error.SomethingIsPainted;
 }
+
+test "controls: a select that cannot be used any more closes its list, and keeps its choice" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.click(20, select_y);
+    const before = select_state(&case);
+    try std.testing.expect(before.list != null);
+    for ([_]bool{ false, true }) |is_enabled| {
+        {
+            var lease = case.ui.store.lease(case.page_state().select).?;
+            defer lease.release();
+            lease.value.state.is_enabled = is_enabled;
+            lease.context.notify();
+        }
+        try case.run(&.{key("escape")});
+        try expect_equal(null, select_state(&case).list);
+        try expect_equal(0, case.ui.frame_of(.main).floats_in_scene().len);
+        try expect_equal(before.chosen, select_state(&case).chosen);
+    }
+    try case.expect(.{ .pressed = 0, .check_box = false, .switch_ = false, .changed = 0 });
+}
+
+test "controls: the end of a slider is a step too, when the last one does not fit whole" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab, tab });
+    const Step = struct { press: platform.Input, value: f32 };
+    const Range = struct { max: f32, step: f32, steps: []const Step };
+    for ([_]Range{
+        .{ .max = 10, .step = 3, .steps = &.{
+            .{ .press = key("end"), .value = 10 },
+            .{ .press = key("right"), .value = 10 },
+            .{ .press = key("left"), .value = 9 },
+            .{ .press = key("left"), .value = 6 },
+            .{ .press = key("right"), .value = 9 },
+            .{ .press = key("right"), .value = 10 },
+            .{ .press = key("page_up"), .value = 0 },
+            .{ .press = key("page_down"), .value = 10 },
+        } },
+        .{ .max = 10, .step = 30, .steps = &.{
+            .{ .press = key("right"), .value = 10 },
+            .{ .press = key("left"), .value = 0 },
+        } },
+        .{ .max = 0.3, .step = 0.1, .steps = &.{
+            .{ .press = key("right"), .value = 0.1 },
+            .{ .press = key("right"), .value = 0.2 },
+            .{ .press = key("right"), .value = 0.3 },
+            .{ .press = key("left"), .value = 0.2 },
+        } },
+    }) |range| {
+        {
+            var lease = case.ui.store.lease(slider).?;
+            defer lease.release();
+            const state = &lease.value.state;
+            state.min = 0;
+            state.max = range.max;
+            state.step = range.step;
+            state.value = 0;
+            // It is asked from outside too, where nobody runs.
+            state.on_change = null;
+            lease.context.notify();
+        }
+        for (range.steps) |step| {
+            try case.run(&.{step.press});
+            const value = case.ui.store.read(slider).?.state.value;
+            try std.testing.expectApproxEqAbs(step.value, value, 1e-5);
+        }
+        // By voice, and as the pointer says it.
+        var lease = case.ui.store.lease(slider).?;
+        defer lease.release();
+        lease.value.set(&lease.context, range.max * 0.99);
+        try expect_equal(range.max, lease.value.state.value);
+    }
+}

@@ -1218,3 +1218,27 @@ test "images: a place whose names were all used is not used again" {
         try std.testing.expectError(error.ImagesFull, images.load_rgba(&red, 1, 1));
     }
 }
+
+test "images: a new one takes the first place that is free, without looking at the used ones" {
+    const allocator = std.testing.allocator;
+    const red = [_]u8{ 255, 0, 0, 255 };
+    var images: Images = try .init(allocator, .{ .count_max = 6, .pixels_bytes_max = 64 });
+    defer images.deinit(allocator);
+    var all: [6]core.Image = undefined;
+    for (&all, 0..) |*one, index| {
+        try expect_equal(index, images.free_from);
+        one.* = try images.load_rgba(&red, 1, 1);
+    }
+    try std.testing.expectError(error.ImagesFull, images.load_rgba(&red, 1, 1));
+    // One that failed takes no place.
+    for ([_]u16{ 4, 1, 3 }) |index| try std.testing.expect(images.forget(all[index]));
+    try expect_equal(1, images.free_from);
+    try std.testing.expectError(error.WrongSize, images.load_rgba(&red, 2, 1));
+    for ([_]u16{ 1, 3, 4 }) |index| {
+        all[index] = try images.load_rgba(&red, 1, 1);
+        try expect_equal(index + 1, images.free_from);
+        try expect_equal([2]u32{ 1, 1 }, images.size_of(all[index]).?);
+    }
+    try std.testing.expectError(error.ImagesFull, images.load_rgba(&red, 1, 1));
+    for (all) |one| try expect_equal([2]u32{ 1, 1 }, images.size_of(one).?);
+}

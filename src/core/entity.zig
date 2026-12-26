@@ -34,7 +34,15 @@ const Fingerprint = @import("texts.zig").Fingerprint;
 const Telling = @import("telling.zig").Telling;
 
 /// Up or down from a place in a text, by rows as they are seen.
-pub const RowsAsked = struct { rows: i32, extends: bool, from: u32, bytes: []const u8 };
+pub const RowsAsked = struct {
+    rows: i32,
+    extends: bool,
+    from: u32,
+    bytes: []const u8,
+    /// Something else moved the caret since the last time, so the column starts where it is now.
+    /// Without it, a caret that went away and came back goes to the column of before.
+    is_new_column: bool = false,
+};
 
 /// How another window of the app looks when it opens (ADR 0041).
 pub const WindowAsked = struct {
@@ -1354,6 +1362,7 @@ pub const Store = struct {
             .rows = move.rows,
             .extends = move.extends,
             .from = move.from,
+            .is_new_column = move.is_new_column,
             .text_hash = Fingerprint.hash_of(move.bytes),
             .text_size = @intCast(move.bytes.len),
         };

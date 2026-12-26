@@ -203,7 +203,12 @@ pub const Menu = struct {
 
     /// The pointer came over an entry, or over the space around them.
     pub fn point(menu: *Menu, context: *Context, hovered: core.Hovered) void {
-        if (!hovered.is_over) return;
+        if (!hovered.is_over) {
+            // It rests on nothing now, so what it was over does not open.
+            if (hovered.tag >= menu.data.entries.len or hovered.tag != menu.state.pointed) return;
+            if (menu.data.entries[hovered.tag] == .submenu) menu.stop_waiting(context);
+            return;
+        }
         if (menu.state.reached) |reached| context.tell(reached);
         if (hovered.tag >= menu.data.entries.len or menu.state.keys_lead) return;
         context.ask_focus(key_first + hovered.tag);
@@ -283,7 +288,7 @@ pub const Menu = struct {
             menu.state.child = .{ .menu = child, .at = index };
             context.notify();
         }
-        if (takes_focus) focus_first(context, menu.state.child.?.menu, submenu.entries);
+        if (takes_focus) focus_first(context, menu.state.child.?.menu);
     }
 
     /// The menu that an entry has open.
@@ -468,8 +473,10 @@ fn destroy_menus(context: anytype, first: core.Entity(Menu)) void {
     assert(next == null);
 }
 
-fn focus_first(context: anytype, menu: core.Entity(Menu), entries: []const MenuEntry) void {
-    const index = for (entries, 0..) |entry, index| {
+/// Of the entries that the menu has, which may be less than the ones that it was given.
+fn focus_first(context: anytype, menu: core.Entity(Menu)) void {
+    const made = context.read(menu) orelse return;
+    const index = for (made.data.entries, 0..) |entry, index| {
         if (entry.is_enabled()) break index;
     } else return context.ask_focus_of(menu, key);
     context.ask_focus_of(menu, Menu.key_first + index);
@@ -536,7 +543,7 @@ pub const MenuButton = struct {
         if (content.entries.len == 0) return;
         const opened = Opened.open(context, content, choose, context.on(.close)) orelse return;
         button.state.opened = opened;
-        focus_first(context, opened.menu, content.entries);
+        focus_first(context, opened.menu);
     }
 
     pub fn act(button: *MenuButton, context: *Context, action: MenuAction) void {
@@ -591,6 +598,7 @@ pub const MenuButton = struct {
         if (button.state.opened) |opened| try builder.leaf(.{
             .view = opened.menu.view(),
             .floats = true,
+            .is_dismissed = !enabled,
             .on_click = context.on(.close),
             .style = .{
                 .position = .absolute,
@@ -655,7 +663,7 @@ pub const ContextMenu = struct {
         if (action != .open) return;
         const gap = around.data.menu.theme.gap;
         if (!around.open(context, gap, gap)) return;
-        focus_first(context, around.state.opened.?.menu, around.data.menu.entries);
+        focus_first(context, around.state.opened.?.menu);
     }
 
     fn open(around: *ContextMenu, context: *Context, x: f32, y: f32) bool {

@@ -836,5 +836,326 @@
             },
             .elsewhere = "Entities and timers, whose numbers have 32 bits for this",
         },
+        .{
+            .issue = 339,
+            .what = "In a test, a thing with a very long name was found by the start of it",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.person: a thing is found by its whole name, however long, and by no part of it",
+            },
+            .elsewhere = "What a screen reader is told, which may be cut and is not compared",
+        },
+        .{
+            .issue = 340,
+            .what = "A slider whose last step does not fit whole did not get to its end",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.controls: the end of a slider is a step too, when the last one does not fit whole",
+            },
+            .elsewhere = "Number fields, which are put between their ends after the step",
+        },
+        .{
+            .issue = 341,
+            .what = "A select or a menu that could not be used any more left its list open, and escape did not close it",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.controls: a select that cannot be used any more closes its list, and keeps its choice",
+                "test.runtime.menus: one whose button cannot be used any more closes, and does not come back",
+            },
+            .elsewhere = "The other elements that open something, which are the two that changed",
+        },
+        .{
+            .issue = 342,
+            .what = "In a text with rows, the caret went to the column of before after it moved to a side and back",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.area: a move to a side starts another column, also when the caret is back where it was",
+            },
+            .elsewhere = "A press on the same place and the ends of the text, which the same test asks",
+        },
+        .{
+            .issue = 343,
+            .what = "A mark with characters that a field does not write left something else selected",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.area: a mark is written as the text is, and taking it away is undone with what was selected",
+            },
+            .elsewhere = "What is pasted, which is cleaned before its size is used",
+        },
+        .{
+            .issue = 361,
+            .what = "Each frame asked the graphics card how long it took, although nobody wanted to know",
+            .class = .speed,
+            .checks = .{
+                "test.faults.faults: the driver is not asked how long a frame took when nobody wants to know",
+            },
+            .elsewhere = "Direct3D has none of its own, and a Mac always says it",
+        },
+        .{
+            .issue = 362,
+            .what = "Windows: each turn of the app read from the registry whether the desktop is light or dark",
+            .class = .speed,
+            .checks = .{
+                "windows_test.windows scheme: it is read when it changed, and not in each turn",
+            },
+            .elsewhere = "X11 and Wayland, where the desktop says it, and the Mac, which asks when it is told",
+        },
+        .{
+            .issue = 363,
+            .what = "Once the moments of the inspector filled their room, each event moved four megabytes",
+            .class = .speed,
+            .checks = .{
+                "test.core.history: a full room keeps as many moments as fit in it, wherever the oldest one is",
+                "test.core.history: when there is no room the oldest ones leave, and the others stay as they were",
+            },
+            .elsewhere = "The history of a field, which is the issue 389",
+        },
+        .{
+            .issue = 364,
+            .what = "A large WebP took two divisions for each of its points",
+            .class = .speed,
+            .checks = .{
+                "images.photos",
+            },
+            .elsewhere = "The other steps of the same format, which already went by rows",
+        },
+        .{
+            .issue = 365,
+            .what = "An SVG with a lot of stops that ask for the color around was read from its start for each one",
+            .class = .speed,
+            .checks = .{
+                "test.scene.svg: the color around a gradient is looked for once, however many stops ask for it",
+            },
+            .elsewhere = "The other ways to ask for a color, which are read where they are",
+        },
+        .{
+            .issue = 368,
+            .what = "A shape that nothing cuts could have an edge without an end on a dense screen of a Mac",
+            .class = .platform,
+            .checks = .{
+                "test.scene.scene: a clip is the intersection of all the ones around it",
+            },
+            .elsewhere = "The other places that make a clip, which already use the one of the scene",
+        },
+        .{
+            .issue = 369,
+            .what = "On a Mac, a shortcut with an arrow or an F key that the system has was given to the app, and never came",
+            .class = .platform,
+            .checks = .{
+                "mac_test.global shortcuts: one of the system is known by its keys, with the key fn or without it",
+            },
+            .elsewhere = "What the keyboard says of the same keys, which already leaves out fn",
+        },
+        .{
+            .issue = 370,
+            .what = "Linux: the answer to a question of the keyring that was over could be taken for the next one",
+            .class = .platform,
+            .checks = .{
+                "portals.dialogs",
+            },
+            .elsewhere = "The questions of the portals, each of which has a number",
+        },
+        .{
+            .issue = 371,
+            .what = "A signal at a bad moment closed a connection that was fine, or stopped the watch over a file",
+            .class = .platform,
+            .checks = .{
+                "test.platform.sockets: a signal in the middle is no failure, also for who does not wait",
+            },
+            .elsewhere = "The other calls to the system that wait, which already try again",
+        },
+        .{
+            .issue = 372,
+            .what = "Windows: a dialog could be made larger, and what is dragged out of a window left and entered all the time",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: nobody pulls from the edges of one with a fixed size, or that fills all",
+                "windows_test.windows window: one that is dragged out of it leaves once, when the button goes up",
+            },
+            .elsewhere = "X11, Wayland and the Mac, where the edges already go with the state of the window",
+        },
+        .{
+            .issue = 373,
+            .what = "With several windows, the inspector stayed painted in one, or showed another moment only in one",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.ui: the inspector goes back in every window, and leaves each one as it was",
+            },
+            .elsewhere = "What a screen reader presses while another moment is seen, which is not done now",
+        },
+        .{
+            .issue = 374,
+            .what = "In a field with a text longer than it, each letter that was written moved the text",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.field: a letter in the middle of a long text moves the caret, and not the text",
+            },
+            .elsewhere = "Texts with rows, which their box scrolls",
+        },
+        .{
+            .issue = 375,
+            .what = "What starts or stops scrolling, and changes nothing else, stayed where it was",
+            .class = .combination,
+            .checks = .{
+                "test.core.scroll: what starts to scroll, and nothing else, is laid out from its start",
+            },
+            .elsewhere = "The other parts of an element that are not in its style and move something: its text and its image",
+        },
+        .{
+            .issue = 376,
+            .what = "What is compressed and fits exactly in the room for it was refused",
+            .class = .limit,
+            .checks = .{
+                "test.stdx.zlib: what is deflated inflates to the same, or to as much of it as is asked for",
+            },
+            .elsewhere = "PNG, which knows its size before",
+        },
+        .{
+            .issue = 377,
+            .what = "A submenu opened although the pointer had left its entry",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.menus: a submenu does not open once the pointer left its entry for a place without one",
+            },
+            .elsewhere = "Tooltips, which already stop to wait",
+        },
+        .{
+            .issue = 378,
+            .what = "Selecting across two texts, or writing with an input method, could put the caret in another place",
+            .class = .combination,
+            .checks = .{
+                "test.elements.editor: what is being composed goes where it would be written, and nothing is written",
+                "test.runtime.windows: when what was heard is lost, nobody goes on composing in any of them",
+            },
+            .elsewhere = "What is pasted, whose letters are whole",
+        },
+        .{
+            .issue = 379,
+            .what = "A screen reader missed what was new in another window, or was told what was written in secret",
+            .class = .combination,
+            .checks = .{
+                "accessibility.gallery",
+                "test.runtime.alerts: what is new is said once, and not what the window opened with",
+            },
+            .elsewhere = "Both readers, which share what is new; the one of Windows does not exist yet",
+        },
+        .{
+            .issue = 380,
+            .what = "A correct WebP with many tables could be refused for want of room",
+            .class = .limit,
+            .checks = .{
+                "test.scene.webp: the codes of a small picture leave their room to the one that uses it",
+            },
+            .elsewhere = "Its other tables, which already gave their room back",
+        },
+        .{
+            .issue = 381,
+            .what = "What is hidden in the shape that cuts an SVG cut it too",
+            .class = .logic,
+            .checks = .{
+                "test.scene.svg: what is hidden cuts nothing, and what is seen inside of it does",
+            },
+            .elsewhere = "Masks, which are painted as the rest",
+        },
+        .{
+            .issue = 382,
+            .what = "An opacity without an end was taken for a solid one, and three failures of the system kept memory",
+            .class = .limit,
+            .checks = .{
+                "test.core.frame: a grid changes its columns, refuses a wrong number, and goes",
+            },
+            .elsewhere = "The other numbers of an element, which are looked at one by one",
+        },
+        .{
+            .issue = 384,
+            .what = "A double press on the last line, when it is empty, selected the end of the line before",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.area: a double press on the last line, which is empty, selects nothing",
+            },
+            .elsewhere = "A triple press, which selects lines",
+        },
+        .{
+            .issue = 385,
+            .what = "Undoing that a mark was taken away selected the mark too",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.area: a mark is written as the text is, and taking it away is undone with what was selected",
+            },
+            .elsewhere = "The other changes that select something, whose undo already selects what was selected",
+        },
+        .{
+            .issue = 387,
+            .what = "A long simulation kept the memory of each of its parts until its end",
+            .class = .limit,
+            .checks = .{
+                "test.simulator.simulation: the memory of a run and of a replay is given back",
+            },
+            .elsewhere = "The other checks that run apart, which end with their process",
+        },
+        .{
+            .issue = 388,
+            .what = "A simulation that could not start hid why behind another failure",
+            .class = .misuse,
+            .checks = .{
+                "test.simulator.simulation: a system that does not start says why, with its seed",
+            },
+            .elsewhere = "One that fails only once, which says now with which seed it did",
+        },
+        .{
+            .issue = 389,
+            .what = "Erasing a long text letter by letter was slower with each letter",
+            .class = .speed,
+            .checks = .{
+                "test.elements.history: a very long text is erased letter by letter as fast as it is written",
+                "test.elements.history: what is erased backwards and forwards is one step, whatever room is left",
+            },
+            .elsewhere = "What is erased forwards, which already went at the end",
+        },
+        .{
+            .issue = 391,
+            .what = "One press in each of two windows could count as a double one",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.windows: one press in each of two windows is not a double one",
+            },
+            .elsewhere = "Touch, which has no double press",
+        },
+        .{
+            .issue = 392,
+            .what = "Letting go of the button on another element was a click when both did the same",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.keys: a click ends on the element where it started, also when another one does the same",
+            },
+            .elsewhere = "What is dragged and the links of a text, which are known by their element",
+        },
+        .{
+            .issue = 393,
+            .what = "Pasting something of which nothing can be written took away what was selected",
+            .class = .misuse,
+            .checks = .{
+                "test.runtime.field: what has nothing that is written changes nothing and tells nobody",
+            },
+            .elsewhere = "What an input method and a drop write, which goes through the same function",
+        },
+        .{
+            .issue = 394,
+            .what = "Escape did not close a menu whose only entry that can be used was one too many",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.menus: escape closes one whose only entry that can be used was left out",
+            },
+            .elsewhere = "Submenus and the menu of a right click, which use the same function",
+        },
+        .{
+            .issue = 395,
+            .what = "With thousands of images, each new one looked at all of the ones that there were",
+            .class = .speed,
+            .checks = .{
+                "test.runtime.images: a new one takes the first place that is free, without looking at the used ones",
+            },
+            .elsewhere = "Entities and timers, which keep a list of what is free",
+        },
     },
 }

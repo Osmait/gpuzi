@@ -27,12 +27,15 @@ const Spot = struct {
         saved: u32 = 0,
         pushes: u32 = 0,
         is_pushed: bool = false,
+        writes: bool = false,
     } = .{},
 
     pub fn push(spot: *Spot, _: *Context, pushed: core.Pushed) void {
         spot.state.pushes += 1;
         spot.state.is_pushed = pushed.depth != .none;
     }
+
+    pub fn write(_: *Spot, _: *Context, _: core.Typed) void {}
 
     pub fn answer(spot: *Spot, context: *Context, verb: Verb) void {
         if (verb == .save) spot.state.saved += 1;
@@ -63,6 +66,8 @@ const Spot = struct {
             .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 100 } },
             .keys = &.{
                 .takes_focus = true,
+                .moves_window = true,
+                .on_text = if (spot.state.writes) context.on(.write) else null,
                 .on_hover = context.on_hover(.hover, 0),
                 .on_drop = context.on(.dropped),
                 .on_push = context.on(.push),
@@ -80,6 +85,7 @@ const Spot = struct {
 const Desktop = struct {
     raised: ?WindowIndex = null,
     maximized: ?WindowIndex = null,
+    titles_pressed: u32 = 0,
     menus: ?stdx.AppMenusAsked = null,
 
     fn opener(desktop: *Desktop) loop_zig.Opener {
@@ -91,7 +97,13 @@ const Desktop = struct {
             .raise = &raise,
             .name = &name,
             .set_menus = &set_menus,
+            .press_title_bar_twice = &press_title_bar_twice,
         };
+    }
+
+    fn press_title_bar_twice(context: *anyopaque, _: WindowIndex) void {
+        const desktop: *Desktop = @ptrCast(@alignCast(context));
+        desktop.titles_pressed += 1;
     }
 
     fn open(_: *anyopaque, _: WindowIndex, _: loop_zig.WindowOptions) loop_zig.OpenError!void {}
@@ -642,4 +654,56 @@ test "windows: a link is for the window with the focus, wherever the mouse went"
     _ = view.desktop.?(view.context, links);
     try expect_equal(WindowIndex.main, case.desktop.maximized.?);
     try expect_equal(3, case.state_of(0).saved);
+}
+
+test "windows: one press in each of two windows is not a double one" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const down: platform.Input = .{ .button_pressed = .left };
+    const up: platform.Input = .{ .button_released = .left };
+    const press_in = struct {
+        fn press_in(asked: *Case, window: WindowIndex) void {
+            const state: platform.InputState = .{ .pointer = middle, .pointer_window = window };
+            for ([_]platform.Input{ .{ .pointer_entered = middle }, down, up }) |input| {
+                asked.send(window, input, state);
+            }
+        }
+    }.press_in;
+    press_in(&case, .main);
+    press_in(&case, .of(1));
+    press_in(&case, .main);
+    try expect_equal(0, case.desktop.titles_pressed);
+    press_in(&case, .main);
+    try expect_equal(1, case.desktop.titles_pressed);
+    // The window that opens in the place of one that closed was not pressed yet.
+    press_in(&case, .of(1));
+    case.close();
+    try case.open();
+    press_in(&case, .of(1));
+    try expect_equal(1, case.desktop.titles_pressed);
+}
+
+test "windows: when what was heard is lost, nobody goes on composing in any of them" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const window: WindowIndex = .of(1);
+    {
+        var lease = case.ui.store.lease(case.spots[1]).?;
+        defer lease.release();
+        lease.value.state.writes = true;
+        lease.context.notify();
+    }
+    try case.show(window);
+    const frame = case.ui.frame_of(window);
+    const view = case.ui.view();
+    case.send(window, .focus_gained, .{ .focused = true, .focus_window = window });
+    frame.ask_focus(.{ .view = case.spots[1].view(), .key = 1 });
+    try case.show(window);
+    _ = view.composed.?(view.context, .{ .text = "に" });
+    try expect_equal(3, frame.composition.size);
+    // What is lost is told in the first one.
+    case.send(.main, .{ .reset = .{ .lost_count = 1 } }, .{});
+    try expect_equal(0, frame.composition.size);
 }

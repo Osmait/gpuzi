@@ -19,7 +19,7 @@ pub const Gesture = struct {
     /// That window closed, and who holds something there has not heard of it yet.
     is_lost: bool = false,
     /// What the button went down on. Letting it go somewhere else is not a click.
-    pressed: ?core.Handler = null,
+    pressed: ?core.Clicked = null,
     /// The text where the button went down, while it is held.
     pointing: ?core.ElementId = null,
     /// While the pointer is where that text goes on, out of what shows it.
@@ -60,6 +60,7 @@ pub const Gesture = struct {
 
     /// To tell two presses that are one gesture.
     const LastPress = struct {
+        window: WindowIndex = .main,
         time_ns: u64 = 0,
         x: f32 = 0,
         y: f32 = 0,
@@ -74,7 +75,7 @@ pub const Gesture = struct {
         if (ui.window_here().edge_at(point.x, point.y)) |edge| {
             return ui.control(ui.at, .{ .pull = edge });
         }
-        gesture.pressed = ui.handler_at(event.state);
+        gesture.pressed = ui.clicked_at(event.state);
         // It is of the window, so the focus stays where it was.
         gesture.thumb = ui.here().thumb_at(point.x, point.y);
         if (gesture.thumb != null) return;
@@ -107,10 +108,16 @@ pub const Gesture = struct {
     fn press_text(gesture: *Gesture, ui: *Ui, point: platform.Point, event: InputEvent) void {
         const between_ns = 400 * std.time.ns_per_ms;
         const last = &gesture.last_press;
-        const is_same = event.time_ns - last.time_ns <= between_ns and
+        const is_same = last.window == ui.at and event.time_ns - last.time_ns <= between_ns and
             @abs(point.x - last.x) <= 4 and @abs(point.y - last.y) <= 4;
         const count = if (is_same) last.count % 3 + 1 else 1;
-        last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
+        last.* = .{
+            .window = ui.at,
+            .time_ns = event.time_ns,
+            .x = point.x,
+            .y = point.y,
+            .count = count,
+        };
         gesture.turning = null;
         gesture.pointing = ui.here().pointed_at(point.x, point.y);
         const id = gesture.pointing orelse return;
@@ -229,6 +236,11 @@ pub const Gesture = struct {
         }
     }
 
+    /// That window closed. A press in the next one that opens in its place is the first one there.
+    pub fn forget_presses(gesture: *Gesture, window: WindowIndex) void {
+        if (gesture.last_press.window == window) gesture.last_press = .{};
+    }
+
     /// Whether something waits for the button, or the finger, to move or to go up.
     pub fn is_holding(gesture: *const Gesture) bool {
         return gesture.pressed != null or gesture.pointing != null or gesture.dragging != null or
@@ -279,9 +291,9 @@ pub const Gesture = struct {
     fn release(gesture: *Gesture, ui: *Ui, state: *const platform.InputState) void {
         const pressed = gesture.pressed orelse return;
         gesture.pressed = null;
-        const under = ui.handler_at(state) orelse return;
-        if (!std.meta.eql(pressed, under)) return;
+        const under = ui.clicked_at(state) orelse return;
+        if (!ui.here().is_same_click(&pressed, &under)) return;
         // What cannot run is counted there, and the window will show why soon.
-        _ = ui.store.dispatch(pressed);
+        _ = ui.store.dispatch(pressed.handler);
     }
 };

@@ -530,3 +530,42 @@ test "field: each thing that an input method writes is undone alone" {
         try expect_text(expected, case.text());
     }
 }
+
+test "field: what has nothing that is written changes nothing and tells nobody" {
+    var case: Case = try .init(16);
+    defer case.deinit();
+    try case.type_text("one two");
+    try case.run(&.{select_word_left});
+    const before = case.ui.store.read(case.page).?.state.changed;
+    try case.app.clipboard().write(.clipboard, "\x1b");
+    try case.run(&.{key("primary+v")});
+    try expect_text("one two", case.text());
+    try expect_text("two", case.selected());
+    try expect_equal(before, case.ui.store.read(case.page).?.state.changed);
+    // What is written of it takes the place of what was selected.
+    try case.app.clipboard().write(.clipboard, "a\x1bb");
+    try case.run(&.{key("primary+v")});
+    try expect_text("one ab", case.text());
+    try expect_equal(before + 1, case.ui.store.read(case.page).?.state.changed);
+}
+
+/// Where the caret is painted.
+fn caret_of(case: *Case) !f32 {
+    for (case.ui.frame_of(.main).scene.items()) |primitive| {
+        if (primitive.kind == .rectangle and primitive.bounds[2] == 2) return primitive.bounds[0];
+    }
+    return error.NoCaret;
+}
+
+test "field: a letter in the middle of a long text moves the caret, and not the text" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
+    const end = try caret_of(&case);
+    try case.run(&(@as([4]platform.Input, @splat(key("left")))));
+    const before = try caret_of(&case);
+    try std.testing.expect(before < end - 10);
+    try case.type_text("x");
+    const after = try caret_of(&case);
+    try std.testing.expect(after > before and after < end - 5);
+}

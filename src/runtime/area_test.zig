@@ -461,3 +461,75 @@ test "area: a triple press selects the line under the mouse, and nothing scrolls
     try expect_equal(case.editor().size, case.editor().cursor);
     try expect_equal(last, case.scrolled());
 }
+
+test "area: a move to a side starts another column, also when the caret is back where it was" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("abcd\nab\nabcd");
+    // Past a short line it is the column of before.
+    try case.run(&.{ key("up"), key("up") });
+    try expect_equal(4, case.editor().cursor);
+    try case.run(&.{ key("down"), key("left"), key("right"), key("up") });
+    try expect_equal(2, case.editor().cursor);
+    // A press on the same place too.
+    try case.run(&.{ key("end"), key("down") });
+    try expect_equal(7, case.editor().cursor);
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 45, .y = 15 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+        key("up"),
+    });
+    try expect_equal(2, case.editor().cursor);
+    // And so does going to an end of all of the text.
+    try case.run(&.{ text_end, key("shift+up"), key("shift+left"), key("backspace") });
+    try expect_text("abcd\na", case.editor().bytes());
+    try case.run(&.{ key("up"), key("end"), key("down"), text_start, text_end });
+    try case.run(&.{key("up")});
+    try expect_equal(1, case.editor().cursor);
+}
+
+test "area: a mark is written as the text is, and taking it away is undone with what was selected" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("one two");
+    try case.run(&.{select_word_left});
+    for ([_][]const u8{ "one \ntwo\n", "one two" }) |written| {
+        try case.surround("\r\n");
+        try expect_text(written, case.editor().bytes());
+        try expect_text("two", case.editor().selected());
+    }
+    // Nothing of this one is written.
+    try case.surround("\x1b");
+    try expect_text("two", case.editor().selected());
+    try case.surround("**");
+    try case.surround("**");
+    try case.run(&.{key("primary+z")});
+    try expect_text("one **two**", case.editor().bytes());
+    try expect_text("two", case.editor().selected());
+    // From its end to its start, and with nothing between both.
+    try case.run(&.{ key("right"), key("shift+left"), key("shift+left"), key("shift+left") });
+    const cursor = case.editor().cursor;
+    try case.surround("**");
+    try case.run(&.{key("primary+z")});
+    try expect_equal(cursor, case.editor().cursor);
+    try expect_text("two", case.editor().selected());
+    try case.run(&.{ key("primary+a"), key("backspace") });
+    try case.surround("**");
+    try case.surround("**");
+    try expect_text("", case.editor().bytes());
+    try case.run(&.{key("primary+z")});
+    try expect_text("****", case.editor().bytes());
+    try expect_equal(2, case.editor().cursor);
+}
+
+test "area: a double press on the last line, which is empty, selects nothing" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&press_twice(45, 5));
+    try expect_equal(0, case.editor().cursor);
+    try case.type_text("ab\n");
+    try case.run(&press_twice(45, 15));
+    try expect_text("", case.editor().selected());
+    try expect_equal(3, case.editor().cursor);
+}

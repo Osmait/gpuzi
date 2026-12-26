@@ -213,3 +213,76 @@ test "history: what is left out of the moments is freed at once" {
     try expect_equal(1, freed_count);
     try expect_equal(0, history.grave_count);
 }
+
+test "history: when there is no room the oldest ones leave, and the others stay as they were" {
+    // Several sizes, so that the end of the room is anywhere in a moment.
+    for (0..64) |more| {
+        var store: core.Store = try .init(allocator, &.{.of(Note, 8)});
+        defer store.deinit(allocator);
+        const bytes_max: u32 = @intCast(200 + more);
+        var history: core.History = try .init(allocator, .{ .bytes_max = bytes_max }, &store);
+        defer history.deinit(allocator, &store);
+        store.history = &history;
+        var freed_count: u32 = 0;
+        var notes: [8]core.Entity(Note) = @splat(.{ .handle = .{ .index = 0, .generation = 1 } });
+        var note_count: u32 = 0;
+        var prng: stdx.Prng = .init(more);
+        for (0..200) |step| {
+            const wanted = prng.next() % 7;
+            while (note_count > wanted) {
+                note_count -= 1;
+                try expect(store.destroy(notes[note_count]));
+            }
+            while (note_count < wanted) : (note_count += 1) {
+                notes[note_count] = try store.create(Note, .{
+                    .state = .{ .value = 0 },
+                    .data = .{ .freed_count = &freed_count },
+                });
+            }
+            for (notes[0..note_count]) |note| {
+                const lease = store.lease(note).?;
+                defer lease.release();
+                lease.value.state.value = @intCast(step);
+            }
+            history.remember(&store, step);
+            try expect(history.count > 0);
+            try expect_equal(0, history.lost_count);
+            // Each one has what it had when it was the last.
+            for (0..history.count) |index| {
+                try expect(history.show(&store, @intCast(index)));
+                const time = history.time_of(@intCast(index));
+                for (notes) |note| if (store.read(note)) |found| {
+                    try expect_equal(time, found.state.value);
+                };
+            }
+            try expect(history.show(&store, history.count - 1));
+            history.go_on(&store);
+        }
+    }
+}
+
+test "history: a full room keeps as many moments as fit in it, wherever the oldest one is" {
+    var store: core.Store = try .init(allocator, &.{.of(Note, 1)});
+    defer store.deinit(allocator);
+    var history: core.History = try .init(allocator, .{ .bytes_max = 1_000 }, &store);
+    defer history.deinit(allocator, &store);
+    store.history = &history;
+    var freed_count: u32 = 0;
+    const note = try store.create(Note, .{
+        .state = .{ .value = 0 },
+        .data = .{ .freed_count = &freed_count },
+    });
+    var most: u32 = 0;
+    for (0..500) |step| {
+        {
+            const lease = store.lease(note).?;
+            defer lease.release();
+            lease.value.state.value = @intCast(step);
+        }
+        history.remember(&store, step);
+        most = @max(most, history.count);
+        // One leaves for each one that comes, and one more where the room ends.
+        if (history.count < step) try expect(history.count + 2 >= most);
+    }
+    try expect(most > 5);
+}

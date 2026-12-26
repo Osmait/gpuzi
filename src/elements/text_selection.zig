@@ -32,7 +32,7 @@ pub const TextSelection = struct {
             },
             .drag => {
                 // The text may be shorter than when it was pressed.
-                if (selection.hold.first.end > bytes.len) selection.hold = .{};
+                if (!is_same or selection.hold.first.end > bytes.len) selection.hold = .{};
                 if (!is_same) selection.anchor = offset;
                 const ends = selection.hold.drag(bytes, selection.anchor, offset);
                 selection.anchor = ends.anchor;
@@ -154,6 +154,12 @@ test "text selection: after a double press it grows by words, and after a triple
     selection.point(pointed_at(1, 5, .triple_press), written);
     selection.point(pointed_at(1, 2, .drag), written);
     try testing.expectEqualStrings(written, selection.selected(1, written));
+    // A drag that comes from another text goes by letters there.
+    selection.point(pointed_at(1, 5, .double_press), written);
+    selection.point(pointed_at(2, 9, .drag), written);
+    try testing.expect(selection.is_empty());
+    selection.point(pointed_at(2, 11, .drag), written);
+    try testing.expectEqualStrings("hr", selection.selected(2, written));
     // The text is another one while the button is held.
     selection.point(pointed_at(1, 9, .double_press), written);
     selection.point(pointed_at(1, 1, .drag), "ab");

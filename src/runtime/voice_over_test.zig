@@ -373,6 +373,16 @@ fn Shown(comptime Page: type, comptime windows: u8) type {
             shown.ui.deinit(allocator);
         }
 
+        /// What was asked for or changed is seen.
+        fn show_next(shown: *Self) !void {
+            const start_ns = shown.app.queue.time_last_ns + std.time.ns_per_s;
+            try shown.app.run(shown.ui.view(), &.{
+                .{ .time_ns = start_ns },
+                .{ .time_ns = start_ns + 1 },
+                .{ .time_ns = start_ns + 2 },
+            });
+        }
+
         fn inside(shown: *Self, window: stdx.WindowIndex) Id {
             const hearing = shown.over.hearing();
             return hearing.children(hearing.context, window, shown.view);
@@ -646,5 +656,73 @@ test "voice over: what is in a popup is found there, and is where the popup went
         const right_there = try desk.place_of("Color");
         const below = content.origin.y + content.size.height - right_there.y - right_there.height;
         try std.testing.expectApproxEqAbs(below, place.origin.y, 0.01);
+    }
+}
+
+/// Something without a name that takes the focus, a button, and what is new.
+const Bell = struct {
+    state: struct { news: enum { quiet, rings, stops } = .quiet } = .{},
+
+    const plain = 1;
+    const button = 2;
+
+    pub fn next(bell: *Bell, _: *core.Context(Bell)) void {
+        bell.state.news = if (bell.state.news == .quiet) .rings else .stops;
+    }
+
+    pub fn describe(bell: *const Bell, _: *const core.Context(Bell), builder: *core.Builder) !void {
+        try builder.open(.{});
+        const keys: core.Keys = .{ .takes_focus = true };
+        const style: @import("layout").Style = .{ .height = .{ .points = 10 } };
+        try builder.leaf(.{ .key = plain, .style = style, .keys = &keys });
+        try builder.leaf(.{ .key = button, .style = style, .keys = &keys });
+        try builder.say(.{ .role = .button, .name = "Ring" });
+        try builder.leaf(.{ .style = style });
+        try builder.say(.{ .role = .alert, .name = @tagName(bell.state.news) });
+        builder.close();
+    }
+};
+
+test "voice over: what is new in a window that nobody asked yet is told once somebody does" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var shown: Shown(Bell, 2) = undefined;
+    try shown.init(.{});
+    defer shown.deinit();
+    const over = &shown.over;
+    _ = shown.inside(.main);
+    over.tell(.of(1));
+    const bell: core.Entity(Bell) = .{ .handle = shown.ui.frame_of(.of(1)).root.? };
+    _ = shown.ui.store.dispatch(bell.on(.next));
+    try shown.show_next();
+    over.tell(.of(1));
+    try expect_equal(0, over.told.alerts);
+    _ = shown.inside(.of(1));
+    over.tell(.of(1));
+    over.tell(.of(1));
+    try expect_equal(1, over.told.alerts);
+    // What the next window there shows when it opens is no news.
+    over.forget_window(.of(1));
+    _ = shown.ui.store.dispatch(bell.on(.next));
+    try shown.show_next();
+    _ = shown.inside(.of(1));
+    over.tell(.of(1));
+    try expect_equal(1, over.told.alerts);
+}
+
+test "voice over: what gets the focus back from something without a name is told again" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var shown: Shown(Bell, 1) = undefined;
+    try shown.init(.{});
+    defer shown.deinit();
+    _ = shown.inside(.main);
+    const frame = shown.ui.frame_of(.main);
+    const view = frame.root.?;
+    for ([_]u64{ Bell.button, Bell.plain, Bell.button }, [_]u32{ 1, 1, 2 }) |key_next, count| {
+        frame.ask_focus(.{ .view = view, .key = key_next });
+        try shown.show_next();
+        shown.over.tell(.main);
+        try expect_equal(count, shown.over.told.focus);
     }
 }

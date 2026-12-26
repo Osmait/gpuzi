@@ -28,7 +28,7 @@ pub fn are_right(element: *const Element) bool {
 
 /// Of an `Element`, or of one that is kept.
 pub fn are_right_but_style(element: anytype) bool {
-    comptime expect_fields(Element, 21);
+    comptime expect_fields(Element, 22);
     if (!is_length(element.radius) or !is_length(element.border_width)) return false;
     if (!is_amount(element.opacity) or !std.math.isFinite(element.turn)) return false;
     {
@@ -178,6 +178,7 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
     const infinity = std.math.inf(f32);
     const nan = std.math.nan(f32);
     const wrong = [_]Element{
+        .{ .opacity = infinity },
         .{ .radius = -1 },
         .{ .radius = 1e37 },
         .{ .border_width = nan },

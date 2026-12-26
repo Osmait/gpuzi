@@ -42,6 +42,7 @@ pub const Look = struct {
     pointer: stdx.PointerShape,
     turn: f32,
     floats: bool,
+    is_dismissed: bool,
     marks: Marks,
 
     /// Together, so that a node stays in its budget.
@@ -94,6 +95,7 @@ pub const Look = struct {
             .pointer = element.pointer,
             .turn = element.turn,
             .floats = element.floats and element.view != null,
+            .is_dismissed = element.is_dismissed,
             .marks = .from(element),
         };
     }

@@ -155,6 +155,7 @@ pub const VoiceOver = struct {
     /// Its view goes with it, also when another window opens with the same number at once. Whoever
     /// still holds an object of it gets no answer.
     pub fn forget_window(over: *VoiceOver, window: WindowIndex) void {
+        over.alerts.forget(window);
         if (over.views[window.index()] == null) return;
         const pool: objc.Pool = .start();
         defer pool.end();
@@ -198,7 +199,11 @@ pub const VoiceOver = struct {
         thing: core.Thing,
     ) void {
         const reading = &seen.reading;
-        if (std.meta.eql(thing, reading.window())) return;
+        if (std.meta.eql(thing, reading.window())) {
+            // Whatever has the focus next is told, also when it is what had it before.
+            over.at = null;
+            return;
+        }
         var room: [text_max]u8 = undefined;
         const written = reading.written(thing);
         const now: At = .{
@@ -228,6 +233,8 @@ pub const VoiceOver = struct {
     }
 
     fn tell_alerts(over: *VoiceOver, window: WindowIndex, seen: *const Seen) void {
+        // Without its view nobody can be told yet, so what is new there stays new.
+        if (over.views[window.index()] == null and over.alerts.knows(window)) return;
         var rooms: [2][Alerts.text_max]u8 = undefined;
         var found: [2]Alerts.Alert = undefined;
         for (over.alerts.news(&seen.reading, window, &rooms, &found)) |*alert| {

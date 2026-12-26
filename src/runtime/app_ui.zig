@@ -244,7 +244,7 @@ test "ui: what the inner one offers is offered to apps, or is said here to be of
         "control",
         "frame_of",
         "frame_showing",
-        "handler_at",
+        "clicked_at",
         "here",
         "inspector_hears",
         "is_inspected",

@@ -440,6 +440,11 @@ fn add_kept(kept: *Kept, view: anytype) !void {
     kept.blocks += view.block_count;
 }
 
+/// Of the node that answers a click, which is another number in each frame.
+fn key_of(frame: *const core.Frame, node: u32) u64 {
+    return if (node == none) none else frame.tree.nodes.items(.key)[node];
+}
+
 /// Two frames that show the same, however each one got there.
 pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
     if (frame.scene.items().len != other.scene.items().len) return error.DiffersFromRebuild;
@@ -460,6 +465,9 @@ pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
         // Each one has its own nodes, and the system `hover` looks at who is under the mouse.
         var other_area = rebuilt;
         other_area.hovered = area.hovered;
+        const answers = [_]u64{ key_of(frame, area.answers), key_of(other, rebuilt.answers) };
+        if (answers[0] != answers[1]) return error.DiffersFromRebuild;
+        other_area.answers = area.answers;
         if (!std.meta.eql(area, other_area)) return error.DiffersFromRebuild;
     }
     if (frame.stop_count != other.stop_count) return error.DiffersFromRebuild;

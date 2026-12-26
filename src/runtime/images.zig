@@ -69,6 +69,8 @@ pub const Corner = struct {
 
 pub const Images = struct {
     entries: []Entry,
+    /// All of the entries before this one are in use, or can never be used again.
+    free_from: u16 = 0,
     /// Of a name, for which of the entries it is.
     index_bits: u5,
     count: u32 = 0,
@@ -291,7 +293,7 @@ pub const Images = struct {
 
     /// Null when there are as many as there may be. Nothing is taken yet.
     fn free_slot(images: *const Images) ?u16 {
-        for (images.entries, 0..) |*entry, index| {
+        for (images.entries[images.free_from..], images.free_from..) |*entry, index| {
             const is_spent = entry.generation == images.generations_max();
             if (entry.kind == .none and !is_spent) return @intCast(index);
         }
@@ -301,6 +303,9 @@ pub const Images = struct {
     fn keep(images: *Images, slot: u16, entry: Entry) core.Image {
         const place = &images.entries[slot];
         assert(place.kind == .none and entry.kind != .none);
+        // It is the first one that was free.
+        assert(slot >= images.free_from);
+        images.free_from = slot + 1;
         const generation = place.generation;
         place.* = entry;
         place.generation = generation;
@@ -324,6 +329,7 @@ pub const Images = struct {
         const entry = images.find(image) orelse return false;
         const gone = entry.*;
         entry.* = .{ .generation = gone.generation + 1 };
+        images.free_from = @min(images.free_from, images.name_of(image).index);
         images.count -= 1;
         switch (gone.kind) {
             .none => unreachable,

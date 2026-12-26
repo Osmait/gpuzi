@@ -389,6 +389,7 @@ gpuzi.Element: struct
   text: ?Text
   view: ?Handle
   floats: bool
+  is_dismissed: bool
 
 gpuzi.ElementId: struct
   view: Handle
@@ -534,6 +535,7 @@ gpuzi.RowsAsked: struct
   extends: bool
   from: u32
   bytes: []const u8
+  is_new_column: bool
 
 gpuzi.Color: struct
   red: u8
@@ -2453,6 +2455,7 @@ gpuzi.TextField.data: struct
   options: TextField.Options
   joining: []u8
   parts: []Text.Part
+  column: TextField.data.column
 
 gpuzi.TextSelection.Range: struct
   start: u32
@@ -2482,6 +2485,7 @@ gpuzi.TextArea.data: struct
   options: TextArea.Options
   joining: []u8
   parts: []Text.Part
+  column: TextField.data.column
 
 gpuzi.MenuButton.state: struct
   on_choose: ?HandlerOf(T)
@@ -2809,6 +2813,11 @@ gpuzi.VideoFrame.Colors.Matrix: enum
   .bt601
   .bt709
   .bt2020
+
+gpuzi.TextField.data.column: enum
+  .none
+  .asked
+  .kept
 
 gpuzi.TextSelection.Hold.Ends: struct
   anchor: u32

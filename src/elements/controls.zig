@@ -565,7 +565,7 @@ pub const Select = struct {
             .states = .{
                 .is_disabled = !enabled,
                 .can_open = true,
-                .is_open = select.state.list != null,
+                .is_open = enabled and select.state.list != null,
             },
         });
         try builder.leaf(.{
@@ -602,6 +602,7 @@ pub const Select = struct {
         try builder.leaf(.{
             .view = list.view(),
             .floats = true,
+            .is_dismissed = !select.state.is_enabled,
             .on_click = context.on(.dismiss),
             .style = .{
                 .position = .absolute,
@@ -762,14 +763,32 @@ pub const Slider = struct {
         if (slider.length() == null) return;
         if (!state.is_enabled or !std.math.isFinite(wanted)) return;
         var value = std.math.clamp(wanted, state.min, state.max);
-        if (slider.has_steps()) {
-            const steps = @round((value - state.min) / state.step);
-            value = @min(state.max, state.min + steps * state.step);
-        }
+        if (slider.has_steps()) value = slider.nearest_step(value);
         if (value == state.value) return;
         state.value = value;
         context.notify();
         if (state.on_change) |handler| context.tell(handler.with(value));
+    }
+
+    /// The end is one too, also when the last step does not fit whole.
+    fn nearest_step(slider: *const Slider, value: f32) f32 {
+        const state = &slider.state;
+        const nearest = state.min + @round((value - state.min) / state.step) * state.step;
+        const to_end = state.max - value;
+        return if (to_end <= @abs(value - nearest)) state.max else @min(nearest, state.max);
+    }
+
+    /// Up to `count` steps up, or down when it is less than zero. From between two steps, the first
+    /// one goes to the next.
+    fn moved(slider: *const Slider, count: f32) f32 {
+        const state = &slider.state;
+        const value = slider.shown();
+        if (!slider.has_steps()) return value + count * (state.max - state.min) / 100;
+        const at = (value - state.min) / state.step;
+        // What comes out of a division is not exactly a step.
+        const is_on_step = @abs(at - @round(at)) <= @max(1e-3, at * 1e-6);
+        const from = if (is_on_step) @round(at) else if (count > 0) @floor(at) else @ceil(at);
+        return state.min + (from + count) * state.step;
     }
 
     /// One that is no number, or so small that nobody could count them, is as if there were none.
@@ -786,14 +805,12 @@ pub const Slider = struct {
 
     pub fn act(slider: *Slider, context: *Context, action: ControlAction) void {
         const state = slider.state;
-        const way = slider.length() orelse return;
-        const step = if (slider.has_steps()) state.step else way / 100;
-        const value = slider.shown();
+        if (slider.length() == null) return;
         slider.put(context, switch (action) {
-            .previous => value - step,
-            .next => value + step,
-            .page_previous => value - 10 * step,
-            .page_next => value + 10 * step,
+            .previous => slider.moved(-1),
+            .next => slider.moved(1),
+            .page_previous => slider.moved(-10),
+            .page_next => slider.moved(10),
             .first => state.min,
             .last => state.max,
             .close => return,

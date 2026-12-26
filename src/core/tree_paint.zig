@@ -39,6 +39,8 @@ pub const HitArea = struct {
     /// Already cut by the clips around it.
     box: scene.Clip,
     handler: ?Handler,
+    /// The node that answers, or `none`.
+    answers: u32,
     /// The closest one that says something about keys, in the list of the same frame, or `none`.
     stop: u32,
     /// What a wheel moves here, or nobody.
@@ -647,6 +649,7 @@ pub const Painter = struct {
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
             const answer: Answer = .{
                 .handler = answer_of(tree, node),
+                .answers = node,
                 .stop = index_of(tree, keyed),
                 .scroll = scroll,
                 .hovered = if (shape.hovered == none) place.hovered else shape.hovered,
@@ -989,6 +992,7 @@ pub const Painter = struct {
             if (part.start >= parts.end) break;
             var answer = whole;
             answer.handler = part.on_click orelse continue;
+            answer.answers = node;
             answer.is_link = true;
             pieces.turn_to(part);
             while (pieces.next()) |piece| if (!painter.add_area(piece, answer)) return false;
@@ -998,6 +1002,7 @@ pub const Painter = struct {
 
     const Answer = struct {
         handler: ?Handler,
+        answers: u32 = none,
         stop: u32,
         scroll: ScrollRef,
         hovered: u32,
@@ -1021,6 +1026,7 @@ pub const Painter = struct {
             const area: HitArea = .{
                 .box = box,
                 .handler = answer.handler,
+                .answers = answer.answers,
                 .stop = answer.stop,
                 .scroll = answer.scroll,
                 .hovered = answer.hovered,

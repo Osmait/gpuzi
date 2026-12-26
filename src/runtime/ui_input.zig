@@ -175,7 +175,7 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
         },
         .reset => {
             let_go(ui, modifiers);
-            ui.here().end_composition();
+            for (ui.windows) |*window| window.frame.end_composition();
         },
         .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
         .finger_released, .finger_cancelled => ui.finger.hear(ui, event),

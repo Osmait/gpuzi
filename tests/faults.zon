@@ -2801,6 +2801,15 @@
         .failure = "error: RanInThePast",
     },
     .{
+        .name = "moments_over_the_oldest",
+        .layer = "core",
+        .file = "history.zig",
+        .find = "if (history.goes_around()) return .{ .start = after, .end = oldest };",
+        .replace = "if (history.goes_around()) return .{ .start = oldest, .end = size };",
+        .system = "entities",
+        .failure = "error: LiveEntityNotFound",
+    },
+    .{
         .name = "state_does_not_go_back",
         .layer = "core",
         .file = "history.zig",

@@ -46,6 +46,16 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Wayland: menus move without closing with desktops that have version 3, 4 or 5 of the shell.
 - Windows: icons of up to 512 pixels, and the screen stays on while any window wants it.
 - On a Mac a tooltip lets the clicks through, and nothing waits after a menu was open.
+- A click ends on the element where it started, and one press in each of two windows is not a double one.
+- A slider gets to its end, a select or a menu that cannot be used any more closes, and escape closes any menu.
+- Writing in a field that is longer than its box does not move the text, and the caret of a text with rows keeps
+  the right column.
+- What starts or stops scrolling is laid out again, also when nothing else of it changes.
+- The inspector goes back in all of the windows of an app, and leaves none of them painted.
+- Screen readers are told what is new in each window once, and nothing of what was written in secret.
+- Windows: a dialog keeps its size, and the pointer that is dragged out of a window leaves it once.
+- On a Mac, a shortcut with an arrow or an F key that the system has is said to be refused.
+- Erasing a long text, loading thousands of images and going back in time take as long as with a few.
 
 **Changed**
 

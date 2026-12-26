@@ -351,6 +351,7 @@ pub const Ui = struct {
         // handler, and what it asked is not done yet.
         if (ui.focus_window == window) ui.keyboard.lose(ui);
         if ((ui.gesture.window orelse ui.at) == window) ui.gesture.lose();
+        ui.gesture.forget_presses(window);
         if (ui.at == window) ui.turn_to(.main);
         ui.window_at(window).close();
         ui.window_at(window).lose_picture();
@@ -550,6 +551,8 @@ pub const Ui = struct {
     /// What a screen reader does in place of the person. The thing may be gone already.
     fn do_asked(context: *anyopaque, asked: platform.Asked) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        // Nothing of another moment is for the app, whoever asks.
+        if (ui.is_stopped()) return .same;
         const seen = see(ui, asked.window) orelse return .same;
         const reading = &seen.reading;
         const thing: core.Thing = .{ .node = asked.node, .made = asked.made };
@@ -1071,12 +1074,21 @@ pub const Ui = struct {
         const app = ui.here();
         const input = event.input;
         const before = inspector.keeps();
+        const window_before = inspector.window;
+        const moment_before = inspector.moment_seen();
         const heard = inspector.hear(event.window, input, event.state, app, &ui.store);
         var windows = loop_zig.bit(event.window);
         if (inspector.keeps().is_more_than(before)) {
             // The app will not hear that it goes up. Who hears it now may change any window.
             ui_input.let_go(ui, .{});
             if (ui.look() == .changed) windows |= ui.changed_windows;
+        }
+        // Every window shows the moment that is seen, and the one that it left is as before.
+        if (inspector.moment_seen() != moment_before) {
+            if (ui.look() == .changed) windows |= ui.changed_windows;
+        }
+        if (inspector.window != window_before) {
+            if (window_before) |some| windows |= loop_zig.bit(some);
         }
         switch (heard) {
             .not_mine => return null,
@@ -1529,9 +1541,9 @@ pub const Ui = struct {
         return outside.count > 0;
     }
 
-    pub fn handler_at(ui: *Ui, state: *const platform.InputState) ?core.Handler {
+    pub fn clicked_at(ui: *Ui, state: *const platform.InputState) ?core.Clicked {
         const point = state.pointer orelse return null;
-        return ui.here().resolve(point.x, point.y);
+        return ui.here().clicked_at(point.x, point.y);
     }
 };
 

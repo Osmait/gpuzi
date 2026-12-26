@@ -198,7 +198,8 @@ pub const Inspector = struct {
                 return .mine;
             }
         };
-        if (inspector.window != window) return .not_mine;
+        // At another moment nothing of now is for the app, in any of its windows.
+        if (inspector.window != window) return if (inspector.is_in_the_past()) .mine else .not_mine;
         inspector.pointer = state.pointer;
         switch (input) {
             .pointer_moved, .pointer_entered => inspector.follow(app, store),
@@ -220,6 +221,11 @@ pub const Inspector = struct {
     pub fn is_in_the_past(inspector: *const Inspector) bool {
         const history = inspector.history orelse return false;
         return history.seen != null;
+    }
+
+    /// Its number, or null when it is now.
+    pub fn moment_seen(inspector: *const Inspector) ?u32 {
+        return if (inspector.history) |history| history.seen else null;
     }
 
     /// After something ran.

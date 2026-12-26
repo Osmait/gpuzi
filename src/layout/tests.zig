@@ -428,7 +428,7 @@ test "layout: what keeps its start has its letters where they are seen" {
         try expectEqual(-40, engine.rects[inside].y);
         try expectEqual(15, engine.rects[beside].y);
         // The other axis changes nothing here.
-        engine.keep_start(sample.tree(), box, .{ .horizontal = true, .vertical = keeps });
+        _ = engine.keep_start(sample.tree(), box, .{ .horizontal = true, .vertical = keeps });
         engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
         try expectEqual(@as(f32, if (keeps) 0 else -40), engine.rects[inside].y);
         try expectEqual(@as(f32, if (keeps) 55 else 15), engine.rects[beside].y);
