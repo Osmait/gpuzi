@@ -132,6 +132,7 @@ pub const Harness = struct {
     checks: std.ArrayList(LazyPath),
     /// To finish sooner while working. The plan then misses the other ones, and says so.
     module: ?[]const u8,
+    only: ?[]const u8,
     fault: ?[]const u8,
     /// The part of the faults that this computer tries, when several share them.
     shard: Shard,
@@ -417,6 +418,7 @@ pub const Harness = struct {
         const run = modules.run_here(b, tests);
         run.addArgs(&.{ "--module", name, "--ledger" });
         harness.record(run.addOutputFileArg("tests"));
+        if (harness.only) |text| run.addArgs(&.{ "--only", text });
         step.dependOn(&run.step);
         // They compile sooner. The other mode is for `ci`.
         if (module.optimize == .debug) harness.short.dependOn(&run.step);

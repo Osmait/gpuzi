@@ -1,6 +1,7 @@
 //! Runs the unit tests of one module and writes the name of each one that passed.
 //!
 //! Usage: test --module NAME --ledger FILE. Leaks, logged errors and skipped tests are failures.
+//! With `--only TEXT` at the end, only the tests that have it in their name.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -21,9 +22,11 @@ fn log(
 
 pub fn main(init: std.process.Init) !void {
     const arguments = try init.minimal.args.toSlice(init.arena.allocator());
-    if (arguments.len != 5) return error.WrongArguments;
+    if (arguments.len != 5 and arguments.len != 7) return error.WrongArguments;
     if (!std.mem.eql(u8, arguments[1], "--module")) return error.WrongArguments;
     if (!std.mem.eql(u8, arguments[3], "--ledger")) return error.WrongArguments;
+    const wanted = if (arguments.len == 7) arguments[6] else "";
+    if (wanted.len > 0 and !std.mem.eql(u8, arguments[5], "--only")) return error.WrongArguments;
     const file = try std.Io.Dir.cwd().createFile(init.io, arguments[4], .{});
     defer file.close(init.io);
     var buffer: [4096]u8 = undefined;
@@ -34,6 +37,7 @@ pub fn main(init: std.process.Init) !void {
     for (builtin.test_functions) |function| {
         // Unnamed `test` blocks only pull in other files.
         const name = named(function.name) orelse continue;
+        if (std.mem.indexOf(u8, name, wanted) == null) continue;
         if (run(init, function)) |_| {
             passed += 1;
             const line = .{ arguments[2], name, builtin.mode };

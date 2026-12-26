@@ -40,6 +40,7 @@ For people and for coding agents alike.
 | `tools/` | `tidy`, the verifier of the plan, the limits, the test runner |
 | `tests/` | Whole apps, absurd values, faults, errors that were fixed, regressions, an external project |
 
-Useful while working: `zig build test -Dmodule=runtime`, `zig build tidy`, `zig build limits`,
-`zig build simulate -- run --seed 1 --seeds 1000`, `zig build whole-app -- --app mixed --seeds 50`.
+Useful while working: `zig build test -Dmodule=runtime`, and with `-Donly="dialog:"` only those tests of it;
+`zig build tidy`, `zig build limits`, `zig build simulate -- run --seed 1 --seeds 1000`,
+`zig build whole-app -- --app mixed --seeds 50`.
 `zig build release` lists what 1.0 still needs.

@@ -41,6 +41,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .checks = .empty,
         .module = b.option([]const u8, "module", help),
+        .only = b.option([]const u8, "only", "With -Dmodule, only the tests that have this text"),
         .fault = b.option([]const u8, "fault", "With `zig build faults`, only the ones named so"),
         .shard = Shard.from_options(b),
         .examples = examples,
