@@ -571,8 +571,29 @@ pub const Focus = struct {
     /// Somebody asked for it and no frame had it yet.
     wanted: ?ElementId = null,
     /// What is modal, the last one over the others, and who had the focus before each one.
-    modals: [modals_max]struct { modal: ElementId, before: ?ElementId } = undefined,
+    modals: [modals_max]struct { modal: ElementId, before: ?Held } = undefined,
     modals_count: u32 = 0,
+
+    /// Who had it, and those around it, because a dialog may take it away.
+    const Held = struct {
+        id: ElementId,
+        trail: [trail_max]ElementId,
+        trail_count: u32,
+
+        /// The one that had it, or the closest one around it that is left.
+        fn find_in(before: *const Held, stops: []const Stop) ?u32 {
+            if (find(stops, before.id)) |index| return index;
+            for (before.trail[0..before.trail_count]) |id| {
+                if (find(stops, id)) |index| return index;
+            }
+            return null;
+        }
+    };
+
+    fn held(focus: *const Focus) ?Held {
+        const id = focus.current orelse return null;
+        return .{ .id = id, .trail = focus.trail, .trail_count = focus.trail_count };
+    }
 
     /// A frame with this list is now on the screen. `has_wanted` says that it was described after
     /// `ask`, so if what was asked for is not here, it does not exist.
@@ -582,14 +603,14 @@ pub const Focus = struct {
         // Somebody may have asked for another one, which is not here yet.
         if (focus.wanted != null or modal_in(stops) == none and returns_to == null) return;
         if (focus.current != null) return;
-        if (returns_to) |id| if (find(stops, id)) |index| return focus.put(stops, index);
+        if (returns_to) |*before| if (before.find_in(stops)) |index| return focus.put(stops, index);
         // What is modal has the keys from the start.
         if (modal_in(stops) != none) focus.move(stops, .forward);
     }
 
     /// Who had the focus before what is not modal any more, if something was.
-    fn settle_modals(focus: *Focus, stops: []const Stop) ?ElementId {
-        var returns_to: ?ElementId = null;
+    fn settle_modals(focus: *Focus, stops: []const Stop) ?Held {
+        var returns_to: ?Held = null;
         while (focus.modals_count > 0) {
             const last = focus.modals[focus.modals_count - 1];
             const is_there = for (stops) |stop| {
@@ -607,7 +628,7 @@ pub const Focus = struct {
             if (std.meta.eql(known.modal, id)) return returns_to;
         }
         // One may take the place of another in the same frame.
-        const before = returns_to orelse focus.current;
+        const before = returns_to orelse focus.held();
         focus.modals[focus.modals_count] = .{ .modal = id, .before = before };
         focus.modals_count += 1;
         return null;
@@ -927,6 +948,26 @@ test "focus: what was asked for waits for its frame, and not for ever" {
     focus.settle(&window, true);
     try expect_equal(id_of(4), focus.current.?);
     try expect_equal(null, focus.wanted);
+}
+
+test "focus: when a dialog takes away who had it, the closest one around that one has it" {
+    var page = [_]Stop{
+        stop_of(1, none, .{ .takes_focus = true }),
+        stop_of(10, 0, .{ .takes_focus = true }),
+        stop_of(7, none, .{ .takes_focus = true }),
+        stop_of(20, none, .{ .is_modal = true }),
+        stop_of(21, 3, .{ .takes_focus = true }),
+    };
+    var focus: Focus = .{};
+    focus.press(&page, 1);
+    part_from_modal(&page);
+    focus.settle(&page, false);
+    try expect_equal(id_of(21), focus.current.?);
+    // The dialog closes, and the row that it asked about is gone with it.
+    var after = [_]Stop{ page[0], page[2] };
+    part_from_modal(&after);
+    focus.settle(&after, false);
+    try expect_equal(id_of(1), focus.current.?);
 }
 
 test "focus: pressing where nobody can have it changes nothing" {

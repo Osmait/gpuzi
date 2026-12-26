@@ -2,6 +2,9 @@
 
 const std = @import("std");
 const core = @import("core");
+const elements = @import("elements");
+const files = @import("test_fonts");
+const platform = @import("platform");
 const ImageApp = @import("image_app.zig").ImageApp;
 const Person = @import("person.zig").Person;
 const TreeOptions = @import("reading_text.zig").TreeOptions;
@@ -122,4 +125,43 @@ test "person: what an open window shows is not painted into an image" {
     // It can be once the app ended.
     const view = ui.view();
     try std.testing.expect(!view.is_in_window.?(view.context));
+}
+
+/// A field that takes the focus from the start.
+const Written = struct {
+    state: struct { field: core.Entity(elements.TextField) },
+
+    pub fn describe(
+        written: *const Written,
+        _: *const core.Context(Written),
+        builder: *core.Builder,
+    ) !void {
+        try builder.leaf(.{ .view = written.state.field.view(), .style = .{ .grow = 1 } });
+    }
+};
+
+test "person: letters of more than one byte are written whole, and there may be many inputs" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Written, 1), .of(elements.TextField, 1) },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    const made: elements.TextField = try .init(allocator, .{ .bytes_max = 32, .text = .{} });
+    const field = try ui.create(elements.TextField, made);
+    ui.show(try ui.create(Written, .{ .state = .{ .field = field } }));
+    var person: Person = try .init(allocator, &ui);
+    defer person.deinit();
+    try person.presses("tab");
+    try person.writes("Pe\u{f1}a \u{1f600}");
+    var tree: std.Io.Writer.Allocating = .init(allocator);
+    defer tree.deinit();
+    try person.write_tree(&tree.writer, .{});
+    try std.testing.expect(std.mem.find(u8, tree.written(), "Pe\u{f1}a \u{1f600}") != null);
+    var moved: [60]platform.Input = undefined;
+    for (&moved, 0..) |*input, x| {
+        input.* = .{ .pointer_moved = .{ .x = @floatFromInt(x), .y = 1 } };
+    }
+    moved[0] = .{ .pointer_entered = .{ .x = 0, .y = 1 } };
+    try person.does(&moved);
 }

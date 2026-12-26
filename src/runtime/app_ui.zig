@@ -253,6 +253,7 @@ test "ui: what the inner one offers is offered to apps, or is said here to be of
         "lay_out",
         "look",
         "press_title_bar_twice",
+        "raise",
         "turn_to",
         "window_at",
         "window_here",

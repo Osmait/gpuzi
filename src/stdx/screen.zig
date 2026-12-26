@@ -17,7 +17,8 @@ pub const ScreenAsked = struct {
 
 pub const ScreenNews = packed struct(u64) {
     what: What,
-    video: u8,
+    video: VideoIndex,
+    unused_video: @Int(.unsigned, 8 - @bitSizeOf(VideoIndex)) = 0,
     /// In pixels, when it is `shown`.
     width: u16 = 0,
     height: u16 = 0,

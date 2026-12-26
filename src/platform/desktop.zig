@@ -1144,7 +1144,7 @@ pub const Desktop = struct {
         } };
         // The last ones, because they never end.
         for (&desktop.screens, 0..) |*screen, index| {
-            const video: u8 = @intCast(index);
+            const video: stdx.VideoIndex = @intCast(index);
             if (screen.news) |what| return .{ .screen = .{ .what = what, .video = video } };
             if (!screen.has_frame) continue;
             const frame = screen.frame() orelse continue;
@@ -1215,7 +1215,6 @@ pub const Desktop = struct {
     }
 
     fn hears_screen(desktop: *Desktop, news: stdx.ScreenNews) bool {
-        if (news.video >= stdx.videos_max) return false;
         const screen = &desktop.screens[news.video];
         // The app may have left that screen since this was said, and asked for another one. Nothing
         // that waits here is of a screen that was left.

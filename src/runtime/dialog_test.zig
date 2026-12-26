@@ -431,6 +431,20 @@ test "dialog: in a window lower than it, the wheel and tab bring its last button
     try std.testing.expect(reached.y >= 0 and reached.y + reached.height <= height);
 }
 
+test "dialog: in a window narrower than it, both of its sides are inside" {
+    const width = 200;
+    var case: Case = try .init_in(.{ .width = width, .height = 400 });
+    defer case.deinit();
+    try case.press(10, 10);
+    const frame = case.ui.frame_of(.main);
+    const dialog = case.state_of().dialogs[0];
+    const node = frame.node_of(.{ .view = dialog.view(), .key = 1 }).?;
+    const panel = frame.bounds_of(node);
+    // The room that the shade keeps around it.
+    try expect_equal(16, panel.x);
+    try expect_equal(width - 32, panel.width);
+}
+
 test "dialog: without who hears it, escape does nothing" {
     var case: Case = try .init();
     defer case.deinit();

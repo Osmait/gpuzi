@@ -38,6 +38,8 @@ pub const Instance = struct {
     is_news: bool = false,
     /// Somebody opened the app again, and its window has not come to the front yet.
     is_called: bool = false,
+    /// Who had the name did not take the links, and it was asked for once more.
+    has_asked_again: bool = false,
     state: State = .idle,
     /// Of the question that waits for an answer.
     serial: ?Serial = null,
@@ -118,6 +120,11 @@ pub const Instance = struct {
         );
         @memcpy(instance.name[0..name.len], name);
         instance.name_size = @intCast(name.len);
+        instance.ask_name(bus);
+    }
+
+    fn ask_name(instance: *Instance, bus: *Bus) void {
+        assert(instance.state == .alone);
         var draft = bus.start(.{
             .kind = .call,
             .destination = service,
@@ -126,7 +133,7 @@ pub const Instance = struct {
             .member = "RequestName",
             .signature = "su",
         });
-        draft.values.string(name);
+        draft.values.string(instance.name[0..instance.name_size]);
         draft.values.number(u32, no_queue);
         instance.serial = draft.send() catch return;
         instance.state = .asked;
@@ -157,7 +164,14 @@ pub const Instance = struct {
         if (!instance.is_waiting() or !message.head.answers(instance.serial)) return false;
         const was = instance.state;
         instance.state = .alone;
-        if (message.head.kind != .reply) return true;
+        if (message.head.kind != .reply) {
+            // Who had the name may have ended before it answered, and then the name is free.
+            if (was == .giving and !instance.has_asked_again) {
+                instance.has_asked_again = true;
+                instance.ask_name(bus);
+            }
+            return true;
+        }
         if (was == .giving) {
             instance.state = .given;
             return true;
@@ -334,6 +348,17 @@ test "instance: what is a link, and what is a path" {
         } else try std.testing.expect(std.mem.endsWith(u8, link, end));
     }
     try expect_equal(null, links.next());
+}
+
+test "instance: a start with nothing to open is no news" {
+    var instance: Instance = try .init(std.testing.allocator, true);
+    defer instance.deinit(std.testing.allocator);
+    instance.state = .alone;
+    instance.start();
+    try expect_equal(null, instance.news());
+    try std.testing.expect(instance.keep("a:1"));
+    instance.start();
+    try expect_equal_strings("a:1\x00", instance.news().?);
 }
 
 test "instance: too many links are none at all" {

@@ -614,9 +614,11 @@ pub const Engine = struct {
             const given = &engine.nodes[child];
             assert(std.math.isFinite(child_width));
             assert(child_width >= 0);
-            // A column that wraps stretches its items later, when it places them.
+            // A column that wraps stretches its items later, when it places them. But when somebody
+            // around looks for letters in there, they are where the first width leaves them.
+            const waits = wraps_column and !given.flags.baseline_used;
             const is_outdated = given.flags.dirty or given.width != child_width or
-                !(wraps_column or given.width_arranged == child_width or
+                !(waits or given.width_arranged == child_width or
                     takes_late_width(tree, child));
             if (is_outdated) engine.sizing.push(child);
             if (given.width != child_width) {

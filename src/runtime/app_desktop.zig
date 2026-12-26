@@ -127,7 +127,7 @@ pub const AppDesktop = struct {
             .links => |links| {
                 // Also when nothing was given: then the person only wants to see the app.
                 if (ui.sources.desktop) |*some| if (some.take_call()) |word| {
-                    if (ui.opener) |opener| opener.raise(opener.context, .main, word);
+                    ui.raise(.main, word);
                 };
                 return tell_links(ui, desktop.links_listener orelse return false, links);
             },
@@ -208,7 +208,7 @@ pub const AppDesktop = struct {
     }
 
     fn hear_screen(desktop: *AppDesktop, ui: *Ui, news: stdx.ScreenNews) void {
-        const video: stdx.VideoIndex = @intCast(news.video);
+        const video = news.video;
         const listener = if (desktop.on_screens[video]) |*one| one else return;
         var told = news;
         if (news.what == .shown) {
@@ -250,7 +250,7 @@ pub const AppDesktop = struct {
         } else return;
         const asked = listener.asked;
         if (news.what == .opened) if (ui.sources.desktop.?.take_token()) |token| {
-            if (ui.opener) |opener| opener.raise(opener.context, asked.window, token);
+            ui.raise(asked.window, token);
         };
         if (news.what == .closed) listener.* = .{};
         _ = tell(ui, asked.window, asked.handler.with(news), "");

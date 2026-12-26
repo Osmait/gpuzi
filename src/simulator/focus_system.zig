@@ -81,6 +81,15 @@ const Picture = struct {
         return null;
     }
 
+    /// The one that had the focus, or the closest one around it that is left.
+    fn find_held(picture: *const Picture, before: *const Focused) ?u32 {
+        if (picture.find(before.id)) |index| return index;
+        for (before.around[0..before.around_count]) |id| {
+            if (picture.find(id)) |index| return index;
+        }
+        return null;
+    }
+
     /// The last one is over the others.
     fn modal(picture: *const Picture) ?u32 {
         var found: ?u32 = null;
@@ -241,7 +250,7 @@ pub const FocusSystem = struct {
     focused: ?Focused = null,
     wanted: ?struct { id: Id, after: u64 } = null,
     /// Who had the focus before each one that is modal, the last one over the others.
-    modals: [core.modals_max]struct { id: Id, before: ?Id } = undefined,
+    modals: [core.modals_max]struct { id: Id, before: ?Focused } = undefined,
     modals_count: u32 = 0,
     situations: *std.EnumArray(Situation, u64),
 
@@ -517,7 +526,7 @@ pub const FocusSystem = struct {
         const returns_to = system.settle_modals(picture);
         system.settle_wanted(picture, number);
         if (system.wanted != null or system.focused != null) return system.check();
-        const back = if (returns_to) |id| picture.find(id) else null;
+        const back = if (returns_to) |*before| picture.find_held(before) else null;
         if (back) |index| {
             system.note(.went_back);
             system.give(picture, index);
@@ -528,8 +537,8 @@ pub const FocusSystem = struct {
     }
 
     /// Who had the focus before those that are gone.
-    fn settle_modals(system: *FocusSystem, picture: *const Picture) ?Id {
-        var returns_to: ?Id = null;
+    fn settle_modals(system: *FocusSystem, picture: *const Picture) ?Focused {
+        var returns_to: ?Focused = null;
         while (system.modals_count > 0) : (system.modals_count -= 1) {
             const last = system.modals[system.modals_count - 1];
             const is_there = for (picture.slice(), 0..) |*shown, index| {
@@ -546,8 +555,8 @@ pub const FocusSystem = struct {
         }
         if (system.modals_count == system.modals.len) return returns_to;
         if (system.modals_count > 0) system.note(.one_over_another);
-        const now = if (system.focused) |focused| focused.id else null;
-        system.modals[system.modals_count] = .{ .id = id, .before = returns_to orelse now };
+        const before = returns_to orelse system.focused;
+        system.modals[system.modals_count] = .{ .id = id, .before = before };
         system.modals_count += 1;
         return null;
     }

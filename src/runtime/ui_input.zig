@@ -94,7 +94,18 @@ pub fn let_go(ui: *Ui, modifiers: stdx.Modifiers) void {
     ui.keyboard.let_go(ui, modifiers);
     push_nothing(ui, null);
     ui.gesture.hold_nothing(ui);
+    cancel_pinches(ui);
     ui.finger = .{};
+}
+
+/// Who heard two fingers begin hears that nothing else comes, because the pointer left or something
+/// was lost.
+pub fn cancel_pinches(ui: *Ui) void {
+    ui.is_pinch_lost = false;
+    for (ui.windows, 0..) |*some, window| {
+        const handler = some.frame.cancel_pinch() orelse continue;
+        answering.run_in(ui, .of(window), handler, "");
+    }
 }
 
 /// The state says where the pointer is in the whole app, and each window only cares when it is
@@ -158,6 +169,7 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
         },
         .pointer_left => {
             ui.here().hold(false);
+            cancel_pinches(ui);
             if (!is_of_finger) ui.gesture.hold_nothing(ui);
         },
         .reset => {
@@ -176,7 +188,7 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
         .text_written => |piece| ui.keyboard.write_piece(ui, &piece),
         .key_pressed => |press| AppKeyboard.press_in_chord(ui, press, event.time_ns),
         // The first key of a shortcut of two is held while the second one is looked for.
-        .key_repeated => |press| if (ui.chord == null) AppKeyboard.press_key(ui, press, .held),
+        .key_repeated => |press| AppKeyboard.repeat_key(ui, press),
         .scrolled => |distance| wheel(ui, distance, event.state),
         .pinched => |change| if (event.state.pointer) |point| pinch(ui, point, change),
         .pushed => |force| hear_push(ui, force, event.state.pointer),

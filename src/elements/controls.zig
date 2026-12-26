@@ -337,7 +337,7 @@ pub const RadioGroup = struct {
 /// closes it as it was.
 ///
 /// The open list is a `SelectList` of its own, made when it opens and destroyed when it closes, so
-/// an app gives room for as many lists as selects may be open at once. Destroy a select closed.
+/// an app gives room for as many lists as selects may be open at once.
 pub const Select = struct {
     pub const Context = core.Context(Select);
     /// For `chosen`, when nothing is.
@@ -361,6 +361,11 @@ pub const Select = struct {
         width: f32 = 160,
         theme: Theme = .{},
     },
+
+    /// Nobody else knows of the list.
+    pub fn before_destroy(select: *Select, context: *Context) void {
+        select.close(context);
+    }
 
     /// The options belong to the app, so there is nothing to free.
     pub fn deinit(select: *Select) void {

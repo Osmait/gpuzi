@@ -52,6 +52,10 @@ const Page = struct {
         pressed_at: ?[2]f32 = null,
         /// How many entries `trim` leaves.
         kept: u32 = 0,
+        /// Something modal is over the rest.
+        asks: bool = false,
+        /// What has the button of the menu is on its way out.
+        leaves: bool = false,
     },
 
     /// What may be done depends on what was pressed.
@@ -78,10 +82,16 @@ const Page = struct {
 
     pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
         try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.open(.{ .key = 1, .keys = &.{ .is_leaving = page.state.leaves } });
         try builder.leaf(.{ .view = page.state.file.view() });
+        builder.close();
         try builder.leaf(.{ .view = page.state.around.view() });
         try builder.leaf(.{ .style = .{ .height = .{ .points = page.state.lower } } });
         try builder.leaf(.{ .view = page.state.tooltip.view() });
+        if (page.state.asks) try builder.leaf(.{ .key = 2, .keys = &.{
+            .is_modal = true,
+            .takes_focus = true,
+        } });
         builder.close();
     }
 };
@@ -323,6 +333,39 @@ fn count_of(store: *core.Store, comptime T: type) u32 {
         return storage.kind.entities_max - storage.slots.free_count;
     };
     unreachable;
+}
+
+/// Changes the page from outside, as a message from a server does.
+fn change(case: *Case, comptime what: []const u8, is_on: bool) !void {
+    {
+        var lease = case.ui.store.lease(case.page).?;
+        defer lease.release();
+        @field(lease.value.state, what) = is_on;
+        lease.context.notify();
+    }
+    try case.run(&.{}, 40);
+}
+
+test "menus: one that is open closes when a dialog comes, and its button has the focus after it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{ key("tab"), key("enter"), key("down") }, 0);
+    try case.expect(1, .none, 0);
+    try change(&case, "asks", true);
+    try case.expect(0, .none, 0);
+    try change(&case, "asks", false);
+    try case.expect_focus(case.ui.store.read(case.page).?.state.file);
+}
+
+test "menus: one whose button leaves closes, and the next press is of what is there" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{ key("tab"), key("enter") }, 0);
+    try case.expect(1, .none, 0);
+    try change(&case, "leaves", true);
+    try case.expect(0, .none, 0);
+    try case.press(.right, 30, 40);
+    try case.expect(1, .none, 0);
 }
 
 test "menus: what a control opened goes with it" {

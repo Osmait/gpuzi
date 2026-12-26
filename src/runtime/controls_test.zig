@@ -441,6 +441,25 @@ test "controls: a select opens its list with the keyboard, and the arrows move i
     try expect_equal(4, case.page_state().changed);
 }
 
+test "controls: a select that is destroyed with its list open takes the list with it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab, tab, tab, key("enter") });
+    const store = &case.ui.store;
+    const list = select_state(&case).list.?;
+    try std.testing.expect(store.read(list) != null);
+    try std.testing.expect(store.destroy(case.page_state().select));
+    try expect_equal(null, store.read(list));
+    // The only place for one is free again.
+    const nobody: core.HandlerOf(u32) = case.page.on(.chose);
+    const another = try store.create(elements.SelectList, .{
+        .state = .{ .highlighted = 0, .chosen = 0, .pick = nobody },
+        .data = .{ .options = &.{}, .width = 80, .theme = theme },
+    });
+    try std.testing.expect(store.destroy(another));
+}
+
 test "controls: tab closes the list of a select, as it was, and moves the focus" {
     var case: Case = try .init();
     defer case.deinit();

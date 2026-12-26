@@ -24,6 +24,8 @@ pub const AppKeyboard = struct {
     modifiers_told: stdx.Modifiers = .{},
     /// The window with the focus closed, and who holds something has not heard of it yet.
     is_lost: bool = false,
+    /// The second key of a shortcut, while it is held. It did what it had to do.
+    spent: ?platform.Key = null,
 
     /// The first key of a shortcut of two, while the second one is waited for.
     pub const Chord = struct {
@@ -46,6 +48,7 @@ pub const AppKeyboard = struct {
         ui.is_pointer_hidden = false;
         keyboard.written.forget();
         keyboard.is_lost = false;
+        keyboard.spent = null;
         keyboard.held_keys.let_all_go(ui);
         // The first key does nothing, but a letter that somebody wrote is still written.
         if (chord) |some| _ = write(ui, some.window, some.press.text.slice(), .key);
@@ -90,6 +93,7 @@ pub const AppKeyboard = struct {
     /// or takes too long, it does what it does alone (ADR 0109).
     pub fn press_in_chord(ui: *Ui, press: platform.KeyPress, time_ns: u64) void {
         // A modifier alone, which the second key may need.
+        if (ui.keyboard.spent == press.key) ui.keyboard.spent = null;
         const stroke = press.stroke orelse {
             if (press.text.size > 0) end_chord(ui);
             return press_key(ui, press, .first);
@@ -97,6 +101,7 @@ pub const AppKeyboard = struct {
         if (ui.chord) |chord| {
             if (try_shortcuts(ui, ui.store.shortcuts, chord.press.stroke.?, stroke)) {
                 ui.chord = null;
+                ui.keyboard.spent = press.key;
                 return;
             }
             end_chord(ui);
@@ -111,6 +116,13 @@ pub const AppKeyboard = struct {
             .window = ui.at,
             .due_ns = time_ns + Chord.wait_ns,
         };
+    }
+
+    /// The first key of a shortcut of two is held while the second one is looked for, and the
+    /// second one after it ran.
+    pub fn repeat_key(ui: *Ui, press: platform.KeyPress) void {
+        if (ui.chord != null or ui.keyboard.spent == press.key) return;
+        press_key(ui, press, .held);
     }
 
     pub fn end_chord(ui: *Ui) void {

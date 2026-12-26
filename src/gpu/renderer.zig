@@ -412,7 +412,9 @@ pub const Renderer = struct {
                 .resolve_image_layout = .undefined,
                 .load_op = .clear,
                 .store_op = .store,
-                .clear_value = .{ .color = .{ .float_32 = multiplied(background) } },
+                .clear_value = .{ .color = .{
+                    .float_32 = multiplied(shown(renderer, background)),
+                } },
             }},
         });
         const width: f32 = @floatFromInt(extent.width);
@@ -550,6 +552,15 @@ fn submit(
         .signal_semaphore_info_count = semaphore_count,
         .p_signal_semaphore_infos = @ptrCast(&signal),
     }}, fence);
+}
+
+/// No shader paints what is behind everything, so here it becomes what `narrowed` gives for the
+/// rest.
+fn shown(renderer: *const Renderer, color: scene.Color) scene.Color {
+    if (!renderer.narrows) return color;
+    var pixel = [4]u8{ color.red, color.green, color.blue, 255 };
+    scene.color_profile.Profile.show_from(.display_p3, .srgb, &pixel);
+    return .{ .red = pixel[0], .green = pixel[1], .blue = pixel[2], .alpha = color.alpha };
 }
 
 fn multiplied(color: scene.Color) [4]f32 {

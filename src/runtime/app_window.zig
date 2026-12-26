@@ -35,6 +35,8 @@ pub const AppWindow = struct {
     pub const Now = struct {
         /// Drawn since it opened.
         is_shown: bool = false,
+        /// The app took it off the screen, where it still has all that it had.
+        is_away: bool = false,
         /// How the desktop shows it, as it was drawn last.
         state: stdx.WindowState = .{},
         /// Who had the focus when the views that read it were marked for the last time.

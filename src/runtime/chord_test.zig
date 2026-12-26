@@ -16,12 +16,12 @@ fn letter(comptime text: []const u8) platform.Input {
     return input;
 }
 
-const Action = enum { save, comment, close };
+const Action = enum { save, comment, close, print };
 
 /// Counts what each action ran, and keeps what was written.
 const Page = struct {
     state: struct {
-        ran: [3]u32 = @splat(0),
+        ran: [4]u32 = @splat(0),
         written: u32 = 0,
         ran_ns: u64 = 0,
         text: [8]core.Typed = undefined,
@@ -45,7 +45,7 @@ const Page = struct {
         try builder.leaf(.{ .key = 1, .style = .{ .grow = 1 }, .keys = &.{
             .takes_focus = true,
             .on_text = context.on(.write),
-            .answers = context.answers(Action, &.{ .save, .comment, .close }, .act),
+            .answers = context.answers(Action, &.{ .save, .comment, .close, .print }, .act),
         } });
     }
 };
@@ -64,6 +64,8 @@ const Case = struct {
                 .{ "ctrl+k ctrl+s", .save },
                 .{ "g c", .comment },
                 .{ "ctrl+k", .close },
+                .{ "ctrl+k ctrl+p", .close },
+                .{ "ctrl+p", .print },
             }),
         });
         errdefer ui.deinit(allocator);
@@ -98,7 +100,7 @@ const Case = struct {
 
     fn expect(case: *Case, ran: [3]u32, written: u32) !void {
         const state = case.ui.store.read(case.page).?.state;
-        try expect_equal(ran, state.ran);
+        try expect_equal(ran, state.ran[0..3].*);
         try expect_equal(written, state.written);
     }
 };
@@ -317,4 +319,30 @@ test "chords: a letter that waited is written, whatever comes after it" {
             try std.testing.expectEqualStrings(text, typed.slice(&room));
         }
     }
+}
+
+test "chords: holding the second key does not run what it does alone" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const ms = std.time.ns_per_ms;
+    const first = key("ctrl+k").key_pressed;
+    const second = key("ctrl+p").key_pressed;
+    try case.app.run(case.ui.view(), &.{
+        .{ .time_ns = 10 * ms, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 20 * ms, .event = .{ .input = key("tab") } },
+        .{ .time_ns = 30 * ms, .event = .{ .input = .{ .key_released = first.key } } },
+        .{ .time_ns = 100 * ms, .event = .{ .input = .{ .key_pressed = first } } },
+        .{ .time_ns = 150 * ms, .event = .{ .input = .{ .key_released = first.key } } },
+        .{ .time_ns = 200 * ms, .event = .{ .input = .{ .key_pressed = second } } },
+        .{ .time_ns = 700 * ms, .event = .{ .input = .{ .key_repeated = second } } },
+        .{ .time_ns = 740 * ms, .event = .{ .input = .{ .key_repeated = second } } },
+    });
+    try expect_equal([4]u32{ 0, 0, 1, 0 }, case.ui.store.read(case.page).?.state.ran);
+    // Pressed again, it is itself, and holding it goes on.
+    try case.app.run(case.ui.view(), &.{
+        .{ .time_ns = 800 * ms, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 900 * ms, .event = .{ .input = .{ .key_pressed = second } } },
+        .{ .time_ns = 1_400 * ms, .event = .{ .input = .{ .key_repeated = second } } },
+    });
+    try expect_equal([4]u32{ 0, 0, 1, 2 }, case.ui.store.read(case.page).?.state.ran);
 }

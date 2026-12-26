@@ -100,6 +100,11 @@ const Notes = struct {
         }
     }
 
+    /// What a timer of the app finds, and what somebody who does not see the window does.
+    pub fn look(notes: *Notes, context: *Context) void {
+        notes.note(if (context.window_state().is_hidden) "h" else "v");
+    }
+
     pub fn close_asked(notes: *Notes, context: *Context) void {
         notes.note(if (context.is_quit_asked()) "Q" else "c");
         if (notes.state.has_tray and !context.is_quit_asked()) return context.hide_window(.main);
@@ -217,6 +222,38 @@ test "everywhere: an app closes its last window, stays in the tray and opens it 
     try expect(case.app.hidden_windows[0]);
 }
 
+test "everywhere: a window that is put away is not read, and the app knows it at once" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.show_tray();
+    try case.app.run(case.ui.view(), &.{ .{ .time_ns = 1 }, tray(2, .of(.shown)) });
+    const ui = &case.ui;
+    try expect(ui.read(.main) != null);
+    var opener = ui.opener;
+    defer ui.opener = opener;
+    const view = ui.view();
+    // The end of the script put it away, and nothing was drawn since.
+    view.windows.?(view.context, .{
+        .context = &case,
+        .open = &Simple.open,
+        .close = &Simple.close,
+        .control = &Simple.control,
+        .raise = &Simple.raise,
+        .hide = &Simple.hide,
+        .name = &Simple.name,
+    });
+    opener = ui.opener;
+    ui.store.wish_window(.{ .hide = .main });
+    _ = ui.look();
+    try expect_equal(null, ui.read(.main));
+    _ = ui.store.dispatch(case.notes.on(.look));
+    ui.store.wish_window(.{ .raise = .main });
+    _ = ui.look();
+    _ = ui.store.dispatch(case.notes.on(.look));
+    try case.expect_notes("tQhv");
+}
+
 test "everywhere: who asks the app to quit is told apart from who closes its window" {
     var case: Case = undefined;
     try case.init();
@@ -326,6 +363,8 @@ const Simple = struct {
     }
 
     fn close(_: *anyopaque, _: WindowIndex) void {}
+
+    fn hide(_: *anyopaque, _: WindowIndex) void {}
 
     fn control(_: *anyopaque, window: WindowIndex, command: stdx.WindowCommand) void {
         asked = .{ .window = window, .is_minimize = command == .minimize };

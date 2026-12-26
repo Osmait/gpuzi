@@ -1052,6 +1052,7 @@ fn instances(gpa: std.mem.Allocator) !void {
         try case.hear();
         try expect(case.stage.state().links_count == 0, "and this one does not hear them");
     }
+    try instance_that_ends(gpa);
     // Nobody answers, the bus or the first one: the person sees a window anyway.
     for ([_]?u32{ null, 3 }) |answer| {
         var case: Case = undefined;
@@ -1069,6 +1070,23 @@ fn instances(gpa: std.mem.Allocator) !void {
         try std.testing.expectEqualStrings(unknown_method, case.desk.failure_of(serial).?);
         try case.expect_links(1, "notes://one|");
     }
+}
+
+/// The first process ends while the second one calls it, which has its name from then on.
+fn instance_that_ends(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    case.desk.name_answer = 3;
+    case.desk.first_ends = true;
+    try expect(!try give(&case, &.{"notes://two"}), "nobody has them");
+    try case.hear();
+    try case.expect_links(1, "notes://two|");
+    const third = case.desk.start_again("/org/example/Asker", &.{"notes://three"}, "");
+    try case.hear();
+    try case.hear();
+    try std.testing.expectEqualStrings("", case.desk.failure_of(third).?);
+    try case.expect_links(2, "notes://three|");
 }
 
 fn first_instance(gpa: std.mem.Allocator) !void {

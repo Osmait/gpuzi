@@ -4,6 +4,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const scene = @import("scene");
+const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Moment = platform.Moment;
 const TreeOptions = @import("reading_text.zig").TreeOptions;
@@ -45,7 +46,8 @@ pub const Person = struct {
     /// Each run is a window of its own, which has the focus only after `focus_gained`. Each input
     /// has a few empty moments after it: in one of them the app draws what changed.
     pub fn does(person: *Person, inputs: []const platform.Input) !void {
-        var moments: [256]Moment = undefined;
+        const moments = try person.gpa.alloc(Moment, 5 * (inputs.len + 1));
+        defer person.gpa.free(moments);
         var count: u32 = 0;
         for (0..inputs.len + 1) |index| {
             // With an empty one the app learns what time it is, before any timer.
@@ -113,8 +115,9 @@ pub const Person = struct {
     }
 
     pub fn writes(person: *Person, text: []const u8) !void {
-        for (text) |letter| try person.does(&.{
-            .{ .key_pressed = .{ .key = .any, .text = platform.KeyText.of(&.{letter}).? } },
+        var letters: stdx.Letters = .{ .bytes = text };
+        while (letters.next()) |letter| try person.does(&.{
+            .{ .key_pressed = .{ .key = .any, .text = platform.KeyText.of(letter.bytes).? } },
             .{ .key_released = .any },
         });
     }

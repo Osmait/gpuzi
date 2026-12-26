@@ -53,6 +53,8 @@ pub const Desk = struct {
     name_answer: ?u32 = 1,
     /// Whether the first process of the app answers the one that started later.
     first_answers: bool = true,
+    /// The first process ends before it hears the other one, and then its name is free.
+    first_ends: bool = false,
     line: [512]u8 = undefined,
     line_size: u32 = 0,
 
@@ -408,6 +410,10 @@ pub const Desk = struct {
             const key = try pair.string();
             var held = try pair.open(.variant);
             try desk.note(" {s}={s}", .{ key, try held.string() });
+        }
+        if (desk.first_ends) {
+            desk.name_answer = 1;
+            return desk.refuse_with(head.serial, "org.freedesktop.DBus.Error.NoReply");
         }
         if (!desk.first_answers) return;
         var draft = desk.answer(head.serial, "");

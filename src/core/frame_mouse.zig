@@ -141,6 +141,18 @@ pub fn pinch(frame: *Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Han
     return handler.with(.of(frame.bounds_of(node), x, y, what, scale));
 }
 
+/// Who heard two fingers begin, when nobody will say how they went on. It is told in the middle of
+/// its element, because the pointer is nowhere.
+pub fn cancel_pinch(frame: *Frame) ?Handler {
+    const id = frame.pinching orelse return null;
+    frame.pinching = null;
+    const node = frame.node_of(id) orelse return null;
+    const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return null;
+    const box = frame.bounds_of(node);
+    const x = box.x + box.width / 2;
+    return handler.with(.of(box, x, box.y + box.height / 2, .cancel, 1));
+}
+
 fn pinched_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
     var around = outwards(frame, x, y);
     while (around.next()) |found| if (found.keys.on_pinch != null) return found.id;

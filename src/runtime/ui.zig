@@ -90,6 +90,8 @@ pub const Ui = struct {
     aimed_window: WindowIndex = .main,
     /// That window closed, and who is aimed at has to hear that nothing is over it.
     is_aim_lost: bool = false,
+    /// A window closed in the middle of a pinch, and who hears it has not heard of the end.
+    is_pinch_lost: bool = false,
     /// From where somebody asked for what was copied. The answer comes later.
     pasted_in: WindowIndex = .main,
     /// The windows that closed since the pointer was in them. Nobody says that it left those.
@@ -351,6 +353,7 @@ pub const Ui = struct {
         ui.window_at(window).lose_picture();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
+        if (ui.window_at(window).frame.pinching != null) ui.is_pinch_lost = true;
         if (ui.pasted_in == window) ui.pasted_in = .main;
         ui.desktop.forget_window(window);
         if (ui.reader) |*reader| reader.forget_window(window);
@@ -455,6 +458,7 @@ pub const Ui = struct {
             .closed = &closed,
             .asks_to_close = &asks_to_close,
             .asks_to_quit = &asks_to_quit,
+            .hears_close = &hears_close,
             .painted = &hear_painted,
             .windows = &take_opener,
             .speak = &speak,
@@ -525,7 +529,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (window.index() >= ui.windows.len) return null;
         const seen = ui.window_at(window);
-        if (!seen.now.is_shown) return null;
+        if (!seen.now.is_shown or seen.now.is_away) return null;
         const frame = &seen.frame;
         if (frame.root == null or frame.tree.root == layout.none) return null;
         const reading = ui.read(window) orelse laid_out: {
@@ -625,10 +629,10 @@ pub const Ui = struct {
             },
             .hide => |window| ui.put_away(window),
             .paint => |asked| ui.ask_picture(asked.window, asked.handler),
-            .raise => |window| if (ui.opener) |opener| {
+            .raise => |window| {
                 const desktop = if (ui.sources.desktop) |*some| some else null;
                 const word = if (desktop) |some| some.take_token() else null;
-                opener.raise(opener.context, window, word orelse "");
+                ui.raise(window, word orelse "");
             },
             .command => |command| ui.control(command.window orelse ui.at, command.what),
         };
@@ -637,8 +641,29 @@ pub const Ui = struct {
     /// Where it cannot be done, the person still finds the window in the desktop.
     fn put_away(ui: *Ui, window: WindowIndex) void {
         const opener = ui.opener orelse return;
-        if (opener.hide) |hide| return hide(opener.context, window);
+        if (opener.hide) |hide| {
+            hide(opener.context, window);
+            return ui.note_away(window, true);
+        }
         ui.control(window, .minimize);
+    }
+
+    /// Back to the screen and to the front, with the word that the desktop gave for it.
+    pub fn raise(ui: *Ui, window: WindowIndex, word: [:0]const u8) void {
+        const opener = ui.opener orelse return;
+        opener.raise(opener.context, window, word);
+        ui.note_away(window, false);
+    }
+
+    /// A window is not drawn while it is away, so nothing else would say it.
+    fn note_away(ui: *Ui, window: WindowIndex, is_away: bool) void {
+        const now = &ui.window_at(window).now;
+        if (now.is_away == is_away) return;
+        now.is_away = is_away;
+        now.state.is_hidden = is_away;
+        if (ui.at == window) ui.store.window_state = now.state;
+        ui.store.wake_window_readers();
+        ui.is_news();
     }
 
     /// One that the app wants hidden from the start never comes to the screen. The rest of what it
@@ -706,6 +731,11 @@ pub const Ui = struct {
         // Whoever would decide may be gone.
         if (ui.store.dispatch(handler) != .ran) return null;
         return ui.look();
+    }
+
+    fn hears_close(context: *anyopaque) bool {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return !ui.is_stopped() and ui.window_at(.main).on_close != null;
     }
 
     fn closed(context: *anyopaque, window: WindowIndex) Reaction {
@@ -800,6 +830,8 @@ pub const Ui = struct {
         });
         ui.store.wake_moving();
         var state = drawn.geometry.state;
+        // The desktop may have brought it back by itself.
+        if (!state.is_hidden) window.now.is_away = false;
         state.is_active = ui.active == drawn.window;
         state.size = .{ frame.window.width, frame.window.height };
         if (!std.meta.eql(window.now.state, state)) {
@@ -1092,6 +1124,7 @@ pub const Ui = struct {
     /// is about to change. It lasts until that frame.
     pub fn read(ui: *Ui, window: WindowIndex) ?core.Reading {
         ui.take_marks();
+        if (ui.window_at(window).now.is_away) return null;
         return ui.window_at(window).read(&ui.store);
     }
 
@@ -1223,6 +1256,12 @@ pub const Ui = struct {
             .lost, .replaced => frame.discard(number),
         };
         assert(is_known);
+        if (outcome == .taken) {
+            const cut_off = frame.cut_off;
+            for (cut_off.handlers[0..cut_off.count]) |handler| {
+                answering.run_in(ui, window, handler, "");
+            }
+        }
         // The focus may be somewhere else now.
         return ui.look();
     }
@@ -1285,6 +1324,7 @@ pub const Ui = struct {
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
         if (ui.is_aim_lost or ui.keyboard.is_lost or ui.gesture.is_lost) return true;
+        if (ui.is_pinch_lost) return true;
         for (ui.windows) |*some| {
             if (some.is_unheard or some.is_picture_lost) return true;
         }
@@ -1300,6 +1340,7 @@ pub const Ui = struct {
             ui.gesture.hold_nothing(ui);
         }
         ui_input.lose_aim(ui);
+        if (ui.is_pinch_lost) ui_input.cancel_pinches(ui);
         for (ui.windows, 0..) |*some, window| {
             if (some.is_picture_lost) ui.tell_painted(.of(window), .{}, "");
             if (!some.is_unheard) continue;

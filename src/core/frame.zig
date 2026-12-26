@@ -110,6 +110,8 @@ pub const Float = struct {
     box: scene.Rect,
     first: u32,
     on_outside: ?Handler,
+    /// The closest element with a key around it, in the list of the same frame, or `none`.
+    stop: u32,
     /// Whether the pointer has something to do in it. If not, a popup that shows it lets the
     /// pointer through.
     takes_input: bool,
@@ -117,6 +119,11 @@ pub const Float = struct {
     fn has(float: *const Float, x: f32, y: f32) bool {
         const box = float.box;
         return x >= box.x and x < box.x + box.width and y >= box.y and y < box.y + box.height;
+    }
+
+    /// Whether what floats it is leaving, or out of what is modal, so nothing comes to it.
+    fn is_cut_off(float: *const Float, shot: *const Shot) bool {
+        return if (float.stop == none) shot.modal != none else shot.stops[float.stop].is_behind;
     }
 };
 
@@ -344,6 +351,8 @@ pub const Frame = struct {
     hover_told: ?HoverTold = null,
     /// Who heard two fingers begin, until they end.
     pinching: ?ElementId = null,
+    /// Who has to be told that what it floats is not reached any more, after the last `present`.
+    cut_off: Outside = .{},
     /// Who knows that the pointer is inside, from the inside out.
     insides: [insides_max]Inside = undefined,
     insides_count: u32 = 0,
@@ -985,6 +994,7 @@ pub const Frame = struct {
     pub fn present(frame: *Frame, number: Number) bool {
         const shown = frame.find_shot(number) orelse return false;
         if (shown.state == .presented) return false;
+        frame.cut_off = cut_off_since(shown, frame.presented());
         for (&frame.shots) |*shot| {
             if (shot.number < number) shot.state = .free;
         }
@@ -997,6 +1007,23 @@ pub const Frame = struct {
         // Something else may have come under a mouse that is still.
         frame.settle_hover();
         return true;
+    }
+
+    /// Who floats something that a dialog now covers, or that is leaving, and is told as of a press
+    /// outside. Not those that were so already.
+    fn cut_off_since(shown: *const Shot, before: ?*const Shot) Outside {
+        var outside: Outside = .{};
+        for (shown.floats[0..shown.float_count]) |*float| {
+            const handler = float.on_outside orelse continue;
+            if (!float.is_cut_off(shown)) continue;
+            const was = if (before) |shot| for (shot.floats[0..shot.float_count]) |*old| {
+                if (std.meta.eql(old.on_outside, float.on_outside)) break old.is_cut_off(shot);
+            } else false else false;
+            if (was) continue;
+            outside.handlers[outside.count] = handler;
+            outside.count += 1;
+        }
+        return outside;
     }
 
     /// The frame will never be shown, for example because the window has another size. If it was
@@ -1147,6 +1174,7 @@ pub const Frame = struct {
                 .box = box,
                 .first = paint.moved(view.place.primitive_first, frame.shift_around(slot)),
                 .on_outside = tree.nodes.items(.on_click)[view.mount],
+                .stop = paint.index_of(tree, view.place.keyed),
                 .takes_input = frame.takes_input(slot),
             };
         }
@@ -1199,7 +1227,6 @@ pub const Frame = struct {
     /// Its window closed. What it has stays, for when it opens again.
     pub fn leave(frame: *Frame) void {
         frame.end_composition();
-        frame.pinching = null;
         frame.hold(false);
         frame.hover(null);
     }
@@ -1471,6 +1498,7 @@ pub const Frame = struct {
     pub const drag_out_at = mouse.drag_out_at;
     pub const moves_window = mouse.moves_window;
     pub const press = mouse.press;
+    pub const cancel_pinch = mouse.cancel_pinch;
     pub const pinch = mouse.pinch;
     pub const pushed_at = mouse.pushed_at;
     pub const push = mouse.push;

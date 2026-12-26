@@ -7,7 +7,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 
 const side = 8;
-const size: gpu.Size = .{ .width = 3 * side, .height = side };
+const size: gpu.Size = .{ .width = 4 * side, .height = side };
 const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
 /// Some of sRGB, and how each one is written in the numbers of Display P3.
 const known = [_][2][3]u8{
@@ -27,7 +27,8 @@ pub fn check(arena: std.mem.Allocator, device: *const gpu.Device) !void {
 
 const Given = struct { color: [3]u8, video: [3]u8 };
 
-/// A box, a video, and half of a box over black, all of which look the same or half as much.
+/// A box, a video, half of a box over black, and nothing, where the color of the window is seen.
+/// All of them look the same, or half as much.
 fn check_one(
     arena: std.mem.Allocator,
     device: *const gpu.Device,
@@ -68,14 +69,15 @@ fn check_one(
         .size = .{ side, side },
         .is_wide = true,
     }, .everywhere);
+    try content.add_rectangle(.{ .bounds = column(2), .color = black });
     try content.add_rectangle(.{ .bounds = column(2), .color = color.faded(0.5) });
     const slot = offscreen.start();
     offscreen.glyphs.videos = &videos;
     offscreen.glyphs.videos_named = gpu.video_bit(0);
     try offscreen.glyphs.check_drawn(content.items());
-    try offscreen.submit(slot, black, content.items());
+    try offscreen.submit(slot, color, content.items());
     const pixels = try offscreen.wait(slot);
-    for (0..3) |index| {
+    for (0..4) |index| {
         const at = (side / 2 * size.width + index * side + side / 2) * 4;
         for (pixels[at..][0..3], expected) |shown, whole| {
             const wanted: i32 = if (index == 2) (@as(i32, whole) + 1) >> 1 else whole;

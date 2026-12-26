@@ -598,7 +598,8 @@ pub const Reader = struct {
             },
             .screen => .{ .screen = .{
                 .what = try reader.option(stdx.ScreenNews.What),
-                .video = try reader.int(u8),
+                .video = std.math.cast(stdx.VideoIndex, try reader.int(u8)) orelse
+                    return error.Broken,
                 .width = try reader.int(u16),
                 .height = try reader.int(u16),
             } },

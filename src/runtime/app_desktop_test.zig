@@ -42,7 +42,9 @@ const Page = struct {
         page.hear(context);
     }
 
-    pub fn hear_screen(page: *Page, context: *Context, _: stdx.ScreenNews) void {
+    pub fn hear_screen(page: *Page, context: *Context, news: stdx.ScreenNews) void {
+        // What the news says can be used as it comes.
+        if (news.what != .ended) context.stop_screen(news.video);
         page.hear(context);
     }
 

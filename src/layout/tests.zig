@@ -442,3 +442,28 @@ test "layout: what the engine keeps of each box has a known size" {
         6 * @sizeOf(u32);
     try expectEqual(112, kept);
 }
+
+test "layout: letters inside of a column that wraps are looked for at the first width" {
+    var sample: Sample(6) = .{};
+    const root = sample.add(none, .{});
+    const row = sample.add(root, .{ .direction = .row, .align_items = .baseline });
+    const column = sample.add(row, .{ .wrap = true });
+    const card = sample.add(column, .{});
+    const size: Size = .{ .width = 10, .height = 10 };
+    _ = sample.add(card, .{ .aspect = 0.5, .content = size });
+    var style: Style = .{ .width = .{ .points = 70 }, .content = size };
+    const other = sample.add(column, style);
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    const available: Size = .{ .width = 200, .height = 200 };
+    engine.compute(sample.tree(), root, available);
+    for ([_]f32{ 5, 10, 5 }) |height| {
+        style.content.height = height;
+        restyle(&engine, &sample, other, style);
+        engine.compute(sample.tree(), root, available);
+        var fresh: Engine = try .init(allocator, sample.parent.len);
+        defer fresh.deinit(allocator);
+        fresh.compute(sample.tree(), root, available);
+        for (engine.rects, fresh.rects) |kept, new| try expectEqual(new, kept);
+    }
+}

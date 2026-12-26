@@ -995,8 +995,12 @@ test "ui: an app with something to say about it closes its windows itself" {
     const counter = try ui.store.create(Counter, .{});
     ui.show(first);
     ui.show_in(.of(1), other);
-    ui.hear_close(.main, first.on(.decide));
+    // Only the first window may keep the session of the person from ending.
+    const view = ui.view();
     ui.hear_close(.of(1), other.on(.decide));
+    try std.testing.expect(!view.hears_close.?(view.context));
+    ui.hear_close(.main, first.on(.decide));
+    try std.testing.expect(view.hears_close.?(view.context));
     ui.hear_closed(.of(1), counter.on(.tick));
     _ = try ui.store.timers.every(counter.on(.tick), 100);
     // The first time each one says no.

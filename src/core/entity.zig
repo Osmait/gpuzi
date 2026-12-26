@@ -265,9 +265,10 @@ pub fn Context(comptime T: type) type {
         }
 
         /// The answer of who heard `Ui.hear_close` and does not close, such as when the person
-        /// says no to an app that asks whether to save. The end of the session of a Mac, or the
-        /// Quit of its Dock, waits for the first window, and hears here that it was cancelled. An
-        /// app that is still asking says nothing yet. On Linux nobody waits, and it does nothing.
+        /// says no to an app that asks whether to save. The end of the session of a Mac or of
+        /// Windows, or the Quit of the Dock, waits for the first window, and hears here that it was
+        /// cancelled. An app that is still asking says nothing yet. On Linux nobody waits, and it
+        /// does nothing.
         pub fn keep_window(context: *Self, window: WindowIndex) void {
             context.inner.wish_window(.{ .keep = window });
         }
@@ -275,8 +276,8 @@ pub fn Context(comptime T: type) type {
         /// Whether who asks wants all of the app to end, and not only its first window closed. Only
         /// for who hears `Ui.hear_close`, while it runs. An app that goes on without a window ends
         /// then, or its person could never end their session. On a Mac it is the Quit of the Dock
-        /// and of the menus, and the end of the session. On Linux nobody says it, and there the
-        /// app offers a way to end, such as in the menu of its tray.
+        /// and of the menus, and the end of the session, which Windows says too. On Linux nobody
+        /// says it, and there the app offers a way to end, such as in the menu of its tray.
         pub fn is_quit_asked(context: *const Self) bool {
             return context.inner.is_quit_asked;
         }

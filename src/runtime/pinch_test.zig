@@ -141,6 +141,25 @@ test "pinch: who hears it begin hears all of it, also when it is not under the p
     try expect_equal(3, state.around);
 }
 
+test "pinch: who hears it begin hears that nothing else comes, whatever happens to the window" {
+    var seen_caps = false;
+    const begin: platform.Input = .{ .pinched = .{ .what = .begin } };
+    const step: platform.Input = .{ .pinched = .{ .what = .change, .scale = 2 } };
+    const end: platform.Input = .{ .pinched = .{ .what = .end } };
+    const enter: platform.Input = .{ .pointer_entered = .{ .x = 25, .y = 25 } };
+    for ([_][]const platform.Input{
+        &.{ enter, begin, step, .pointer_left, end },
+        &.{ enter, begin, step, .{ .reset = .{} } },
+        &.{ enter, begin, step, .pointer_left, end, enter, step },
+    }) |inputs| {
+        const state = try run(inputs, &seen_caps);
+        try expect_equal(3, state.steps);
+        try expect_equal(2, state.zoom);
+        try expect_equal(.cancel, state.last.?.what);
+        try std.testing.expectApproxEqAbs(0.5, state.last.?.fraction_x(), 0.001);
+    }
+}
+
 test "keys: an app hears which modifiers are held, and that none is without the focus" {
     var seen_caps = false;
     const held = try run(&.{
