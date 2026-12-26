@@ -42,6 +42,8 @@ const Busy = struct {
     turn: *const fn (*anyopaque) anyerror!void,
 };
 
+const Closing = struct { context: *anyopaque, hears: *const fn (*anyopaque) bool };
+
 const Screen = struct { handle: win32.Handle, area: win32.Rect };
 
 pub const WinWindow = struct {
@@ -57,8 +59,11 @@ pub const WinWindow = struct {
     around: Surroundings = .{},
     shape: stdx.PointerShape = .default,
     busy: ?Busy = null,
+    closing: ?Closing = null,
     is_waiting: bool = false,
     is_turning: bool = false,
+    /// The session waits for what the person says to the app.
+    is_end_asked: bool = false,
     /// What of ctrl, shift, alt and super the app knows.
     told_held: stdx.Modifiers = .{},
     told_caps_lock: bool = false,
@@ -178,6 +183,49 @@ pub const WinWindow = struct {
         turn: *const fn (*anyopaque) anyerror!void,
     ) void {
         window.busy = .{ .context = context, .turn = turn };
+    }
+
+    /// Whether the app hears that it closes, which the end of the session has to know at once.
+    pub fn ask_before_end(
+        window: *WinWindow,
+        context: *anyopaque,
+        hears: *const fn (*anyopaque) bool,
+    ) void {
+        window.closing = .{ .context = context, .hears = hears };
+    }
+
+    /// The person ends the session, and each window is asked. An app that hears its closing says
+    /// no, and Windows shows it to the person with the reason. The app is told once.
+    pub fn lets_end(window: *WinWindow) bool {
+        const closing = window.closing orelse return true;
+        if (!closing.hears(closing.context)) return true;
+        if (window.is_end_asked) return false;
+        window.is_end_asked = true;
+        var room: [64]u16 = undefined;
+        const reason = win32.wide("The app has something to ask first.", &room);
+        _ = win32.ShutdownBlockReasonCreate(window.surfaces[0].?.handle, reason);
+        window.queue.push(now_ns(), .quit_requested);
+        return false;
+    }
+
+    /// What came of it. The system does not wait after this returns, so the app ends here.
+    pub fn end_session(window: *WinWindow, ends: bool) void {
+        window.forget_end();
+        if (!ends) return;
+        window.queue.push(now_ns(), .quit_requested);
+        window.turn_now();
+    }
+
+    /// The app heard that somebody wants it closed, and stays. The next one asks again.
+    pub fn keep_window(window: *WinWindow, which: WindowIndex) void {
+        if (which == .main) window.forget_end();
+    }
+
+    fn forget_end(window: *WinWindow) void {
+        if (!window.is_end_asked) return;
+        window.is_end_asked = false;
+        const surface = &(window.surfaces[0] orelse return);
+        _ = win32.ShutdownBlockReasonDestroy(surface.handle);
     }
 
     /// Returns once something arrives from anywhere, or when the patience ends.
@@ -301,13 +349,12 @@ pub const WinWindow = struct {
     pub fn tell_writing(window: *WinWindow, writing: ?Writing) void {
         const before = window.writing;
         window.writing = writing;
-        if (std.meta.eql(before, writing)) return;
         const which = window.queue.state.focus_window;
         const surface = &(window.surfaces[which.index()] orelse return);
-        const as_usual = 0x10;
         const can_write = if (writing) |some| !some.is_private else false;
-        _ = win32.ImmAssociateContextEx(surface.handle, null, if (can_write) as_usual else 0);
-        if (!can_write) return;
+        // Each window has its own, whatever the last one said.
+        surface.let_write(can_write);
+        if (!can_write or std.meta.eql(before, writing)) return;
         const context = win32.ImmGetContext(surface.handle) orelse return;
         defer _ = win32.ImmReleaseContext(surface.handle, context);
         const place = writing.?.place;

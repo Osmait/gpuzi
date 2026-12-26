@@ -385,6 +385,9 @@ pub const App = struct {
         if (comptime @hasDecl(platform.Window, "while_busy")) {
             app.window.while_busy(app, &turn_while_busy);
         }
+        if (comptime @hasDecl(platform.Window, "ask_before_end")) {
+            app.window.ask_before_end(app, &hears_close);
+        }
         app.loop.run(view.*) catch |failure| return app_errors.of_run(failure);
     }
 
@@ -392,6 +395,12 @@ pub const App = struct {
     fn turn_while_busy(context: *anyopaque) anyerror!void {
         const app: *App = @ptrCast(@alignCast(context));
         if (!app.loop.closing) try app.loop.after_wait(app.view);
+    }
+
+    fn hears_close(context: *anyopaque) bool {
+        const app: *const App = @ptrCast(@alignCast(context));
+        const hears = app.view.hears_close orelse return false;
+        return hears(app.view.context);
     }
 
     /// Its surface, and a target with the room that was reserved for it.

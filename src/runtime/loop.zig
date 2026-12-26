@@ -121,6 +121,8 @@ pub const View = struct {
     /// The same when who asks wants all of the app to end. Null for what `asks_to_close` says of
     /// the first window.
     asks_to_quit: ?*const fn (*anyopaque) ?Reaction = null,
+    /// Whether somebody would answer to that now, for a system that has to know it at once.
+    hears_close: ?*const fn (*anyopaque) bool = null,
     /// Told when an app starts to run with it, and when that ends.
     runs: ?*const fn (*anyopaque, is_running: bool) void = null,
     /// Whether an app runs with it now. Then it cannot be painted into an image too, which would

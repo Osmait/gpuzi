@@ -35,6 +35,8 @@ const keeps_focus = 0x10;
 const frame_changed = 0x20;
 /// While the person pulls from an edge, the app has its turns with this one.
 const timer_of_turns = 1;
+/// Of the app to itself: the menu of the window, at the point that it brings.
+const menu_asked = message.of_app;
 const between_turns_ms = 8;
 /// One step of most wheels, and how far it goes in units of the app.
 const wheel_step = 120;
@@ -67,6 +69,8 @@ pub const Surface = struct {
     is_away: bool = false,
     /// Of what an input method wrote, whose letters may come in halves.
     written: keys.Letters = .{},
+    /// Whether the input method writes in it. Without it the letters are only keys.
+    can_write: bool = true,
     /// When the screen may take another frame.
     frames: FrameClock = .{},
     /// Whether its first frame was asked for again.
@@ -117,12 +121,28 @@ pub const Surface = struct {
         const name = std.fmt.bufPrint(&surface.name, "{x}", .{@intFromPtr(surface.handle)}) catch
             unreachable;
         surface.name_size = @intCast(name.len);
+        surface.let_write(false);
+        if (!options.takes_input) surface.show_whole();
         // The screen that it opened in may have another scale.
         if (surface.scale() != scale_120) surface.resize(options.size);
         if (options.display) |display| surface.move_to(display);
         const shown = 5;
         _ = win32.ShowWindow(surface.handle, shown);
         surface.tell_geometry();
+    }
+
+    /// A window that no press reaches is not seen until somebody says how solid it is.
+    fn show_whole(surface: *const Surface) void {
+        const by_alpha = 0x02;
+        _ = win32.SetLayeredWindowAttributes(surface.handle, 0, 255, by_alpha);
+    }
+
+    /// A window opens with the input method on, as the system makes all of them.
+    pub fn let_write(surface: *Surface, can_write: bool) void {
+        if (surface.can_write == can_write) return;
+        surface.can_write = can_write;
+        const as_usual = 0x10;
+        _ = win32.ImmAssociateContextEx(surface.handle, null, if (can_write) as_usual else 0);
     }
 
     pub fn deinit(surface: *Surface) void {
@@ -276,6 +296,7 @@ pub const Surface = struct {
                 const before = surface.long(long_style_extra);
                 const now = if (takes) before & ~none else before | none;
                 _ = win32.SetWindowLongPtrW(window, long_style_extra, now);
+                if (!takes) surface.show_whole();
             },
             .icon => |icon| surface.show_icon(icon),
             .display => |display| surface.move_to(display),
@@ -285,7 +306,11 @@ pub const Surface = struct {
             .close => surface.push(.close_requested),
             .move => surface.pull(2),
             .pull => |edge| surface.pull(place_of(edge)),
-            .show_menu => |at| surface.show_menu(at),
+            .show_menu => |at| {
+                // As `pull`: it does not return while the menu is open.
+                const place_said = surface.pixels_of(at);
+                _ = win32.PostMessageW(window, menu_asked, 0, both_of(place_said));
+            },
             .ask_attention => _ = win32.FlashWindowEx(&.{
                 .window = window,
                 // All of it, until the person comes.
@@ -317,17 +342,17 @@ pub const Surface = struct {
         _ = win32.PostMessageW(surface.handle, press_in_frame, where, 0);
     }
 
-    fn show_menu(surface: *Surface, at: [2]i32) void {
+    /// At this point of what the app draws, in pixels.
+    fn show_menu(surface: *Surface, at: win32.Point) void {
         const menu = win32.GetSystemMenu(surface.handle, 0) orelse return;
-        var rect: win32.Rect = .{};
-        _ = win32.GetWindowRect(surface.handle, &rect);
-        const pixels = surface.pixels_of(at);
+        var place_now = at;
+        _ = win32.ClientToScreen(surface.handle, &place_now);
         const says_what = 0x0100;
         const chosen = win32.TrackPopupMenu(
             menu,
             says_what,
-            rect.left + pixels.x,
-            rect.top + pixels.y,
+            place_now.x,
+            place_now.y,
             0,
             surface.handle,
             null,
@@ -409,11 +434,8 @@ pub const Surface = struct {
     fn hear_one(surface: *Surface, kind: u32, wide: usize, long_: isize) ?isize {
         switch (kind) {
             message.close => surface.push(.close_requested),
-            // The session ends, and Windows waits for the answer. The app hears it all the same.
-            message.query_end => {
-                surface.owner.queue.push(now_ns(), .quit_requested);
-                return 1;
-            },
+            message.query_end => return @intFromBool(surface.owner.lets_end()),
+            message.end_session => surface.owner.end_session(wide != 0),
             message.erase => return 1,
             message.paint => {
                 _ = win32.ValidateRect(surface.handle, null);
@@ -435,10 +457,13 @@ pub const Surface = struct {
                 surface.place(box, 0);
                 surface.tell_geometry();
             },
-            message.enter_size_move => {
+            menu_asked => surface.show_menu(point_in(long_)),
+            message.enter_size_move, message.enter_menu => {
                 _ = win32.SetTimer(surface.handle, timer_of_turns, between_turns_ms, null);
             },
-            message.exit_size_move => _ = win32.KillTimer(surface.handle, timer_of_turns),
+            message.exit_size_move, message.exit_menu => {
+                _ = win32.KillTimer(surface.handle, timer_of_turns);
+            },
             message.timer => surface.owner.turn_now(),
             message.display_change => {
                 surface.owner.learn_screens();
@@ -518,12 +543,12 @@ pub const Surface = struct {
         return 0;
     }
 
-    fn press(surface: *Surface, kind: u32, virtual: usize, said: keys.Place) void {
+    pub fn press(surface: *Surface, kind: u32, virtual: usize, said: keys.Place) void {
         const owner = surface.owner;
         owner.tell_held(false);
         const of_input_method = 0xe5;
         if (virtual == of_input_method) return;
-        const text = surface.take_text(kind);
+        const text = surface.take_text(kind, virtual);
         const key = keys.key_of(said) orelse return surface.write(text.slice());
         const held = owner.held();
         const alone = letter_of(virtual, said, false);
@@ -545,12 +570,17 @@ pub const Surface = struct {
     }
 
     /// What `TranslateMessage` made of the key that is being heard, which waits right behind it.
-    fn take_text(surface: *Surface, kind: u32) keys.Letters {
+    fn take_text(surface: *Surface, kind: u32, virtual: usize) keys.Letters {
         const first: u32 = if (kind == message.system_key_down)
             message.system_character
         else
             message.character;
-        var letters: keys.Letters = .{};
+        const space = 0x20;
+        // The system opens the menu of the window with what it writes.
+        if (kind == message.system_key_down and virtual == space) return .{};
+        // A program that writes for the person gives a far letter as two keys, with half in each.
+        var letters: keys.Letters = .{ .first_half = surface.written.first_half };
+        defer surface.written.first_half = letters.first_half;
         var said: win32.Message = undefined;
         const take = 1;
         while (win32.PeekMessageW(&said, surface.handle, first, first + 1, take) != 0) {
@@ -597,11 +627,12 @@ pub const Surface = struct {
     }
 
     fn point_of(surface: *const Surface, long_: isize) Point {
-        const both: u32 = @truncate(@as(usize, @bitCast(long_)));
-        const x: i16 = @bitCast(@as(u16, @truncate(both)));
-        const y: i16 = @bitCast(@as(u16, @truncate(both >> 16)));
+        const at = point_in(long_);
         const unit = @as(f32, @floatFromInt(surface.scale())) / 120;
-        return .{ .x = @as(f32, @floatFromInt(x)) / unit, .y = @as(f32, @floatFromInt(y)) / unit };
+        return .{
+            .x = @as(f32, @floatFromInt(at.x)) / unit,
+            .y = @as(f32, @floatFromInt(at.y)) / unit,
+        };
     }
 
     fn limit(surface: *Surface, long_: isize) ?isize {
@@ -631,6 +662,20 @@ pub const Surface = struct {
         return 0;
     }
 };
+
+/// The two halves of what a message brings.
+fn point_in(long: isize) win32.Point {
+    const both: u32 = @truncate(@as(usize, @bitCast(long)));
+    const x: i16 = @bitCast(@as(u16, @truncate(both)));
+    const y: i16 = @bitCast(@as(u16, @truncate(both >> 16)));
+    return .{ .x = x, .y = y };
+}
+
+fn both_of(at: win32.Point) isize {
+    const x: u16 = @bitCast(std.math.lossyCast(i16, at.x));
+    const y: u16 = @bitCast(std.math.lossyCast(i16, at.y));
+    return @as(isize, y) << 16 | x;
+}
 
 /// In 120ths, from the points that an inch has.
 pub fn scale_of(dpi: u32) u32 {
@@ -713,6 +758,15 @@ fn make_icon(picture: stdx.WindowIcon.Pixels) win32.Handle {
     const mask = win32.CreateBitmap(side, side, 1, 1, null);
     defer _ = win32.DeleteObject(mask);
     return win32.CreateIconIndirect(&.{ .mask = mask, .color = color });
+}
+
+test "windows surface: a point goes in a message and comes back" {
+    for ([_][2]i32{ .{ 0, 0 }, .{ -3, 700 }, .{ 900, -1 } }) |place| {
+        const at: win32.Point = .{ .x = place[0], .y = place[1] };
+        try std.testing.expectEqual(at, point_in(both_of(at)));
+    }
+    const far = point_in(both_of(.{ .x = 100_000, .y = -100_000 }));
+    try std.testing.expectEqual(win32.Point{ .x = 32_767, .y = -32_768 }, far);
 }
 
 test "windows surface: scales, wheels and extra buttons" {

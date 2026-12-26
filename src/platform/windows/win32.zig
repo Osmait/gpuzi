@@ -96,6 +96,7 @@ pub const message = struct {
     pub const paint = 0x000f;
     pub const close = 0x0010;
     pub const query_end = 0x0011;
+    pub const end_session = 0x0016;
     pub const erase = 0x0014;
     pub const show = 0x0018;
     pub const set_cursor = 0x0020;
@@ -124,11 +125,15 @@ pub const message = struct {
     pub const extra_up = 0x020c;
     pub const wheel_sideways = 0x020e;
     pub const capture_changed = 0x0215;
+    pub const enter_menu = 0x0211;
+    pub const exit_menu = 0x0212;
     pub const enter_size_move = 0x0231;
     pub const exit_size_move = 0x0232;
     pub const mouse_leave = 0x02a3;
     pub const dpi_changed = 0x02e0;
     pub const input_language = 0x0051;
+    /// The first one that is of each program.
+    pub const of_app = 0x8000;
 };
 
 pub const style = struct {
@@ -165,6 +170,9 @@ pub extern "user32" fn CreateWindowExW(
 pub extern "user32" fn DestroyWindow(Window) callconv(.winapi) i32;
 pub extern "user32" fn DefWindowProcW(Window, u32, usize, isize) callconv(.winapi) Result;
 pub extern "user32" fn ShowWindow(Window, i32) callconv(.winapi) i32;
+pub extern "user32" fn SetLayeredWindowAttributes(Window, u32, u8, u32) callconv(.winapi) i32;
+pub extern "user32" fn ShutdownBlockReasonCreate(Window, Text) callconv(.winapi) i32;
+pub extern "user32" fn ShutdownBlockReasonDestroy(Window) callconv(.winapi) i32;
 pub extern "user32" fn IsIconic(Window) callconv(.winapi) i32;
 pub extern "user32" fn IsZoomed(Window) callconv(.winapi) i32;
 pub extern "user32" fn SetForegroundWindow(Window) callconv(.winapi) i32;
@@ -183,6 +191,7 @@ pub extern "user32" fn SetWindowPlacement(Window, *const Placement) callconv(.wi
 pub extern "user32" fn GetWindowLongPtrW(Window, i32) callconv(.winapi) isize;
 pub extern "user32" fn SetWindowLongPtrW(Window, i32, isize) callconv(.winapi) isize;
 pub extern "user32" fn GetClientRect(Window, *Rect) callconv(.winapi) i32;
+pub extern "user32" fn ClientToScreen(Window, *Point) callconv(.winapi) i32;
 pub extern "user32" fn GetWindowRect(Window, *Rect) callconv(.winapi) i32;
 pub extern "user32" fn AdjustWindowRectExForDpi(*Rect, u32, i32, u32, u32) callconv(.winapi) i32;
 pub extern "user32" fn GetDpiForWindow(Window) callconv(.winapi) u32;
