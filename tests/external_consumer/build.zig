@@ -56,7 +56,7 @@ fn add_package(
         .version = "1.2.0",
         .icon = b.path("src/icon.png"),
         .links = &.{"counter"},
-        .files = &.{.{ .name = "Count", .extension = "count", .mime = "text/plain" }},
+        .files = &.{.{ .name = "Count", .extension = "count", .mime = "application/x-count" }},
         .deb = .{ .maintainer = "Somebody <somebody@example.org>" },
         .app_image = .{ .runtime = runtime },
         .mac_signature = mac_signature,
@@ -70,6 +70,8 @@ fn add_package(
         \\(cd "$1/counter-1.2.0"
         \\test -f share/icons/hicolor/128x128/apps/org.example.counter.png
         \\grep -qx 'Exec=counter %U' share/applications/org.example.counter.desktop
+        \\grep -q '<glob pattern="\*.count"/>' share/mime/packages/org.example.counter.xml
+        \\grep -q 'Apache License' share/doc/counter/copyright
         \\bin/counter --check)
         \\"$2" ar p zig-out/counter_1.2.0_*.deb data.tar.gz | tar -xz -C "$1"
         \\"$1/usr/bin/counter" --check

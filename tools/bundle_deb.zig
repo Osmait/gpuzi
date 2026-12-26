@@ -82,9 +82,13 @@ fn control(
 ) ![]const u8 {
     var file: std.Io.Writer.Allocating = .init(arena);
     const writer = &file.writer;
+    // What comes after a `-`, as in `1.0.0-rc.1`, is before `1.0.0` for whoever writes it. For
+    // Debian it is after it, and what is before has this mark.
+    const version = try arena.dupe(u8, about.version);
+    std.mem.replaceScalar(u8, version, '-', '~');
     try writer.print("Package: {s}\nVersion: {s}\nArchitecture: {s}\nMaintainer: {s}\n", .{
         try package_name(arena, program),
-        about.version,
+        version,
         architecture_of(about.processor).?,
         about.maintainer,
     });
@@ -97,7 +101,9 @@ fn control(
     for (libraries) |name| try writer.print(", {s}", .{name});
     for (about.depends.items) |name| try writer.print(", {s}", .{name});
     // The driver is of each graphics card, and this has the ones that are free.
-    try writer.writeAll("\nRecommends: mesa-vulkan-drivers\nSection: misc\nPriority: optional\n");
+    // The last three are only for X11, and are opened when there is no Wayland.
+    try writer.writeAll("\nRecommends: mesa-vulkan-drivers, libxcb1, libxkbcommon-x11-0, " ++
+        "libxcb-cursor0\nSection: misc\nPriority: optional\n");
     const line = if (about.comment.len > 0) about.comment else about.name;
     try writer.print("Description: {s}\n", .{line});
     return file.written();
@@ -108,6 +114,8 @@ pub fn package_name(arena: std.mem.Allocator, program: []const u8) ![]const u8 {
     const name = try std.ascii.allocLowerString(arena, program);
     std.mem.replaceScalar(u8, name, '_', '-');
     if (name.len < 2) return refuse("\"{s}\" is too short to name a .deb", .{program});
+    if (!std.ascii.isAlphanumeric(name[0]))
+        return refuse("a .deb cannot be called as \"{s}\": a letter or a digit first", .{program});
     return name;
 }
 
@@ -145,18 +153,19 @@ test "deb: what it says of itself" {
     defer arena.deinit();
     var about = notes;
     about.comment = "Write things down";
+    about.version = "1.2.0-rc.1";
     try about.depends.append(arena.allocator(), "libpipewire-0.3-0 (>= 1.0)");
     try about.check();
     const letters: [1025]u8 = @splat('a');
     try expect_text(
         \\Package: my-notes
-        \\Version: 1.2.0
+        \\Version: 1.2.0~rc.1
         \\Architecture: arm64
         \\Maintainer: Ana <ana@example.org>
         \\Installed-Size: 2
         \\Depends: libc6 (>= 2.39), libfontconfig1, libfreetype6, libharfbuzz0b, libvulkan1,
     ++ " libwayland-client0, libxkbcommon0, libpipewire-0.3-0 (>= 1.0)\n" ++
-        \\Recommends: mesa-vulkan-drivers
+        \\Recommends: mesa-vulkan-drivers, libxcb1, libxkbcommon-x11-0, libxcb-cursor0
         \\Section: misc
         \\Priority: optional
         \\Description: Write things down

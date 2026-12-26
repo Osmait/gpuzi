@@ -23,12 +23,41 @@ pub fn create_public_module(b: *std.Build, layer_options: LayerOptions) *Module 
         .imports = create_all_layers(b, layer_options),
     });
     module.addImport("options", options.createModule());
+    name_notices(b, layer_options);
     return module;
 }
 
+/// Before the name of each license that goes with an app, among the files that this package names.
+pub const notice_mark = "license of ";
+
+/// What an app that is given to others has inside, for `add_bundle`.
+fn name_notices(b: *std.Build, options: LayerOptions) void {
+    b.addNamedLazyPath(notice_mark ++ "gpuzi", b.path("LICENSE"));
+    b.addNamedLazyPath(notice_mark ++ "vulkan-zig", bindings_of_vulkan(b).path("LICENSE"));
+    if (options.target.result.os.tag == .linux) {
+        const wayland = b.dependency("wayland", .{});
+        b.addNamedLazyPath(notice_mark ++ "zig-wayland", wayland.path("LICENSE"));
+    }
+    if (!has_text_inside(options)) return;
+    const drawing = b.lazyDependency("freetype", .{}) orelse return;
+    const shaping = b.lazyDependency("harfbuzz", .{}) orelse return;
+    b.addNamedLazyPath(notice_mark ++ "FreeType", drawing.path("docs/FTL.TXT"));
+    b.addNamedLazyPath(notice_mark ++ "HarfBuzz", shaping.path("COPYING"));
+}
+
+/// On Linux Fontconfig brings FreeType with it, and an app cannot have two.
+fn has_text_inside(options: LayerOptions) bool {
+    const target = options.target;
+    return is_windows(target) or (options.has_own_text and is_macos(target));
+}
+
 pub fn vulkan_bindings(b: *std.Build) *Module {
+    return bindings_of_vulkan(b).module("vulkan-zig");
+}
+
+fn bindings_of_vulkan(b: *std.Build) *std.Build.Dependency {
     const registry_file = b.dependency("vulkan_headers", .{}).path("registry/vk.xml");
-    return b.dependency("vulkan", .{ .registry = registry_file }).module("vulkan-zig");
+    return b.dependency("vulkan", .{ .registry = registry_file });
 }
 
 /// Stands in for the real source of one layer.
@@ -228,8 +257,7 @@ pub fn add_wayland_imports(
 /// The libraries of ADR 0015, as Zig reads them in their own headers.
 pub fn add_text_imports(b: *std.Build, module: *Module, options: LayerOptions) void {
     const target = options.target;
-    // On Linux Fontconfig brings FreeType with it, and an app cannot have two.
-    if (is_windows(target) or (options.has_own_text and is_macos(target))) {
+    if (has_text_inside(options)) {
         const own = text_libraries.create(b, target) orelse return;
         module.linkLibrary(own.library);
         const headers = b.addTranslateC(.{

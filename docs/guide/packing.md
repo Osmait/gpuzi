@@ -20,7 +20,7 @@ Here `gpuzi` is the dependency, and `consumer` the program that `b.addExecutable
         .version = "1.2.0",
         .icon = b.path("src/icon.png"),
         .links = &.{"counter"},
-        .files = &.{.{ .name = "Count", .extension = "count", .mime = "text/plain" }},
+        .files = &.{.{ .name = "Count", .extension = "count", .mime = "application/x-count" }},
         .deb = .{ .maintainer = "Somebody <somebody@example.org>" },
         .app_image = .{ .runtime = runtime },
         .mac_signature = mac_signature,
@@ -33,7 +33,7 @@ Here `gpuzi` is the dependency, and `consumer` the program that `b.addExecutable
 | --- | --- | --- |
 | Linux | `counter-1.2.0` and `counter-1.2.0.tar.gz` | What is inside of the folder goes to `~/.local`, or to `/usr` |
 | Debian and Ubuntu, with `deb` | `counter_1.2.0_amd64.deb` | `sudo apt install ./counter_1.2.0_amd64.deb` |
-| Any Linux, with `app_image` | `counter-1.2.0-x86_64.AppImage` | It opens as it is |
+| Any Linux, with `app_image` | `counter-1.2.0-x86_64.AppImage` | Once it may run: `chmod +x counter-1.2.0-x86_64.AppImage` |
 | macOS | `counter.app` | It is dragged to Applications |
 | macOS, with `mac_signature` | `counter-1.2.0.zip` | It is opened, and what is inside dragged to Applications |
 
@@ -54,6 +54,10 @@ Compile it with `-Doptimize=safe`. A debug build is many times larger and slower
   Download `runtime-x86_64` or `runtime-aarch64` from
   [its page](https://github.com/AppImage/type2-runtime/releases), for the processor of the program, keep it
   beside your code and give it with `.runtime = b.path("runtime-x86_64")`. The build does not download it.
+- A download loses the permission to run, so an AppImage that somebody got from a page does nothing until it has
+  it again. Say it beside your link: `chmod +x` with its name, or the box in the properties of the file.
+- A version such as `1.0.0-rc.1` goes before `1.0.0`. In the `.deb` it is written `1.0.0~rc.1`, which is how
+  Debian says the same, so whoever tried it gets the final one.
 - A program needs a C library at least as new as the one that it was compiled for, which by default is the one of
   your computer. The `.deb` says so, and an older system does not install it. For older systems, compile it in
   one of them.
@@ -104,6 +108,19 @@ build stops, and `xcrun notarytool log` says why.
 - `entitlements` is a file with what the app asks to be allowed, as `codesign` takes it.
 - The build sees neither the certificate nor the password: only their names.
 
+## The licenses of what is inside
+
+An app that you give to others carries what gpuzi is made of, and each license asks to go with it. `add_bundle`
+puts them all in one text: `share/doc/counter/copyright` on Linux, and `Contents/Resources/Licenses.txt` on a
+Mac. With `own_libraries` the ones of FreeType and HarfBuzz are there too. The first one also asks for a line in
+the documentation of your app, or where it says who made it:
+
+> Portions of this software are copyright © The FreeType Project (https://freetype.org). All rights reserved.
+
+On Windows both libraries are always inside, and there is no bundle: give `docs/FTL.TXT` of FreeType, `COPYING` of
+HarfBuzz and the licenses that [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) names with your program.
+The licenses of other packages that your app uses are yours to add.
+
 ## Links and files
 
 With `links`, the system opens the app for `counter:anything`. With `files`, it is one of those that can open
@@ -111,11 +128,21 @@ a file of that kind. How they come to the app is in [outside.md](outside.md): on
 and on Linux in the arguments of the program,
 which `Ui.give_to_first` gives to the process that is open already.
 
-On Linux, after copying the folder by hand, this tells the desktop about them:
+The kind of a file is a MIME type. One that every desktop knows, such as `text/markdown`, makes the app one of
+those that open it. For files that only your app has, invent one that starts with `application/x-`: the packages
+for Linux say which ending it has.
+
+The `.deb` tells the desktop about all of it. After copying the folder to `~/.local` by hand, this does it, and
+your page has to say so to whoever takes the `.tar.gz`:
 
 ```sh
+sed -i "s|^Exec=|Exec=$HOME/.local/bin/|" ~/.local/share/applications/org.example.counter.desktop
 update-desktop-database ~/.local/share/applications
+update-mime-database ~/.local/share/mime
 ```
+
+The first line writes the whole path of the program. Without it an app is not in the menu, and nothing says why,
+when `~/.local/bin` is not in the `PATH` of the session, as in Arch.
 
 ## What it does not do yet
 

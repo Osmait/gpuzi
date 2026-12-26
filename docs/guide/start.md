@@ -15,6 +15,9 @@ sudo apt-get install glslc libvulkan-dev libwayland-dev wayland-protocols \
 To open a window you need a desktop with Wayland, or with X11, which is being tried, and a driver of Vulkan
 1.3. To compile, and to run the tests, you need neither.
 
+In X11 the app also needs `libxcb1` and `libxkbcommon-x11-0`, and `libxcb-cursor0` for the shapes of the pointer.
+A desktop with X11 nearly always has them. If one is missing, the app says which one in the terminal.
+
 ## A new project
 
 A project is three files. They are in [examples/guide/hello](../../examples/guide/hello), so you can copy the

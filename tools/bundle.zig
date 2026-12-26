@@ -18,6 +18,9 @@ const several_max = 32;
 /// What the display link of `src/platform/macos` needs.
 const system_min: [2]u16 = .{ 14, 0 };
 
+/// The license of something that is inside of the program.
+const Notice = struct { of: []const u8, path: []const u8 };
+
 /// A kind of file that the app opens.
 const File = struct { extension: []const u8, mime: []const u8, name: []const u8 };
 
@@ -60,6 +63,8 @@ pub const About = struct {
     zip: []const u8 = "",
     links: std.ArrayList([]const u8) = .empty,
     files: std.ArrayList(File) = .empty,
+    /// Who gives the program to others gives these with it.
+    notices: std.ArrayList(Notice) = .empty,
 
     fn of(arena: std.mem.Allocator, words: []const []const u8) !About {
         var about: About = .{};
@@ -81,6 +86,10 @@ pub const About = struct {
                 try about.links.append(arena, value);
             } else if (std.mem.eql(u8, key, "depend")) {
                 try about.depends.append(arena, value);
+            } else if (std.mem.eql(u8, key, "notice")) {
+                const what, const path = std.mem.cutScalar(u8, value, ':') orelse
+                    return refuse("\"{s}\" does not say whose license it is", .{value});
+                try about.notices.append(arena, .{ .of = what, .path = path });
             } else if (std.mem.eql(u8, key, "file")) {
                 var parts = std.mem.splitScalar(u8, value, ':');
                 try about.files.append(arena, .{
@@ -103,6 +112,8 @@ pub const About = struct {
         for ([_][]const u8{ about.name, about.comment, about.category }) |text| {
             if (!is_line(text)) return refuse("\"{s}\" is not one line of text", .{text});
         }
+        if (std.mem.indexOfScalar(u8, about.category, ';') != null)
+            return refuse("\"{s}\" is more than one category", .{about.category});
         if (about.links.items.len > several_max or about.files.items.len > several_max)
             return refuse("more than {d} links or kinds of files", .{several_max});
         if (about.depends.items.len > several_max)
@@ -167,7 +178,8 @@ pub fn main(init: std.process.Init) !void {
     }
     if (!std.mem.eql(u8, words[1], "linux")) return error.WrongArguments;
     const program = try cwd.readFileAlloc(io, words[2], arena, .limited(program_size_max));
-    const pieces = [_]Piece{
+    var list: std.ArrayList(Piece) = .empty;
+    try list.appendSlice(arena, &.{
         .{
             .path = try std.fmt.allocPrint(arena, "bin/{s}", .{program_name}),
             .bytes = program,
@@ -185,20 +197,29 @@ pub fn main(init: std.process.Init) !void {
             ),
             .bytes = icon,
         },
-    };
-    try write_folder(io, words[3], &pieces);
+    });
+    if (about.files.items.len > 0) try list.append(arena, .{
+        .path = try std.fmt.allocPrint(arena, "share/mime/packages/{s}.xml", .{about.id}),
+        .bytes = try kinds_of_files(arena, &about),
+    });
+    if (about.notices.items.len > 0) try list.append(arena, .{
+        .path = try std.fmt.allocPrint(arena, "share/doc/{s}/copyright", .{program_name}),
+        .bytes = try notices_of(io, arena, &about),
+    });
+    const pieces = list.items;
+    try write_folder(io, words[3], pieces);
     const root = try std.fmt.allocPrint(arena, "{s}-{s}", .{ program_name, about.version });
-    const packed_bytes = try archive_of(arena, root, &pieces);
+    const packed_bytes = try archive_of(arena, root, pieces);
     try cwd.writeFile(io, .{ .sub_path = about.archive, .data = packed_bytes });
     if (about.deb.len > 0) {
-        const bytes = try bundle_deb.write(arena, &about, program_name, &pieces);
+        const bytes = try bundle_deb.write(arena, &about, program_name, pieces);
         try cwd.writeFile(io, .{ .sub_path = about.deb, .data = bytes });
     }
     if (about.app_image.len > 0) {
         const runtime = cwd.readFileAlloc(io, about.runtime, arena, .limited(icon_size_max)) catch
             return refuse("the runtime \"{s}\" cannot be read", .{about.runtime});
         try bundle_image.check(runtime, program);
-        const bytes = try bundle_image.write(arena, &about, runtime, program_name, &pieces);
+        const bytes = try bundle_image.write(arena, &about, runtime, program_name, pieces);
         try cwd.writeFile(io, .{
             .sub_path = about.app_image,
             .data = bytes,
@@ -277,17 +298,68 @@ fn desktop_entry(arena: std.mem.Allocator, about: *const About, program: []const
     }
     if (opens) {
         try writer.writeAll("MimeType=");
-        for (about.links.items) |link| try writer.print("x-scheme-handler/{s};", .{link});
+        for (about.links.items) |link| {
+            // A desktop looks for the start of a link in small letters.
+            const small = try std.ascii.allocLowerString(arena, link);
+            try writer.print("x-scheme-handler/{s};", .{small});
+        }
         for (about.files.items) |kind| try writer.print("{s};", .{kind.mime});
         try writer.writeByte('\n');
     }
     return file.written();
 }
 
+/// Which files are of each kind, by how their names end. Without it a desktop knows only the kinds
+/// that it had, and none that is of the app itself.
+fn kinds_of_files(arena: std.mem.Allocator, about: *const About) ![]const u8 {
+    var file: std.Io.Writer.Allocating = .init(arena);
+    const writer = &file.writer;
+    try writer.writeAll("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" ++
+        "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n");
+    for (about.files.items) |kind| {
+        try writer.print("  <mime-type type=\"{s}\">\n", .{kind.mime});
+        const name = std.fs.path.basenamePosix(kind.mime);
+        const is_own = std.mem.startsWith(u8, name, "x-") or std.mem.startsWith(u8, name, "vnd.");
+        // The others have a name already, which is not of the app to change.
+        if (is_own) {
+            try writer.writeAll("    <comment>");
+            try write_plain(writer, kind.name);
+            try writer.writeAll("</comment>\n");
+        }
+        try writer.print("    <glob pattern=\"*.{s}\"/>\n  </mime-type>\n", .{kind.extension});
+    }
+    try writer.writeAll("</mime-info>\n");
+    return file.written();
+}
+
+/// One text with the licenses of all that is inside of the program.
+fn notices_of(io: std.Io, arena: std.mem.Allocator, about: *const About) ![]const u8 {
+    var file: std.Io.Writer.Allocating = .init(arena);
+    const writer = &file.writer;
+    try writer.print("{s} is made with what follows, and carries the license of each one.\n", .{
+        about.name,
+    });
+    for (about.notices.items) |notice| {
+        const cwd = std.Io.Dir.cwd();
+        const text = cwd.readFileAlloc(io, notice.path, arena, .limited(icon_size_max)) catch
+            return refuse("the license of {s} cannot be read", .{notice.of});
+        try writer.print("\n---- {s}\n\n", .{notice.of});
+        // Its license asks for these words.
+        if (std.mem.eql(u8, notice.of, "FreeType")) try writer.writeAll(
+            "Portions of this software are copyright © The FreeType Project " ++
+                "(https://freetype.org). All rights reserved.\n\n",
+        );
+        try writer.writeAll(std.mem.trimEnd(u8, text, "\n"));
+        try writer.writeByte('\n');
+    }
+    return file.written();
+}
+
+/// A text that is not a list. There a `;` means nothing, and one with a mark before it breaks the
+/// whole line.
 fn write_escaped(writer: *std.Io.Writer, text: []const u8) !void {
     for (text) |letter| switch (letter) {
         '\\' => try writer.writeAll("\\\\"),
-        ';' => try writer.writeAll("\\;"),
         else => try writer.writeByte(letter),
     };
 }
@@ -343,6 +415,11 @@ pub fn make_mac(
     const list = try property_list(arena, about, program);
     try folder.writeFile(io, .{ .sub_path = "Contents/Info.plist", .data = list });
     try folder.writeFile(io, .{ .sub_path = "Contents/Resources/icon.icns", .data = icon });
+    // Before it is signed, because nothing can be added afterwards.
+    if (about.notices.items.len > 0) try folder.writeFile(io, .{
+        .sub_path = "Contents/Resources/Licenses.txt",
+        .data = try notices_of(io, arena, about),
+    });
     const written = try std.fmt.allocPrint(arena, "{s}/Contents/Info.plist", .{folder_path});
     try run(io, &.{ "/usr/bin/plutil", "-lint", "-s", written });
     try run(io, try signing_words(arena, folder_path, about));
@@ -488,13 +565,17 @@ fn write_pair(writer: *std.Io.Writer, key: []const u8, value: []const u8) !void 
 
 fn write_text(writer: *std.Io.Writer, text: []const u8) !void {
     try writer.writeAll("\t<string>");
+    try write_plain(writer, text);
+    try writer.writeAll("</string>\n");
+}
+
+fn write_plain(writer: *std.Io.Writer, text: []const u8) !void {
     for (text) |letter| switch (letter) {
         '&' => try writer.writeAll("&amp;"),
         '<' => try writer.writeAll("&lt;"),
         '>' => try writer.writeAll("&gt;"),
         else => try writer.writeByte(letter),
     };
-    try writer.writeAll("</string>\n");
 }
 
 const expect = std.testing.expect;
@@ -503,7 +584,7 @@ const expect_text = std.testing.expectEqualStrings;
 const notes = [_][]const u8{
     "id=org.example.notes", "name=Notes & <more>",              "version=1.2.0",
     "comment=Write; here",  "category=Utility",                 "link=notes",
-    "link=notes-dev",       "file=md:text/markdown:Mark: down",
+    "link=Notes-Dev",       "file=md:text/markdown:Mark: down",
 };
 
 test "bundle: what a desktop of Linux reads" {
@@ -515,7 +596,7 @@ test "bundle: what a desktop of Linux reads" {
         \\[Desktop Entry]
         \\Type=Application
         \\Name=Notes & <more>
-        \\Comment=Write\; here
+        \\Comment=Write; here
         \\Exec=notes %U
         \\Icon=org.example.notes
         \\Terminal=false
@@ -540,6 +621,45 @@ test "bundle: what a desktop of Linux reads" {
     , try desktop_entry(arena.allocator(), &plain, "a"));
 }
 
+test "bundle: a kind of file of the app is known by how its name ends" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const about: About = try .of(arena.allocator(), &.{
+        "file=count:application/x-count:Count & more", "file=md:text/markdown:Mark: down",
+    });
+    try expect_text(
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+        \\  <mime-type type="application/x-count">
+        \\    <comment>Count &amp; more</comment>
+        \\    <glob pattern="*.count"/>
+        \\  </mime-type>
+        \\  <mime-type type="text/markdown">
+        \\    <glob pattern="*.md"/>
+        \\  </mime-type>
+        \\</mime-info>
+        \\
+    , try kinds_of_files(arena.allocator(), &about));
+}
+
+test "bundle: the licenses of what is inside go with the program" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var folder = std.testing.tmpDir(.{});
+    defer folder.cleanup();
+    const io = std.testing.io;
+    try folder.dir.writeFile(io, .{ .sub_path = "FTL.TXT", .data = "Do this.\n\n" });
+    var room: [std.fs.max_path_bytes]u8 = undefined;
+    const size = try folder.dir.realPathFile(io, "FTL.TXT", &room);
+    const word = try std.fmt.allocPrint(arena.allocator(), "notice=FreeType:{s}", .{room[0..size]});
+    const about: About = try .of(arena.allocator(), &.{ "name=Notes", word });
+    const text = try notices_of(io, arena.allocator(), &about);
+    try expect(std.mem.startsWith(u8, text, "Notes is made with"));
+    const end = "(https://freetype.org). All rights reserved.\n\nDo this.\n";
+    try expect(std.mem.endsWith(u8, text, end));
+    try std.testing.expectError(error.Refused, About.of(arena.allocator(), &.{"notice=a"}));
+}
+
 test "bundle: what a Mac reads, where a name with the marks of XML stays a name" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -550,7 +670,7 @@ test "bundle: what a Mac reads, where a name with the marks of XML stays a name"
         "<key>CFBundleName</key>\n\t<string>Notes &amp; &lt;more&gt;</string>",
         "<key>CFBundleExecutable</key>\n\t<string>run</string>",
         "<key>CFBundleShortVersionString</key>\n\t<string>1.2.0</string>",
-        "<string>notes</string>\n\t<string>notes-dev</string>\n\t</array>",
+        "<string>notes</string>\n\t<string>Notes-Dev</string>\n\t</array>",
         "<key>CFBundleTypeName</key>\n\t<string>Mark: down</string>",
         "<key>CFBundleTypeExtensions</key>\n\t<array>\n\t<string>md</string>",
     }) |part| try expect(std.mem.indexOf(u8, list, part) != null);
@@ -572,6 +692,7 @@ test "bundle: what could break a file that the system reads is refused" {
         .{ .version, "" },
         .{ .comment, "a\r" },
         .{ .category, "a\n" },
+        .{ .category, "Utility;Game" },
     }) |wrong| {
         var about = good;
         @field(about, @tagName(wrong[0])) = wrong[1];

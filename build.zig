@@ -194,6 +194,11 @@ pub fn add_bundle(
     for (bundle.files) |kind| {
         run.addArg(b.fmt("file={s}:{s}:{s}", .{ kind.extension, kind.mime, kind.name }));
     }
+    var named = gpuzi.builder.named_lazy_paths.iterator();
+    while (named.next()) |entry| {
+        const what = std.mem.cutPrefix(u8, entry.key_ptr.*, library.notice_mark) orelse continue;
+        run.addPrefixedFileArg(b.fmt("notice={s}:", .{what}), entry.value_ptr.*);
+    }
     step.dependOn(&b.addInstallDirectory(.{
         .source_dir = folder,
         .install_dir = .prefix,
