@@ -129,6 +129,13 @@ test "plan: an error that was fixed names what would notice it" {
     try expect(input, .{ .problem = "#7: `misuse.goes_on` did not run" });
     input.ledger = &.{"misuse.goes_on"};
     try expect(input, .{});
+    // Only another system runs it.
+    input.ledger = &.{};
+    input.away = &.{"misuse.goes_on"};
+    try expect(input, .{});
+    input.away = &.{"misuse.goes"};
+    try expect(input, .{ .problem = "#7: `misuse.goes_on` did not run" });
+    input.ledger = &.{"misuse.goes_on"};
     input.bugs = &.{ slider_bug, slider_bug };
     try expect(input, .{ .problem = "#7: is twice" });
     var bug = slider_bug;

@@ -221,7 +221,7 @@ so, and then its numbers are those of Display P3:
 const options: gpuzi.Ui.Options = .{ .entities = &.{.of(Page, 1)}, .colors = .display_p3 };
 ```
 
-- Every color that the app writes changes, and so do the pixels that it gives to `load_rgba` and what it draws.
+- Every color that the app writes changes, and so do the pixels that it gives to `load_pixels` and what it draws.
   `color.from_srgb(.display_p3)` gives the numbers of a color that you know in sRGB, such as the one of a brand.
 - Photos, SVG drawings, emoji and videos look as they did. A photo that has more colors than sRGB shows them.
 - The colors of `gpuzi.Theme` are numbers too, so the controls are a little stronger.

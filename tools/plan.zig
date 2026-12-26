@@ -119,6 +119,7 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
         .decisions = try read_decisions(repository),
         .evidence = try read_evidence(repository),
         .bugs = bugs.fixed,
+        .away = try read_away(repository),
         .subjects = try read_subjects(repository, bugs.since),
         .source_digest = try source_digest(repository),
     };
@@ -133,6 +134,30 @@ fn read_decisions(repository: Repository) ![]const plan_rules.Decision {
         try decisions.append(repository.arena, .{ .number = name[0..4], .text = text });
     }
     return decisions.items;
+}
+
+fn read_away(repository: Repository) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    const systems = [_][2][]const u8{ .{ "windows", "windows_test" }, .{ "macos", "mac_test" } };
+    for (systems) |system| {
+        var paths: std.ArrayList([]const u8) = .empty;
+        const root = try std.fmt.allocPrint(repository.arena, "src/platform/{s}", .{system[0]});
+        try append_files(repository, root, &paths);
+        for (paths.items) |path| {
+            if (!std.mem.endsWith(u8, path, ".zig")) continue;
+            var lines = std.mem.tokenizeScalar(u8, try repository.read(path), '\n');
+            while (lines.next()) |line| {
+                const rest = std.mem.cutPrefix(u8, line, "test \"") orelse continue;
+                const name, _ = std.mem.cutScalarLast(u8, rest, '"') orelse continue;
+                try names.append(repository.arena, try std.fmt.allocPrint(
+                    repository.arena,
+                    "{s}.{s}",
+                    .{ system[1], name },
+                ));
+            }
+        }
+    }
+    return names.items;
 }
 
 fn read_evidence(repository: Repository) ![]const plan_rules.Evidence {

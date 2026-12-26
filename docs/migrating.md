@@ -4,8 +4,20 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 
 ## Not in a version yet
 
-Nothing has another name. What an app may notice:
+Nothing has another name. What an app has to change:
 
+- `ScreenNews.video` is a `VideoIndex`, as `stop_screen` and `Image.video` take it. Take away the `@intCast`.
+- What `testing.Person` does may give `error.OutOfMemory`, which a `switch` over its errors has to name.
+- `add_bundle` refuses a `;` in `category`, which is only one, and a `.deb` for a program whose name does not
+  start with a letter or a digit.
+
+What an app may notice:
+
+- A family that the computer does not have is said in the log, with the font that is used in its place.
+- `add_bundle` puts `share/doc/NAME/copyright` in the packages for Linux, or `Contents/Resources/Licenses.txt` on
+  a Mac, and `share/mime/packages/ID.xml` when the app opens files.
+- In Windows, an app with `Ui.hear_close` for its first window is asked when the session of the person ends, and
+  the session waits for it. `context.keep_window` says no.
 - A `Dialog` scrolls when its window is too low for it, so it takes one more node of `limits.nodes`, and one of the
   boxes that scroll.
 - `ImageApp.draw` hears the timers, and `ImageApp.Image` has `colors`, which `to_png` writes in the file.

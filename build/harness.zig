@@ -364,7 +364,9 @@ pub const Harness = struct {
         harness.add_mac_check("tray", tray, "an icon in the bar and a shortcut of any app");
     }
 
-    /// The tests of the layers for Windows. With `-fwine` they run on Linux too.
+    /// The tests of the layers for Windows. With `-fwine` they run on Linux too. Some open a
+    /// window, and Wine needs a screen for it, or its driver `null` in
+    /// `HKCU\Software\Wine\Drivers`.
     pub fn add_windows_code(harness: *Harness) void {
         const b = harness.b;
         const step = b.step("windows-code", "Compile the code of Windows and its tests, anywhere");
@@ -1298,6 +1300,7 @@ pub const Harness = struct {
         documents.addArgs(&.{ "docs/guide", "README.md" });
         documents.has_side_effects = true;
         documents.expectExitCode(0);
+        harness.record_step(&documents.step, "guide");
         step.dependOn(&documents.step);
         harness.examples.dependOn(&documents.step);
         // As an app is while somebody writes it, with what only a debug build looks at.

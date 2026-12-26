@@ -35,6 +35,8 @@ pub const Input = struct {
     decisions: []const Decision,
     evidence: []const Evidence,
     bugs: []const registry.Bug,
+    /// The tests that only Windows or a Mac can run, as `windows_test.NAME` and `mac_test.NAME`.
+    away: []const []const u8 = &.{},
     /// The subjects of the commits since the one that `bugs.zon` names, or null when nobody knows.
     subjects: ?[]const []const u8,
     source_digest: []const u8,
@@ -180,7 +182,8 @@ fn check_bugs(judge: *Judge) !void {
         }
         if (bug.checks.len == 0) try judge.problem("{s}: names no check for it", .{id});
         for (bug.checks) |name| {
-            if (ran(judge.input.ledger, name)) continue;
+            // One of another system has to be there, and runs by hand before `main`.
+            if (ran(judge.input.ledger, name) or is_away(judge.input.away, name)) continue;
             try judge.problem("{s}: `{s}` did not run", .{ id, name });
         }
         for (judge.input.bugs[0..index]) |earlier| {
@@ -188,6 +191,11 @@ fn check_bugs(judge: *Judge) !void {
             try judge.problem("{s}: is twice in tests/bugs.zon", .{id});
         }
     }
+}
+
+fn is_away(away: []const []const u8, name: []const u8) bool {
+    for (away) |other| if (std.mem.eql(u8, other, name)) return true;
+    return false;
 }
 
 fn check_commits(judge: *Judge) !void {

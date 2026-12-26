@@ -23,9 +23,25 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Windows: a minimized window rests, what moves goes as fast as the screen, F10 does not take the keyboard, and
   bold text is bold.
 - What a portal, a keyring or an icon theme says wrong no longer ends or freezes the app.
+- After a dialog that takes away what had the focus, the closest element that is left has it. A menu or a list
+  that is open when a dialog comes is closed.
+- `on_pinch` hears the end when the pointer leaves, a shortcut of two keys does not run the one of its second key,
+  and a window that is put away is not read by a screen reader.
+- With the colors of Display P3, the background of a window has the color that the app gives it.
+- An app that is opened while its last process ends becomes the first one.
+- X11: works without a window manager, reads the keyboard once when it changes, scrolls as in Wayland, and keeps the
+  size of each window when the scale changes. A library that is missing is named in the log.
+- Windows: the menu of the window opens with Alt and the space bar, and the app goes on while it is open. An emoji
+  from another program is written, and an app that asks before closing keeps the session until it is answered.
+- Packages for Linux say which files are of a kind of the app, `1.0.0-rc.1` goes before `1.0.0` in a `.deb`, and
+  a `;` in the name of an app is only a `;`.
 
 **Changed**
 
+- A font family that the computer does not have is named once in the log, with the one that is used. On a Mac
+  its `fallbacks` go before what the system would choose, as on the others.
+- A packed app has the licenses of what is inside of it.
+- `testing.Person` writes any text, however long.
 - `zig build check` is what to run after each change of gpuzi, and whole apps are used at random
   ([ADR 0144](docs/adr/0144-the-checks-guard-the-code-and-not-the-plan.md)).
 

@@ -82,7 +82,7 @@ First ask why the view is so large. A few thousand rows belong in a list: see [l
 | `gpuzi needs Zig 0.17.1, not …` | Use that version |
 | `T.name is not a public function` | Write `pub` before the handler |
 | `T.name cannot be a handler…` | It takes `*T` and `*Context(T)`, and one argument at most. It returns `void` |
-| `T.name has to take a …` | The argument of `on_with` is of another type |
+| `expected type 'A', found 'B'`, in a call of `on_with` | The function takes an argument of the type `A` |
 | `… is a pointer, and the state of an entity cannot have any` | Move it to `data`. A slice is one too |
 | `T.x is outside state and data` | An entity has only those two fields |
 | `T has data and no public deinit that frees it` | Write one, also when it has nothing to free |

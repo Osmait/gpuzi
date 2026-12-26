@@ -1,6 +1,7 @@
 //! guide DIRECTORY DOCUMENT... Every piece of Zig in the documents of that directory, and in the
 //! ones that are named, is in the file that the line before it names, so what somebody copies was
-//! compiled.
+//! compiled. A name with a `_` between backquotes is in the API, in `build.zig` or in a piece of
+//! code of the same document, so nobody looks for a function that is not there.
 
 const std = @import("std");
 
@@ -16,8 +17,11 @@ pub fn main(init: std.process.Init) !void {
     const cwd = std.Io.Dir.cwd();
     var directory = try cwd.openDir(init.io, arguments[1], .{ .iterate = true });
     defer directory.close(init.io);
-    var found: Found = .{};
     const limit: std.Io.Limit = .limited(file_size_max);
+    var found: Found = .{ .names = .{
+        try cwd.readFileAlloc(init.io, "docs/api.txt", arena, limit),
+        try cwd.readFileAlloc(init.io, "build.zig", arena, limit),
+    } };
     var entries = directory.iterate();
     while (try entries.next(init.io)) |entry| {
         if (!std.mem.endsWith(u8, entry.name, ".md")) continue;
@@ -33,7 +37,12 @@ pub fn main(init: std.process.Init) !void {
     if (found.wrong_count > 0) return error.CodeDiffers;
 }
 
+/// Of Zig itself, and a field of the program that stands for the desktop in a test.
+const others = [_][]const u8{ "std_options", "log_scope_levels", "hidden_windows" };
+
 const Found = struct {
+    /// Where the names of gpuzi are.
+    names: [2][]const u8,
     block_count: u32 = 0,
     wrong_count: u32 = 0,
 
@@ -58,8 +67,84 @@ const Found = struct {
             const format = "{s}:{d}: this code is not in {s}\n";
             std.debug.print(format, .{ name, block.line, path });
         }
+        var words: Words = .{ .lines = std.mem.splitScalar(u8, document, '\n') };
+        while (words.next()) |word| {
+            if (has_word(found.names[0], word) or has_word(found.names[1], word)) continue;
+            const is_other = for (others) |other| {
+                if (std.mem.eql(u8, other, word)) break true;
+            } else false;
+            if (is_other) continue;
+            // What a sample defines or uses was compiled.
+            if (is_in_code(document, word)) continue;
+            found.wrong_count += 1;
+            std.debug.print("{s}:{d}: nothing is called `{s}`\n", .{ name, words.line, word });
+        }
     }
 };
+
+/// The names with a `_` that are between backquotes, outside of the pieces of code.
+const Words = struct {
+    lines: std.mem.SplitIterator(u8, .scalar),
+    line: u32 = 0,
+    is_code: bool = false,
+    rest: []const u8 = "",
+    is_quoted: bool = false,
+
+    fn next(words: *Words) ?[]const u8 {
+        while (true) {
+            while (words.rest.len > 0) {
+                const end = for (words.rest, 0..) |byte, index| {
+                    if (!is_of_word(byte)) break index;
+                } else words.rest.len;
+                const word = words.rest[0..end];
+                if (end == 0 and words.rest[0] == '`') words.is_quoted = !words.is_quoted;
+                words.rest = words.rest[@max(end, 1)..];
+                if (words.is_quoted and is_name(word, words.rest)) return word;
+            }
+            const line = words.lines.next() orelse return null;
+            words.line += 1;
+            words.is_quoted = false;
+            const is_fence = std.mem.startsWith(u8, line, fence);
+            if (is_fence) words.is_code = !words.is_code;
+            if (!is_fence and !words.is_code) words.rest = line;
+        }
+    }
+};
+
+/// Not of a file, such as `a_b.zig` and `app_1.2.0.deb`, nor of the system, in capital letters.
+fn is_name(word: []const u8, rest: []const u8) bool {
+    if (word.len == 0 or std.ascii.isDigit(word[0])) return false;
+    if (std.mem.indexOfScalar(u8, std.mem.trim(u8, word, "_"), '_') == null) return false;
+    if (std.mem.startsWith(u8, rest, ".zig")) return false;
+    if (rest.len > 1 and rest[0] == '.' and std.ascii.isDigit(rest[1])) return false;
+    return for (word) |byte| {
+        if (std.ascii.isLower(byte)) break true;
+    } else false;
+}
+
+fn is_of_word(byte: u8) bool {
+    return std.ascii.isAlphanumeric(byte) or byte == '_';
+}
+
+fn has_word(text: []const u8, word: []const u8) bool {
+    var start: usize = 0;
+    while (std.mem.indexOfPos(u8, text, start, word)) |at| {
+        start = at + word.len;
+        const is_start = at == 0 or !is_of_word(text[at - 1]);
+        if (is_start and (start == text.len or !is_of_word(text[start]))) return true;
+    }
+    return false;
+}
+
+fn is_in_code(document: []const u8, word: []const u8) bool {
+    var pieces = std.mem.splitSequence(u8, document, fence);
+    _ = pieces.first();
+    while (pieces.next()) |code| {
+        if (has_word(code, word)) return true;
+        _ = pieces.next();
+    }
+    return false;
+}
 
 const Block = struct { path: ?[]const u8, line: u32, code: []const u8 };
 
@@ -140,6 +225,21 @@ test "guide: code is found with any indent, and only whole and in order" {
     try std.testing.expect(!has(source, "if (a) {\n\nc();\n}\n"));
     try std.testing.expect(!has(source, "a = 1;\n"));
     try std.testing.expect(!has(source, "\n"));
+}
+
+test "guide: a name that nobody has is found, in its line" {
+    const document = "`a_b` c_d\n```zig\nconst e_f = 1;\n```\n`x.g_h(1)` and `_i` `j`\n" ++
+        "`e_f` `a_b.zig` `a_1.2` `A_B`";
+    var words: Words = .{ .lines = std.mem.splitScalar(u8, document, '\n') };
+    for ([_][]const u8{ "a_b", "g_h", "e_f" }, [_]u32{ 1, 5, 6 }) |expected, line| {
+        try std.testing.expectEqualStrings(expected, words.next().?);
+        try std.testing.expectEqual(line, words.line);
+    }
+    try std.testing.expectEqual(null, words.next());
+    try std.testing.expect(is_in_code(document, "e_f"));
+    try std.testing.expect(!is_in_code(document, "a_b"));
+    try std.testing.expect(has_word("fn load_pixels(", "load_pixels"));
+    try std.testing.expect(!has_word("fn load_pixels_now(", "load_pixels"));
 }
 
 test "guide: a block knows its file and its line" {

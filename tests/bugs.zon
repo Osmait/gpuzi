@@ -286,5 +286,333 @@
             },
             .elsewhere = "The bus of Linux, where nobody holds an object of a window",
         },
+        .{
+            .issue = 297,
+            .what = "After a dialog that took away what had the focus, nobody had it, and Tab started again from the first one",
+            .class = .combination,
+            .checks = .{
+                "test.core.focus: when a dialog takes away who had it, the closest one around that one has it",
+                "simulation.focus",
+            },
+            .elsewhere = "A list or a menu that closes, which gives the focus back to its button",
+        },
+        .{
+            .issue = 298,
+            .what = "A menu or a list that was open when a dialog appeared stayed over the dialog and answered nothing",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.menus: one that is open closes when a dialog comes, and its button has the focus after it",
+                "test.runtime.menus: one whose button leaves closes, and the next press is of what is there",
+            },
+            .elsewhere = "Tooltips, which already leave with what they are about",
+        },
+        .{
+            .issue = 299,
+            .what = "Holding the second key of a shortcut of two ran the shortcut that this key has alone",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.chords: holding the second key does not run what it does alone",
+            },
+            .elsewhere = "The first key of the two, which waits for the second one however long it is held",
+        },
+        .{
+            .issue = 300,
+            .what = "A pinch that ended because the pointer left the window was never said to be over",
+            .class = .missing,
+            .checks = .{
+                "test.runtime.pinch: who hears it begin hears that nothing else comes, whatever happens to the window",
+            },
+            .elsewhere = "Dragging and pressing, which already hear that they were cancelled",
+        },
+        .{
+            .issue = 301,
+            .what = "A window that was put away went on being read by a screen reader, and the app was not told",
+            .class = .missing,
+            .checks = .{
+                "test.runtime.everywhere: a window that is put away is not read, and the app knows it at once",
+            },
+            .elsewhere = "A window that the desktop minimizes, which says so by itself",
+        },
+        .{
+            .issue = 302,
+            .what = "A select that was destroyed with its list open left the list alive, and later no select opened",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.controls: a select that is destroyed with its list open takes the list with it",
+            },
+            .elsewhere = "Menus and dialogs, whose content is of the app and not of them",
+        },
+        .{
+            .issue = 303,
+            .what = "A row whose letters share a line grew over what was below it when something changed inside of a column that wraps",
+            .class = .combination,
+            .checks = .{
+                "test.layout.layout: letters inside of a column that wraps are looked for at the first width",
+                "simulation.regressions",
+            },
+            .elsewhere = "The other sizes that are kept from one pass to the next, in the simulation of the layout",
+        },
+        .{
+            .issue = 304,
+            .what = "With the colors of Display P3 the background of a window had another color than a box with the same numbers",
+            .class = .platform,
+            .checks = .{
+                "golden.wide_colors",
+            },
+            .elsewhere = "The shade of what is behind a dialog, which is a box",
+        },
+        .{
+            .issue = 306,
+            .what = "An app that was opened while its last process was ending did not become the first one, so later links opened more copies",
+            .class = .combination,
+            .checks = .{
+                "portals.instances",
+            },
+            .elsewhere = "The tray and the shortcuts of any program, whose names nobody waits for",
+        },
+        .{
+            .issue = 310,
+            .what = "In X11 a key or a click that came just when the window was moved waited until something else happened",
+            .class = .combination,
+            .checks = .{
+                "test.platform.x11: what comes while the server says where a window is does not wait for more",
+            },
+            .elsewhere = "The other questions to the server, which are asked only at the start",
+        },
+        .{
+            .issue = 311,
+            .what = "In X11 a window that was hidden while a button was held lost the next click",
+            .class = .combination,
+            .checks = .{
+                "test.platform.x11: a button that goes up while its window is hidden is not held for ever",
+            },
+            .elsewhere = "Wayland and Windows, which say that the pointer left also with a button held",
+        },
+        .{
+            .issue = 312,
+            .what = "In an X11 server without a window manager the app heard the mouse and never a key",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: without a desktop a window takes the keyboard, and with one it is asked",
+            },
+            .elsewhere = "The other things that a window manager does, which without one are done at once",
+        },
+        .{
+            .issue = 313,
+            .what = "In X11 the layout of the keyboard was read three times for each key that somebody changed",
+            .class = .speed,
+            .checks = .{
+                "test.platform.x11: another layout is read once, before the next key",
+            },
+            .elsewhere = "Wayland, which gives the whole layout once",
+        },
+        .{
+            .issue = 314,
+            .what = "In X11 a mouse with a fine wheel scrolled three times less than any other",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: a wheel says where it is, and fingers move less than a step",
+            },
+            .elsewhere = "Wayland, whose numbers are the ones that it follows now",
+        },
+        .{
+            .issue = 315,
+            .what = "In X11 the first notch of the wheel did nothing after the touchpad was used",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: the wheel of another device goes on from where it was",
+            },
+            .elsewhere = "A pointer that comes back to the window, which already started again",
+        },
+        .{
+            .issue = 316,
+            .what = "In X11 a dialog kept the size of the old scale when the scale changed, and nobody could make it larger",
+            .class = .combination,
+            .checks = .{
+                "test.platform.x11: with another scale each window keeps the size that it has for the app",
+            },
+            .elsewhere = "Windows, which gives the new size itself",
+        },
+        .{
+            .issue = 317,
+            .what = "In X11 without one of its libraries the app said that there was no desktop",
+            .class = .platform,
+            .checks = .{
+                "test.platform.linux: with a Wayland that does not answer, the window opens in X11",
+                "test.bundle.deb: what it says of itself",
+            },
+            .elsewhere = "The guide and the package, which name the three libraries now",
+        },
+        .{
+            .issue = 318,
+            .what = "In Windows, Alt and the space bar did not open the menu of the window",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: Alt and space are left for the menu of the window, and a letter is not",
+                "test.platform.system keys: F10 and Alt alone are of the app, and Alt with others of the system too",
+            },
+            .elsewhere = "The other keys of the system with Alt",
+        },
+        .{
+            .issue = 319,
+            .what = "In Windows the app stood still while the menu of its window was open",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: the app goes on while a menu of the window is open",
+            },
+            .elsewhere = "Moving a window and changing its size, which already went on",
+        },
+        .{
+            .issue = 320,
+            .what = "In Windows an emoji that another program typed was lost",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: a letter that a program gives in two keys is written once",
+            },
+            .elsewhere = "The input method, which gives whole texts",
+        },
+        .{
+            .issue = 321,
+            .what = "In Windows, with an input method on, shortcuts of one letter did nothing where nobody had written yet",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: without anybody who writes, the letters are not of the input method",
+            },
+            .elsewhere = "Wayland, X11 and a Mac, which turn it on only for who writes",
+        },
+        .{
+            .issue = 322,
+            .what = "In Windows a window that takes no input was not seen",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: one that takes no input is as solid as the others",
+            },
+            .elsewhere = "The other kinds of windows, which are not made of layers",
+        },
+        .{
+            .issue = 323,
+            .what = "In Windows an app that asks before it closes could not keep the session from ending",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: the session waits for an app that asks, and ends the others only at its end",
+                "test.runtime.ui: an app with something to say about it closes its windows itself",
+            },
+            .elsewhere = "A Mac, which already waited. On Linux nobody asks",
+        },
+        .{
+            .issue = 325,
+            .what = "A packed app with a `;` in its name was called Unnamed, and links with a capital letter never opened",
+            .class = .platform,
+            .checks = .{
+                "test.bundle.bundle: what a desktop of Linux reads",
+            },
+            .elsewhere = "The category, where a `;` means two, and which is refused now",
+        },
+        .{
+            .issue = 326,
+            .what = "On Linux a file of a kind that only the app knows never opened with it",
+            .class = .missing,
+            .checks = .{
+                "test.bundle.bundle: a kind of file of the app is known by how its name ends",
+                "external_consumer",
+            },
+            .elsewhere = "A Mac, whose bundle already said it",
+        },
+        .{
+            .issue = 327,
+            .what = "An app that was unpacked by hand was not in the menu where the folder of its program is not looked in",
+            .class = .missing,
+            .checks = .{
+                "external_consumer",
+            },
+            .elsewhere = "The .deb and the AppImage, whose program is always found",
+        },
+        .{
+            .issue = 328,
+            .what = "Who installed the package of a test version did not get the final one",
+            .class = .platform,
+            .checks = .{
+                "test.bundle.deb: what it says of itself",
+            },
+            .elsewhere = "The name of the program, which now starts with a letter or a digit",
+        },
+        .{
+            .issue = 329,
+            .what = "A packed app took libraries to other people without the notices that their licenses ask for",
+            .class = .missing,
+            .checks = .{
+                "test.bundle.bundle: the licenses of what is inside go with the program",
+                "external_consumer",
+            },
+            .elsewhere = "What gpuzi itself is made of, whose notices go too",
+        },
+        .{
+            .issue = 330,
+            .what = "The guide said that an AppImage opens as it is, and one that was downloaded does nothing",
+            .class = .missing,
+            .checks = .{
+                "external_consumer",
+            },
+            .elsewhere = "The .deb and the archive, which keep what may run",
+        },
+        .{
+            .issue = 331,
+            .what = "A test that wrote letters with an accent wrote two wrong ones, and ended with more than 50 inputs",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.person: letters of more than one byte are written whole, and there may be many inputs",
+            },
+            .elsewhere = "What a person writes in a window, which comes as a text",
+        },
+        .{
+            .issue = 332,
+            .what = "What the news of a screen said could not be given back to the function that stops it",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.app desktop: an answer is told in the window that asked, or in the first one after it",
+            },
+            .elsewhere = "Every other number of a video, which already had its type",
+        },
+        .{
+            .issue = 333,
+            .what = "The guide named a function and an error that do not exist",
+            .class = .logic,
+            .checks = .{
+                "guide",
+                "test.guide.guide: a name that nobody has is found, in its line",
+            },
+            .elsewhere = "Every other name in backquotes of the guide",
+        },
+        .{
+            .issue = 334,
+            .what = "Eleven mistakes in what a window of X11 does were found by nobody",
+            .class = .missing,
+            .checks = .{
+                "test.platform.x11: a shortcut of the desktop does not take the focus away",
+                "test.platform.x11: a menu is drawn in its window when nobody mixes the windows",
+                "test.platform.x11: a window that is made large while it is hidden comes back large",
+                "test.platform.x11: a window that takes no input says it when it opens",
+                "test.platform.x11: a window that closes lets the screen go dark",
+                "test.platform.x11: the desktop knows of which app a window is",
+                "test.platform.x11: a title bar that is away while the window fills the screen is not missed",
+                "test.platform.x11: a size that the app asks for does nothing to a window that is maximized",
+                "test.platform.x11: a dialog that the app makes larger may be so large",
+                "test.platform.instance: a start with nothing to open is no news",
+                "test.runtime.dialog: in a window narrower than it, both of its sides are inside",
+            },
+            .elsewhere = "The windows of Windows, which have tests of their own since #318",
+        },
+        .{
+            .issue = 335,
+            .what = "A font that the computer does not have was replaced by another one without a word",
+            .class = .platform,
+            .checks = .{
+                "test.platform.font files: a family is replaced when what is used has another name",
+                "test.platform.font finder: it lists the families, and each one gives fonts",
+                "windows_test.font finder: the families of Windows have names, and one takes the place of a missing one",
+                "mac_test.font finder: on a Mac a fallback takes the place of a family that is not there",
+            },
+            .elsewhere = "The letters that a family lacks, which come from other fonts as before",
+        },
     },
 }

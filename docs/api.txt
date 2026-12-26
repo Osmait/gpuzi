@@ -1050,6 +1050,7 @@ gpuzi.Select: struct
   state: Select.state
   data: Select.data
   const none
+  fn before_destroy(*Select, *Context(Select)) void
   fn set_options(*Select, *Context(Select), []const []const u8, u32) void
   fn pick(*Select, *Context(Select), u32) void
   fn toggle(*Select, *Context(Select)) void
@@ -1306,7 +1307,8 @@ gpuzi.ScreenAsked: struct
 
 gpuzi.ScreenNews: struct
   what: ScreenNews.What
-  video: u8
+  video: u2
+  unused_video: u6
   width: u16
   height: u16
   unused: u16
@@ -1663,14 +1665,14 @@ gpuzi.testing.Person: struct
   fn init(mem.Allocator, *Ui) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!testing.Person
   fn init_with(mem.Allocator, *Ui, testing.HeadlessApp.Options) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!testing.Person
   fn deinit(*testing.Person) void
-  fn does(*testing.Person, []const testing.Input) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn does(*testing.Person, []const testing.Input) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!void
   fn waits(*testing.Person, u64) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
   fn hears(*testing.Person, testing.Event) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
-  fn clicks(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,NotSeen,VideoNotNamed}!void
-  fn clicks_with(*testing.Person, testing.MouseButton, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,NotSeen,VideoNotNamed}!void
-  fn clicks_at(*testing.Person, f32, f32) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
-  fn presses(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
-  fn writes(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn clicks(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,NotSeen,OutOfMemory,VideoNotNamed}!void
+  fn clicks_with(*testing.Person, testing.MouseButton, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,NotSeen,OutOfMemory,VideoNotNamed}!void
+  fn clicks_at(*testing.Person, f32, f32) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!void
+  fn presses(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!void
+  fn writes(*testing.Person, []const u8) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,OutOfMemory,VideoNotNamed}!void
   fn sees(*testing.Person, []const u8) bool
   fn write_tree(*testing.Person, *Io.Writer, testing.TreeOptions) error{NotSeen,WriteFailed}!void
   fn find(*testing.Person, []const u8) ?Rect
@@ -1882,6 +1884,7 @@ gpuzi.low.View: struct
   closed: ?*const fn (*anyopaque, WindowIndex) low.Reaction
   asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?low.Reaction
   asks_to_quit: ?*const fn (*anyopaque) ?low.Reaction
+  hears_close: ?*const fn (*anyopaque) bool
   runs: ?*const fn (*anyopaque, bool) void
   is_in_window: ?*const fn (*anyopaque) bool
   painted: ?*const fn (*anyopaque, WindowIndex, ?low.PaintedWindow) low.Reaction

@@ -51,7 +51,8 @@ pub const Bug = struct {
     /// What the person who used it saw.
     what: []const u8,
     class: Class,
-    /// The ones that fail without the fix. As in `Verification.automatic`.
+    /// The ones that fail without the fix. As in `Verification.automatic`, and also the tests that
+    /// run only in another system, as `windows_test.NAME` and `mac_test.NAME`.
     checks: []const []const u8,
     /// Where else the same mistake was looked for, and what was found.
     elsewhere: []const u8,

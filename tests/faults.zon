@@ -1418,7 +1418,7 @@
         .name = "focus_lost_after_what_was_modal",
         .layer = "core",
         .file = "keys.zig",
-        .find = "if (returns_to) |id| if (find(stops, id)) |index| return focus.put(stops, index);",
+        .find = "if (returns_to) |*before| if (before.find_in(stops)) |index| return focus.put(stops, index);",
         .replace = "",
         .system = "focus",
         .failure = "error: FocusLost",
@@ -3159,5 +3159,14 @@
         .replace = "frame.is_owed = true;",
         .system = "whole_app.gallery",
         .failure = "NeverRests",
+    },
+    .{
+        .name = "focus_lost_with_what_a_dialog_takes_away",
+        .layer = "core",
+        .file = "keys.zig",
+        .find = "for (before.trail[0..before.trail_count]) |id| {",
+        .replace = "for (before.trail[0..0]) |id| {",
+        .system = "focus",
+        .failure = "error: FocusLost",
     },
 }
