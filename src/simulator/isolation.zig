@@ -44,14 +44,26 @@ pub fn on_panic(message: []const u8, return_address: ?usize) noreturn {
     std.debug.defaultPanic(message, return_address);
 }
 
-/// Memory that a child and its parent both see.
+/// How many pieces of shared memory this process holds.
+pub var shared_count: u32 = 0;
+
+/// Memory that a child and its parent both see, until `release_shared`.
 pub fn create_shared(comptime T: type) !*T {
     const size = @sizeOf(T);
     const protection: linux.PROT = .{ .READ = true, .WRITE = true };
     const flags: linux.MAP = .{ .TYPE = .SHARED, .ANONYMOUS = true };
     const address = linux.mmap(null, size, protection, flags, -1, 0);
     if (linux.errno(address) != .SUCCESS) return error.SharedMemoryUnavailable;
+    shared_count += 1;
     return @ptrFromInt(address);
+}
+
+/// Nobody sees it any more from here. A child that runs keeps its own view.
+pub fn release_shared(shared: anytype) void {
+    const size = @sizeOf(@typeInfo(@TypeOf(shared)).pointer.child);
+    const result = linux.munmap(@ptrCast(shared), size);
+    assert(linux.errno(result) == .SUCCESS);
+    shared_count -= 1;
 }
 
 /// False when `work` returned an error, panicked or crashed; then `signature` says how.
@@ -91,6 +103,7 @@ pub fn finish(signature: *Signature, pid: linux.pid_t) !bool {
 
 test "isolation: an error and a success" {
     const signature = try create_shared(Signature);
+    defer release_shared(signature);
     const work = struct {
         fn run(fail: bool) !void {
             if (fail) return error.Broken;

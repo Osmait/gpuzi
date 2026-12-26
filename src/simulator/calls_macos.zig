@@ -35,6 +35,10 @@ pub fn waitpid(pid: pid_t, status: *i32, options: u32) usize {
     return result_of(std.c.waitpid(pid, status, @intCast(options)));
 }
 
+pub fn munmap(address: [*]const u8, size: usize) usize {
+    return result_of(std.c.munmap(@ptrCast(@alignCast(address)), size));
+}
+
 pub fn mmap(
     address: ?[*]align(std.heap.page_size_min) u8,
     size: usize,

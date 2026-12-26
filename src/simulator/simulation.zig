@@ -76,8 +76,22 @@ pub fn Simulation(comptime System: type) type {
             var jobs: [processes_max]Job = undefined;
             var pids: [processes_max]isolation.pid_t = undefined;
             const job_count: u32 = @intCast(@min(batch.processes, batch.seed_count));
+            var made_count: u32 = 0;
+            defer for (jobs[0..made_count]) |job| isolation.release_shared(job.shared);
+            var started_count: u32 = 0;
+            var finished_count: u32 = 0;
+            // The error that is returned is the first one, and these only have to end.
+            errdefer for (
+                jobs[finished_count..started_count],
+                pids[finished_count..started_count],
+            ) |job, pid| {
+                // One that cannot be waited for ends alone.
+                _ = isolation.finish(&job.shared.signature, pid) catch {};
+            };
             for (jobs[0..job_count], pids[0..job_count], 0..) |*job, *pid, index| {
                 const shared = try isolation.create_shared(Shared);
+                job.shared = shared;
+                made_count += 1;
                 shared.situations = .initFill(0);
                 shared.digest = 0;
                 shared.applied_count = 0;
@@ -90,6 +104,7 @@ pub fn Simulation(comptime System: type) type {
                     .events_per_seed = batch.events_per_seed,
                 } };
                 pid.* = try isolation.start(&shared.signature, job.*, run_batch);
+                started_count += 1;
             }
 
             var failed: ?*Shared = null;
@@ -98,6 +113,7 @@ pub fn Simulation(comptime System: type) type {
             var applied_count: u64 = 0;
             for (jobs[0..job_count], pids[0..job_count]) |job, pid| {
                 const shared = job.shared;
+                finished_count += 1;
                 const succeeded = try isolation.finish(&shared.signature, pid);
                 // The lowest seed that fails is always the one reported.
                 if (!succeeded and failed == null) failed = shared;
@@ -145,7 +161,6 @@ pub fn Simulation(comptime System: type) type {
         }
 
         fn shrink_failure(arena: std.mem.Allocator, shared: *Shared) !Trace(System) {
-            assert(shared.event_count > 0);
             const failure = try arena.dupe(u8, shared.signature.slice());
             const events = try arena.dupe(System.Event, shared.events[0..shared.event_count]);
             const scratch = try arena.alloc(System.Event, events.len);
@@ -154,7 +169,19 @@ pub fn Simulation(comptime System: type) type {
                 .options = shared.options,
                 .failure = failure,
             };
-            if (!try context.still_fails(events)) return error.FailureDoesNotRepeat;
+            if (!try context.still_fails(events)) {
+                std.debug.print("{s}: seed {d} failed with `{s}` after {d} events, once\n", .{
+                    System.name, shared.seed, failure, events.len,
+                });
+                return error.FailureDoesNotRepeat;
+            }
+            // The system does not even start, so there is nothing to leave out.
+            if (events.len == 0) return .{
+                .system = System.name,
+                .failure = failure,
+                .options = shared.options,
+                .events = events,
+            };
             const Subject = Shrinker(
                 System.Event,
                 ShrinkContext,
@@ -199,6 +226,7 @@ pub fn Simulation(comptime System: type) type {
         /// Null when the trace passes, otherwise how it failed.
         pub fn replay(arena: std.mem.Allocator, trace: Trace(System)) !?[]const u8 {
             const shared = try isolation.create_shared(Shared);
+            defer isolation.release_shared(shared);
             const candidate: Candidate = .{
                 .shared = shared,
                 .options = trace.options,
@@ -222,8 +250,11 @@ const CounterSystem = struct {
     limit: u32,
     situations: *std.EnumArray(Situation, u64),
 
+    /// So that a test can choose one that does not start.
+    var limit_next: u32 = 3;
+
     pub fn random_options(_: *stdx.Prng) Options {
-        return .{ .limit = 3 };
+        return .{ .limit = limit_next };
     }
 
     pub fn init(
@@ -231,6 +262,7 @@ const CounterSystem = struct {
         options: Options,
         situations: *std.EnumArray(Situation, u64),
     ) !CounterSystem {
+        if (options.limit == 0) return error.SetupFailed;
         return .{ .limit = options.limit, .situations = situations };
     }
 
@@ -277,6 +309,47 @@ test "simulation: a failure shrinks to the shortest trace, which fails when repl
     const second = (try Subject.run(arena.allocator(), batch)).failed;
     try std.testing.expectEqual(first.seed, second.seed);
     try std.testing.expectEqualDeep(first.trace, second.trace);
+}
+
+test "simulation: a system that does not start says why, with its seed" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const Subject = Simulation(CounterSystem);
+    CounterSystem.limit_next = 0;
+    defer CounterSystem.limit_next = 3;
+    const batch: Batch = .{ .seed_first = 7, .seed_count = 4, .events_per_seed = 5 };
+    const failed = (try Subject.run(arena.allocator(), batch)).failed;
+    try std.testing.expectEqual(7, failed.seed);
+    try std.testing.expectEqual(0, failed.trace.events.len);
+    try std.testing.expectEqualStrings("error: SetupFailed", failed.trace.failure);
+    const failure = try Subject.replay(arena.allocator(), failed.trace);
+    try std.testing.expectEqualStrings("error: SetupFailed", failure.?);
+}
+
+test "simulation: the memory of a run and of a replay is given back" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const Subject = Simulation(CounterSystem);
+    const before = isolation.shared_count;
+    const batch: Batch = .{
+        .seed_first = 1,
+        .seed_count = 9,
+        .events_per_seed = 9,
+        .processes = 3,
+    };
+    _ = try Subject.run(arena.allocator(), batch);
+    var failing = batch;
+    failing.events_per_seed = 200;
+    const failed = (try Subject.run(arena.allocator(), failing)).failed;
+    try std.testing.expect(try Subject.replay(arena.allocator(), failed.trace) != null);
+    const passes: Trace(CounterSystem) = .{
+        .system = "counter",
+        .failure = "",
+        .options = .{ .limit = 3 },
+        .events = &.{.reset},
+    };
+    try std.testing.expectEqual(null, try Subject.replay(arena.allocator(), passes));
+    try std.testing.expectEqual(before, isolation.shared_count);
 }
 
 test "simulation: a run that misses a situation does not pass" {
