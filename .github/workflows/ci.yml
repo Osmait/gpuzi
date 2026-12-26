@@ -11,7 +11,8 @@ jobs:
   ci:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The first one takes 24 minutes with twelve processors. GitHub gives four.
+    timeout-minutes: 120
     strategy:
       # What the others find is worth knowing too.
       fail-fast: false
