@@ -782,15 +782,6 @@
             .elsewhere = "The cut of the lines that are far away, which uses the same number",
         },
         .{
-            .issue = 359,
-            .what = "In Hindi and other scripts of India, two letters with a mark between them were taken as one",
-            .class = .logic,
-            .checks = .{
-                "test.text.grapheme: only two consonants with a linker between them are one",
-            },
-            .elsewhere = "The model of the simulation, which had the same mistake",
-        },
-        .{
             .issue = 360,
             .what = "With a video that the graphics card cannot show, each frame read its shapes back from the card",
             .class = .speed,

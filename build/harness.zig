@@ -438,7 +438,7 @@ pub const Harness = struct {
         const run = modules.run_here(b, tests);
         run.addArgs(&.{ "--module", "case", "--ledger" });
         _ = run.addOutputFileArg("tests");
-        run.expectStdErrMatch("FAIL case.unnamed_failure.test_1: TestUnexpectedResult");
+        run.expectStdErrMatch("FAIL case.unnamed_failure.test_0: TestUnexpectedResult");
         run.expectExitCode(1);
         harness.record_step(&run.step, "test_runner.unnamed_failure");
     }

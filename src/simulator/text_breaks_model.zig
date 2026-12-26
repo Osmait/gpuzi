@@ -30,14 +30,8 @@ pub fn is_grapheme_break(text: []const Letter, at: usize) bool {
     // GB9c.
     if (right.conjunct == .consonant) {
         var index = at;
-        var has_linker = false;
-        while (index > 0) : (index -= 1) switch (text[index - 1].conjunct) {
-            .extend => {},
-            .linker => has_linker = true,
-            .none, .consonant => break,
-        };
-        const has_consonant = index > 0 and text[index - 1].conjunct == .consonant;
-        if (has_linker and has_consonant) return false;
+        while (index > 0 and text[index - 1].conjunct == .extend) index -= 1;
+        if (index > 0 and text[index - 1].conjunct == .linker) return false;
     }
     // GB11.
     if (right.pictograph != .none and left.grapheme == .zwj) {

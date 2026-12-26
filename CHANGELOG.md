@@ -39,7 +39,6 @@ Until 1.0, a new middle number may break an app and a new last number never does
   trackpad, nor tells the wrong element that the focus left it.
 - Two entities that destroy each other in `before_destroy` no longer end the app.
 - What is cut, scrolled away or leaving is not found by a screen reader at a point, nor read as a part of a name.
-- Hindi and other scripts of India: two letters are one only when a linker joins them.
 - SVG: a line that is turned and then flattened has all of its corners.
 - Writing at the end of a very long line, and pressing in a long text, take as long as in a short one.
 - A window that changes its size at a bad moment in X11 or Windows, and one that hears its first size late, are
