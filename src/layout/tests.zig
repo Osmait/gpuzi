@@ -461,9 +461,40 @@ test "layout: letters inside of a column that wraps are looked for at the first 
         style.content.height = height;
         restyle(&engine, &sample, other, style);
         engine.compute(sample.tree(), root, available);
-        var fresh: Engine = try .init(allocator, sample.parent.len);
-        defer fresh.deinit(allocator);
-        fresh.compute(sample.tree(), root, available);
-        for (engine.rects, fresh.rects) |kept, new| try expectEqual(new, kept);
+        try expect_as_new(&engine, sample.tree(), root, available);
     }
+}
+
+test "layout: letters inside of a column that wraps stay when only what is around it changes" {
+    var sample: Sample(7) = .{};
+    const root = sample.add(none, .{});
+    const row = sample.add(root, .{ .direction = .row, .align_items = .baseline });
+    const size: Size = .{ .width = 10, .height = 10 };
+    const beside = sample.add(row, .{ .content = size });
+    const column = sample.add(row, .{ .wrap = true });
+    const card = sample.add(column, .{});
+    _ = sample.add(card, .{ .aspect = 0.5, .content = size });
+    _ = sample.add(column, .{ .width = .{ .points = 70 }, .content = size });
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    // The window, and then the item beside the column.
+    for ([_]f32{ 200, 12, 200, 12 }) |height| {
+        const available: Size = .{ .width = 200, .height = height };
+        engine.compute(sample.tree(), root, available);
+        try expect_as_new(&engine, sample.tree(), root, available);
+    }
+    const available: Size = .{ .width = 200, .height = 200 };
+    for ([_]f32{ 5, 40, 10 }) |height| {
+        restyle(&engine, &sample, beside, .{ .content = .{ .width = 10, .height = height } });
+        engine.compute(sample.tree(), root, available);
+        try expect_as_new(&engine, sample.tree(), root, available);
+    }
+}
+
+/// What was there before leaves no mark: a new engine puts every box in the same place.
+fn expect_as_new(engine: *const Engine, tree: anytype, root: u32, available: Size) !void {
+    var fresh: Engine = try .init(allocator, @intCast(engine.rects.len));
+    defer fresh.deinit(allocator);
+    fresh.compute(tree, root, available);
+    for (engine.rects, fresh.rects) |kept, new| try expectEqual(new, kept);
 }

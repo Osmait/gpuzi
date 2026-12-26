@@ -348,6 +348,7 @@
             .class = .combination,
             .checks = .{
                 "test.layout.layout: letters inside of a column that wraps are looked for at the first width",
+                "test.layout.layout: letters inside of a column that wraps stay when only what is around it changes",
                 "simulation.regressions",
             },
             .elsewhere = "The other sizes that are kept from one pass to the next, in the simulation of the layout",

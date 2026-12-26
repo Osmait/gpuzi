@@ -545,6 +545,7 @@ pub const Engine = struct {
                 while (child != none) : (child = engine.nodes[child].next_dirty) {
                     engine.sizing.push(child);
                 }
+                engine.loosen_items(tree, queued);
             }
         }
         while (index > 0) {
@@ -598,7 +599,11 @@ pub const Engine = struct {
         const wraps_column = grid == null and style.wrap and style.direction == .column;
         if (grid) |rows_and_columns| {
             engine.arrange_grid(tree, node, rows_and_columns, space);
-        } else if (style.direction == .row) engine.arrange_row(tree, node, space);
+        } else if (style.direction == .row) {
+            engine.arrange_row(tree, node, space);
+            var items = engine.items_on_line(tree, node);
+            while (items.next()) |item| _ = engine.loosen(tree, item);
+        }
         var child = tree.first_child[node];
         while (child != none) : (child = tree.next_sibling[child]) {
             engine.visited_count += 1;
@@ -616,7 +621,7 @@ pub const Engine = struct {
             assert(child_width >= 0);
             // A column that wraps stretches its items later, when it places them. But when somebody
             // around looks for letters in there, they are where the first width leaves them.
-            const waits = wraps_column and !given.flags.baseline_used;
+            const waits = wraps_column and !engine.nodes[node].flags.baseline_used;
             const is_outdated = given.flags.dirty or given.width != child_width or
                 !(waits or given.width_arranged == child_width or
                     takes_late_width(tree, child));
@@ -628,6 +633,89 @@ pub const Engine = struct {
                 given.width_arranged = width_unknown;
             }
         }
+    }
+
+    /// Of a row whose own widths stay: some item may change its height, and then all of them meet
+    /// again.
+    fn loosen_items(engine: *Engine, tree: Tree, row: u32) void {
+        var items = engine.items_on_line(tree, row);
+        while (items.next()) |item| {
+            // The dirty ones are in the queue.
+            if (engine.loosen(tree, item) and !engine.nodes[item].flags.dirty) {
+                engine.sizing.push(item);
+            }
+        }
+    }
+
+    /// The items of a row whose letters meet. None in any other box.
+    const ItemsOnLine = struct {
+        engine: *Engine,
+        tree: Tree,
+        row: u32,
+        item: u32,
+
+        fn next(items: *ItemsOnLine) ?u32 {
+            while (items.item != none) {
+                items.engine.visited_count += 1;
+                const item = items.item;
+                items.item = items.tree.next_in_flow(item);
+                if (stands_on_line(items.tree, items.row, item)) return item;
+            }
+            return null;
+        }
+    };
+
+    fn items_on_line(engine: *Engine, tree: Tree, row: u32) ItemsOnLine {
+        const style = &tree.style_of(row);
+        const is_row = style.direction == .row and tree.grid_of(row) == null;
+        // Of several lines only the last one is remembered.
+        const may_have = engine.nodes[row].has_letters or style.wrap or
+            style.align_items == .baseline or engine.nodes[row].flags.touched;
+        return .{
+            .engine = engine,
+            .tree = tree,
+            .row = row,
+            .item = if (is_row and may_have) tree.first_in_flow(row) else none,
+        };
+    }
+
+    /// The letters of an item of a row are where the first widths leave them. When a column that
+    /// wraps in there stretched what it has since then, the boxes down to it get their widths
+    /// again. Says whether there is one.
+    fn loosen(engine: *Engine, tree: Tree, item: u32) bool {
+        var is_stretched = false;
+        for ([_]bool{ false, true }) |is_marking| {
+            if (is_marking and !is_stretched) return false;
+            var node = item;
+            // As `baseline_of` goes down.
+            for (0..engine.nodes.len) |_| {
+                engine.visited_count += 1;
+                if (is_marking) {
+                    engine.nodes[node].width_arranged = width_unknown;
+                    engine.nodes[node].flags.baseline_used = true;
+                }
+                if (tree.first_child[node] == none) break;
+                const style = &tree.style_of(node);
+                const is_grid = tree.grid_of(node) != null;
+                const is_row = style.direction == .row and !is_grid;
+                if (is_row and engine.nodes[node].ascent > 0) break;
+                if (!is_marking and !is_row and !is_grid and style.wrap) {
+                    is_stretched = is_stretched or engine.has_stretched(tree, node);
+                }
+                node = engine.top_item(tree, node, style, is_row);
+                if (node == none) break;
+            }
+        }
+        return true;
+    }
+
+    fn has_stretched(engine: *Engine, tree: Tree, column: u32) bool {
+        var child = tree.first_in_flow(column);
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            engine.visited_count += 1;
+            if (engine.nodes[child].width_arranged != engine.nodes[child].width) return true;
+        }
+        return false;
     }
 
     fn arrange_row(engine: *Engine, tree: Tree, node: u32, space: f32) void {
@@ -1040,6 +1128,10 @@ pub const Engine = struct {
             engine.share_lines(tree, node, height);
         }
         const width = @max(rect.width - Side.of(style, .horizontal).padding, 0);
+        var items = engine.items_on_line(tree, node);
+        while (items.next()) |item| {
+            if (engine.loosen(tree, item)) engine.size_subtree(tree, item, .assigned);
+        }
         if (grid == null) engine.place_lines(tree, node, .{
             .axis = main,
             .space = if (main == .horizontal) width else height,
