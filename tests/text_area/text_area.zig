@@ -110,7 +110,7 @@ const Model = struct {
     size: u32 = 0,
     cursor: u32 = 0,
     anchor: u32 = 0,
-    /// The column that up and down keep while the caret stays where they left it.
+    /// The column that up and down keep until anything else is pressed.
     goal: ?struct { column: f32, offset: u32, text: u64 } = null,
 
     const Row = struct { start: u32, end: u32, has_break: bool };
@@ -264,6 +264,10 @@ const Model = struct {
     }
 
     fn act(model: *Model, action: Action) void {
+        switch (action) {
+            .up, .down, .select_up, .select_down => {},
+            else => model.goal = null,
+        }
         switch (action) {
             .letter_a => model.write("a"),
             .letter_b => model.write("b"),
@@ -432,6 +436,7 @@ fn run_seed(allocator: std.mem.Allocator, seed: u64) !void {
             if (!std.mem.eql(u8, editor.bytes(), model.text())) return error.UndoChangedText;
             model.cursor = editor.cursor;
             model.anchor = editor.anchor;
+            model.goal = null;
         }
         check(&case, &model) catch |failure| {
             std.debug.print("text_area: seed {d}, after {d} actions: {s}\n", .{

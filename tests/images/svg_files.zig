@@ -273,12 +273,6 @@ const large_files = [_][]const Part{
         .{ "<path d='M4 0v9'/>", 4 },
         .{ "</g>", 1 },
     },
-    // The color around a gradient, after many tags and for many stops.
-    &.{
-        .{ start, 1 },                          .{ "<g></g>", 2_000 },
-        .{ "<linearGradient id='a'>", 1 },      .{ "<stop stop-color='currentColor'/>", 200 },
-        .{ "</linearGradient>" ++ painted, 1 },
-    },
 };
 const painted = "<path d='M0 0h1v1' fill='url(#a)'/>";
 
@@ -329,7 +323,14 @@ fn large_ones(arena: std.mem.Allocator) !void {
     try said.writer.splatBytesAll(" b=''", 60);
     try said.writer.writeAll("/>");
     try said.writer.splatBytesAll("<use href='#a'/>", 2_000);
-    for ([_]*std.Io.Writer.Allocating{ &page, &sheet, &said }, 0..) |file, index| {
+    // The color around a gradient, which is looked for once, after many tags and for many stops.
+    var around: std.Io.Writer.Allocating = .init(arena);
+    try around.writer.writeAll(start);
+    try around.writer.splatBytesAll("<g></g>", 2_000);
+    try around.writer.writeAll("<linearGradient id='a'>");
+    try around.writer.splatBytesAll("<stop stop-color='currentColor'/>", 200);
+    try around.writer.writeAll("</linearGradient>" ++ painted);
+    for ([_]*std.Io.Writer.Allocating{ &page, &sheet, &said, &around }, 0..) |file, index| {
         try file.writer.writeAll("</svg>");
         var kept: svg.Words = .{ .all = words };
         _ = svg.read(file.written(), &kept) catch |failure| {
