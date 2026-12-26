@@ -301,8 +301,8 @@ pub const Renderer = struct {
         };
         if (left_out.eql(.empty)) return;
         // The next frame tries again.
-        const all: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
-        leave_out(all[0..content.primitives.len], left_out);
+        const sent: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
+        leave_out(content.primitives, sent, left_out);
     }
 
     /// Whether the last frame of a slot left the graphics card. Asked once for each frame.

@@ -63,24 +63,31 @@ pub const Popup = struct {
         const size = content.size;
         assert(!size.is_empty());
         assert(std.meta.eql(size, device.limited(size)));
-        if (popup.owner != content.surface) try popup.take(device, content.surface);
+        if (popup.owner != content.surface) {
+            try popup.wait_busy(renderer, index);
+            try popup.take(device, content.surface);
+        }
         try popup.reclaim(device);
         const swapchain = &popup.swapchain;
         if (!std.meta.eql(swapchain.size, size)) {
-            const place = popup.retired_place() orelse return false;
+            const old = swapchain.handle;
+            const place = popup.retired_place();
+            if (old != .null and place == null) return false;
+            const now = try Swapchain.look(device, popup.surface, size);
             try popup.wait_busy(renderer, index);
-            place.* = swapchain.*;
+            if (old != .null) place.?.* = swapchain.*;
             // Also when there is no new one, the old one is of no more use.
             swapchain.* = .{};
             swapchain.* = try .init(device, .{
                 .surface = popup.surface,
+                .capabilities = now,
                 .format = format,
                 .size = size,
                 .images_wanted = images_wanted,
                 .mode = mode,
                 // Its corners are round, so what is around them has to be seen through.
                 .is_clear = true,
-                .old = place.handle,
+                .old = old,
             });
         }
         const turn = popup.turn;
@@ -136,13 +143,15 @@ pub const Popup = struct {
         popup.swapchain.size = .{ .width = 0, .height = 0 };
     }
 
-    /// Draws on another surface from now on. Surfaces of popups stay, so this is rare.
+    /// Draws on another surface from now on. Surfaces of popups stay, so this is rare. The GPU may
+    /// not be drawing it, and nobody may have to wait for its fences any more.
     fn take(popup: *Popup, device: *Device, surface: *anyopaque) !void {
         if (popup.owner != null) {
             try device.handle.deviceWaitIdle();
             try popup.wait_released(device);
         }
         popup.destroy(device);
+        errdefer popup.destroy(device);
         popup.surface = try device.create_surface(surface);
         popup.owner = surface;
         for (&popup.acquired) |*semaphore| {

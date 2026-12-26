@@ -228,9 +228,10 @@ pub const GpuSystem = struct {
             .compositor_drops => _ = system.compositor_takes(.dropped),
             .compositor_releases => _ = system.compositor_releases(),
             .reclaim => _ = try system.reclaim(),
-            .swapchain_turns_stale => if (system.newest != null) {
+            // It is still the one of its surface, which the next one has to say.
+            .swapchain_turns_stale => if (system.newest) |newest| {
                 system.schedule.swapchain_stale();
-                system.newest = null;
+                system.unwanted = system.swapchain_ids[newest];
                 system.situations.getPtr(.stale).* += 1;
             },
             .kind_changes => {

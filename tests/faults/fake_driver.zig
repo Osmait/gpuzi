@@ -75,6 +75,11 @@ pub const Driver = struct {
     extents: [objects_max]vk.Extent2D = @splat(.{ .width = 0, .height = 0 }),
     /// The `wl_surface` of each surface, and of each swapchain.
     surfaces: [objects_max]?*anyopaque = @splat(null),
+    /// Of each swapchain, its surface, and whether another one took its place there.
+    surface_of: [objects_max]u32 = @splat(0),
+    is_retired: [objects_max]bool = @splat(false),
+    /// Of the fences: something that was asked for ends with it, or already did.
+    is_used: [objects_max]bool = @splat(false),
     /// Which images got something from a buffer.
     copied: [objects_max]bool = @splat(false),
     /// Number 0 is the null handle.
@@ -216,6 +221,21 @@ pub const Driver = struct {
         if (self.backgrounds_count == self.backgrounds.len) return;
         self.backgrounds[self.backgrounds_count] = color;
         self.backgrounds_count += 1;
+    }
+
+    /// A surface has one swapchain, and another one only takes its place when it says so.
+    fn give_up(old: vk.SwapchainKHR, surface: vk.SurfaceKHR, name: []const u8) void {
+        driver.is_retired[to_number(old)] = true;
+        for (driver.surface_of, driver.alive, driver.is_retired) |other, is_alive, is_retired| {
+            if (other == to_number(surface) and is_alive and !is_retired) blame(name);
+        }
+    }
+
+    /// A fence is used once, and then it is only right after `vkResetFences`.
+    fn use_fence(fence: vk.Fence, name: []const u8) void {
+        check_alive(fence, name);
+        if (driver.is_used[to_number(fence)]) blame(name);
+        driver.is_used[to_number(fence)] = true;
     }
 
     /// The null handle is not alive either.
@@ -416,6 +436,7 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 const is_free = wanted.width == std.math.maxInt(u32);
                 if (!is_free and !std.meta.eql(wanted, extent)) blame(name);
                 if (info.old_swapchain != .null) Driver.check_alive(info.old_swapchain, name);
+                Driver.give_up(info.old_swapchain, info.surface, name);
             }
             const result = Driver.may_fail(name);
             if (result != .success) return result;
@@ -424,12 +445,16 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 if (is_first and driver.first_memory_is_full) return .error_out_of_device_memory;
             }
             out.* = Driver.create(Handle, owner_number(owner));
-            if (Handle == vk.SurfaceKHR) driver.surfaces[to_number(out.*)] =
-                if (@hasField(@TypeOf(info.*), "window")) null else info.surface;
+            if (Handle == vk.SurfaceKHR) {
+                const has_number = @hasField(@TypeOf(info.*), "window");
+                const surface = &driver.surfaces[to_number(out.*)];
+                surface.* = if (has_number) @ptrFromInt(info.window) else info.surface;
+            }
             const size = &driver.sizes[to_number(out.*)];
             if (Handle == vk.Image) size.* = info.extent.width;
             if (Handle == vk.SwapchainKHR) {
                 driver.extents[to_number(out.*)] = info.image_extent;
+                driver.surface_of[to_number(out.*)] = to_number(info.surface);
                 driver.surfaces[to_number(out.*)] = driver.surfaces[to_number(info.surface)];
                 driver.waits[to_number(out.*)] = info.present_mode == .fifo_khr;
                 driver.is_unanswered[to_number(out.*)] = false;
@@ -956,7 +981,7 @@ fn present(
     Driver.check_alive(info.p_swapchains[0], name);
     Driver.check_alive(info.p_wait_semaphores.?[0], name);
     const fences: *const vk.SwapchainPresentFenceInfoEXT = @ptrCast(@alignCast(info.p_next.?));
-    Driver.check_alive(fences.p_fences[0], name);
+    Driver.use_fence(fences.p_fences[0], name);
     const result = Driver.may_be_outdated(name);
     if (result != .success) return result;
     driver.present_count += 1;
@@ -983,7 +1008,7 @@ fn submit(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     const name = "vkQueueSubmit2";
     Driver.check_alive(queue, name);
-    Driver.check_alive(fence, name);
+    Driver.use_fence(fence, name);
     for (list.?[0..count]) |info| {
         for (info.p_command_buffer_infos.?[0..info.command_buffer_info_count]) |commands| {
             Driver.check_alive(commands.command_buffer, name);
@@ -1033,6 +1058,7 @@ fn reset_fences(
     for (fences[0..count]) |fence| {
         Driver.check_alive(fence, "vkResetFences");
         driver.is_presenting[to_number(fence)] = false;
+        driver.is_used[to_number(fence)] = false;
     }
     return Driver.may_fail("vkResetFences");
 }

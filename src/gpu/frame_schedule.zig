@@ -149,9 +149,10 @@ pub const FrameSchedule = struct {
         schedule.retire_current();
     }
 
-    /// The window no longer accepts the current swapchain, whatever its size.
+    /// The window no longer accepts the current swapchain, whatever its size. It is still the one
+    /// of its surface, until another one takes its place.
     pub fn swapchain_stale(schedule: *FrameSchedule) void {
-        schedule.retire_current();
+        schedule.replace();
     }
 
     fn retire_current(schedule: *FrameSchedule) void {

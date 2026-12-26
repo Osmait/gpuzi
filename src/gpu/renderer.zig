@@ -292,7 +292,7 @@ pub const Renderer = struct {
         const has_videos = try renderer.has_new_videos(&content);
         if (renderer.videos) |*videos| if (!videos.left_out.eql(.empty)) {
             const sent: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
-            leave_out(sent[0..content.primitives.len], videos.left_out);
+            leave_out(content.primitives, sent, videos.left_out);
         };
         const copies = content.uploads.len > 0 or !textures.is_ready or has_videos;
         // An older layer only hears a mistake with the glyphs when it sees both in one place.

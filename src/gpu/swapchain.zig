@@ -32,8 +32,28 @@ pub const Swapchain = struct {
     images: [images_max]Image = @splat(.{}),
     image_count: u32 = 0,
 
+    /// What the surface can do now. Looked at before the swapchain of now is given up, which goes
+    /// on being the one of the surface until another one is asked for.
+    pub fn look(device: *const Device, surface: vk.SurfaceKHR, size: Size) !Capabilities {
+        const capabilities = try device.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
+            device.physical,
+            surface,
+        );
+        // In X11 and on Windows the images are as large as the window, whose size changes without
+        // waiting for anybody. In Wayland they give it its size, and it has none of its own.
+        const now = capabilities.current_extent;
+        if (device.sizes_windows() and (now.width != size.width or now.height != size.height)) {
+            return error.SizeChanged;
+        }
+        return capabilities;
+    }
+
+    const Capabilities = vk.SurfaceCapabilitiesKHR;
+
     pub const Options = struct {
         surface: vk.SurfaceKHR,
+        /// What `look` said of the same surface and size.
+        capabilities: Capabilities,
         format: vk.SurfaceFormatKHR,
         size: Size,
         images_wanted: u32,
@@ -44,11 +64,9 @@ pub const Swapchain = struct {
         old: vk.SwapchainKHR = .null,
     };
 
+    /// The old one is given up also when this fails.
     pub fn init(device: *Device, options: Options) !Swapchain {
-        const capabilities = try device.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
-            device.physical,
-            options.surface,
-        );
+        const capabilities = options.capabilities;
         // Zero means that there is no maximum.
         const most = if (capabilities.max_image_count == 0)
             images_max
@@ -58,13 +76,6 @@ pub const Swapchain = struct {
         const is_clear = options.is_clear and
             capabilities.supported_composite_alpha.pre_multiplied_khr;
         const size = options.size;
-        // In X11 and on Windows the images are as large as the window, whose size changes without
-        // waiting for anybody. In Wayland they give it its size, and it has none of its own.
-        const now = capabilities.current_extent;
-        const is_sized = device.sizes_windows();
-        if (is_sized and (now.width != size.width or now.height != size.height)) {
-            return error.SizeChanged;
-        }
         const alphas = capabilities.supported_composite_alpha;
         var swapchain: Swapchain = .{ .size = size };
         errdefer swapchain.deinit(device);
@@ -80,7 +91,7 @@ pub const Swapchain = struct {
             .pre_transform = capabilities.current_transform,
             .composite_alpha = if (is_clear)
                 .{ .pre_multiplied_khr = true }
-            else if (is_sized and !alphas.opaque_khr)
+            else if (device.sizes_windows() and !alphas.opaque_khr)
                 .{ .inherit_khr = true }
             else
                 .{ .opaque_khr = true },

@@ -29,15 +29,22 @@ pub fn shown_in(primitive: *const scene.Primitive) VideoIndex {
 }
 
 /// Makes the boxes of these videos clear, in what goes to the graphics card. It cannot read them,
-/// which is not a reason to end the app.
-pub fn leave_out(primitives: []scene.Primitive, videos: VideoSet) void {
-    for (primitives) |*primitive| {
+/// which is not a reason to end the app. What was `sent` is only written: it may be memory of the
+/// card, which the computer reads very slowly.
+pub fn leave_out(
+    primitives: []const scene.Primitive,
+    sent: [*]scene.Primitive,
+    videos: VideoSet,
+) void {
+    for (primitives, sent) |*primitive, *there| {
         if (primitive.kind != .video) continue;
         if (!videos.isSet(shown_in(primitive))) continue;
-        primitive.color.alpha = 0;
+        var clear = primitive.*;
+        clear.color.alpha = 0;
         // The shader reads it anyway, and then only a pixel that every image has.
         const sides: [2]u16 = .{ 1, 1 };
-        primitive.border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&sides));
+        clear.border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&sides));
+        there.* = clear;
     }
 }
 
@@ -181,10 +188,17 @@ test "videos: one with a frame that is too large for an image is left out, and n
         .size = sizes[index],
         .is_wide = index == 3,
     }, .everywhere);
-    var sent: [4]scene.Primitive = content.items()[0..4].*;
-    leave_out(&sent, too_large);
-    const alphas = [_]u8{ 255, 255, 0, 0 };
-    for (sent, alphas) |primitive, alpha| try std.testing.expectEqual(alpha, primitive.color.alpha);
+    // Nobody reads what was sent, so it may say anything here.
+    var other = content.items()[0];
+    other.color.alpha = 9;
+    var sent: [4]scene.Primitive = @splat(other);
+    leave_out(content.items(), &sent, too_large);
+    for (sent[0..2]) |primitive| try std.testing.expectEqual(other, primitive);
+    for (sent[2..], content.items()[2..]) |primitive, asked| {
+        try std.testing.expectEqual(0, primitive.color.alpha);
+        try std.testing.expectEqual(.video, primitive.kind);
+        try std.testing.expectEqual(asked.parameters, primitive.parameters);
+    }
     try videos.show(2, null);
     try std.testing.expectEqual(bit(3), videos.larger_than(limit));
 }

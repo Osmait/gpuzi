@@ -662,13 +662,69 @@ fn draw_in_x11(allocator: std.mem.Allocator) !void {
     window.resize(.{ .width = 12, .height = 8 });
     started = (try window.start()).?;
     try std.testing.expect(try window.finish(started, white, &.{}));
+    // And smaller while its images are still good, so that the app asks for a size that it had.
+    window.taken();
+    driver.window_size.width = 10;
+    window.resize(.{ .width = 11, .height = 8 });
+    try std.testing.expectEqual(null, try window.start());
+    window.resize(.{ .width = 10, .height = 8 });
+    started = (try window.start()).?;
+    try std.testing.expect(try window.finish(started, white, &.{}));
+    // The same of a popup, which has a size of its own.
+    for ([_][2]u32{ .{ 10, 10 }, .{ 11, 10 }, .{ 12, 10 }, .{ 12, 12 } }) |case| {
+        const wanted, const now = case;
+        driver.window_size.width = now;
+        try std.testing.expectEqual(wanted == now, try window.draw_popup(0, .{
+            .surface = @ptrFromInt(0x40_0002),
+            .size = .{ .width = wanted, .height = 8 },
+            .offset = .{ 0, 0 },
+            .primitives = &.{},
+        }));
+    }
+}
+
+/// A window that has no size until its first news, which come while the device opens.
+fn draw_sized_late(allocator: std.mem.Allocator) !void {
+    var display: u32 = 0;
+    var surface: u32 = 0;
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surface,
+        .size = .{ .width = 0, .height = 0 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    try std.testing.expectEqual(null, try window.start());
+    // Larger than what the device can draw, which nobody knows yet.
+    window.resize(.{ .width = 8, .height = 100_000 });
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    try std.testing.expect(window.frame_size().height < 100_000);
+    try std.testing.expect(try window.finish(started, white, &.{}));
+}
+
+test "faults: a window that hears its size while the device opens is drawn" {
+    start_again();
+    try draw_sized_late(std.testing.allocator);
+    try expect_clean();
 }
 
 test "faults: a window of X11 that changed its size is drawn when the app hears it" {
-    start_again();
-    fake_driver.driver.has_no_mailbox = true;
-    try draw_in_x11(std.testing.allocator);
-    try expect_clean();
+    for ([_]bool{ false, true }) |keeps_shown| {
+        start_again();
+        fake_driver.driver.has_no_mailbox = true;
+        // Then the images of before are still there when others are asked for.
+        fake_driver.driver.keeps_shown = keeps_shown;
+        try draw_in_x11(std.testing.allocator);
+        try expect_clean();
+    }
 }
 
 test "faults: a popup without a free image is drawn as soon as there is one" {

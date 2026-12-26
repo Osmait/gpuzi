@@ -321,6 +321,9 @@ pub const Window = struct {
 
     pub fn resize(window: *Window, size: Size) void {
         window.options.size = size;
+        // Another thread may be opening the device now, so nobody looks at it here. The size is
+        // looked at again when it ends.
+        if (window.opening != null) return window.schedule.resize(size);
         // Without a device its limit is unknown. The recovery looks at the size again.
         if (window.device.is_open) window.schedule.resize(window.device.limited(size));
     }
@@ -389,13 +392,15 @@ pub const Window = struct {
             .recover => try window.recover(),
             .give_up => return error.DeviceLost,
             .create_swapchain => |request| {
-                const old = if (request.old) |index| window.swapchains[index].handle else .null;
-                window.create_swapchain(request.index, request.size, old) catch |failure| {
-                    window.schedule.swapchain_failed();
+                const size = request.size;
+                const now = Swapchain.look(window.device, window.surface, size) catch |failure| {
                     // The app hears its new size soon, and draws then.
                     if (failure == error.SizeChanged) return null;
                     return failure;
                 };
+                const old = if (request.old) |index| window.swapchains[index].handle else .null;
+                errdefer window.schedule.swapchain_failed();
+                try window.create_swapchain(request.index, size, now, old);
                 window.schedule.swapchain_created(request.index);
             },
             .draw => |frame| {
@@ -581,11 +586,13 @@ pub const Window = struct {
         window: *Window,
         index: u32,
         size: Size,
+        capabilities: vk.SurfaceCapabilitiesKHR,
         old: vk.SwapchainKHR,
     ) !void {
         assert(window.swapchains[index].handle == .null);
         window.swapchains[index] = try .init(window.device, .{
             .surface = window.surface,
+            .capabilities = capabilities,
             .format = window.format,
             .size = size,
             .is_clear = window.options.is_clear,
