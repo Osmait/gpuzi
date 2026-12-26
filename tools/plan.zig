@@ -1,4 +1,6 @@
-//! plan verify --ledger FILE...   Fails when the plan, its registry and what ran disagree.
+//! plan verify --ledger FILE...   Fails when the plan, its registry and what ran disagree. With
+//!                                `--elsewhere FILE`, other computers run the checks of that file,
+//!                                and it says how many they are.
 //! plan release --ledger FILE...  Also says what 1.0 still needs, and fails while there is any.
 //! plan digest                    Identifies the current source, for files in `evidence/`.
 //!
@@ -99,10 +101,15 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
     if (arguments.len % 2 != 0) return error.MissingValue;
     var ledger: std.ArrayList([]const u8) = .empty;
     for (0..arguments.len / 2) |pair| {
-        if (!std.mem.eql(u8, arguments[pair * 2], "--ledger")) return error.UnknownFlag;
+        const is_elsewhere = std.mem.eql(u8, arguments[pair * 2], "--elsewhere");
+        const is_ledger = std.mem.eql(u8, arguments[pair * 2], "--ledger");
+        if (!is_ledger and !is_elsewhere) return error.UnknownFlag;
         const text = try repository.read(arguments[pair * 2 + 1]);
+        const before = ledger.items.len;
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
         while (lines.next()) |line| try ledger.append(repository.arena, line);
+        if (is_elsewhere) std.debug.print("plan: {d} checks did not run here: another computer " ++
+            "has to run them\n", .{ledger.items.len - before});
     }
     const bugs = try repository.read_zon(registry.Bugs, bugs_path);
     return .{

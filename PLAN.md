@@ -546,8 +546,8 @@ Nothing of 1.0 waits for them (ADR 0122):
   plan [R3].
 - **Changes:** small pull requests, linear history, messages with the reason. An architecture decision
   carries an ADR [R4].
-- **CI:** `zig build ci` does the same locally and on GitHub. Actions pinned by SHA and minimal
-  permissions [R5].
+- **CI:** `zig build ci` does the same locally and on GitHub, where several computers share it. Actions
+  pinned by SHA and minimal permissions [R5].
 - **Zig:** only the stable version, today 0.17.1 [R6].
 - **Versions 0.x:** breaking changes go in minor versions and with a migration guide [R7].
 

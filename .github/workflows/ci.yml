@@ -1,4 +1,5 @@
-# The same command a developer runs. Nothing is checked only here.
+# What `zig build ci` does on one computer, shared by seven, because one of GitHub is too small for it.
+# Nothing is checked only here (ADR 0145).
 name: ci
 on:
   push:
@@ -8,9 +9,21 @@ permissions:
   contents: read
 jobs:
   ci:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    # It takes some 4 minutes with twelve processors. GitHub gives fewer.
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      # What the others find is worth knowing too.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: checks, run: zig build ci -Dshard=none }
+          - { name: faults 1, run: zig build faults -Dshard=1/6 }
+          - { name: faults 2, run: zig build faults -Dshard=2/6 }
+          - { name: faults 3, run: zig build faults -Dshard=3/6 }
+          - { name: faults 4, run: zig build faults -Dshard=4/6 }
+          - { name: faults 5, run: zig build faults -Dshard=5/6 }
+          - { name: faults 6, run: zig build faults -Dshard=6/6 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +47,7 @@ jobs:
           tar --extract --file zig.tar.xz --strip-components 1 --directory "$RUNNER_TEMP/zig"
           rm zig.tar.xz
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
-      - run: zig build ci
+      - run: ${{ matrix.run }}
   # Eighteen commits once had tests that did not compile on a Mac, and nobody knew. The minutes of a Mac
   # cost ten times more in a private repository, so there the maintainer runs this on a Mac of their own.
   mac:

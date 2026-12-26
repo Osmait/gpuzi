@@ -5,6 +5,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const examples_zig = @import("build/examples.zig");
 const Harness = @import("build/harness.zig").Harness;
+const Shard = @import("build/harness.zig").Shard;
 const library = @import("build/library.zig");
 
 const LazyPath = std.Build.LazyPath;
@@ -41,6 +42,7 @@ pub fn build(b: *std.Build) void {
         .checks = .empty,
         .module = b.option([]const u8, "module", help),
         .fault = b.option([]const u8, "fault", "With `zig build faults`, only the ones named so"),
+        .shard = Shard.from_options(b),
         .examples = examples,
         .has_own_text = has_own_text,
         .short = b.step("check", "What to run after each change, in about a minute"),

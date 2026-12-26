@@ -37,7 +37,7 @@ sudo apt-get install vulkan-validationlayers mesa-vulkan-drivers xkb-data libx11
 ```
 
 `zig build ci` takes twenty to forty minutes the first time, and some 20 GB of disk in `.zig-cache`. If your
-computer cannot, send the change with `check` passing and say so.
+computer cannot, send the change with `check` passing and say so: GitHub runs everything.
 
 Zig writes `failed command` after a test that left a warning on the screen, also when it passed. What counts is
 the number that the build ends with: `echo $?` says 0 when everything passed.

@@ -94,6 +94,37 @@ const mistakes = [_]Mistake{
     },
 };
 
+/// `2/6` is the second of six parts. `none` leaves them all to other computers.
+pub const Shard = struct {
+    index: Part,
+    count: Part,
+
+    const Part = u16;
+
+    pub const whole: Shard = .{ .index = 1, .count = 1 };
+    pub const none: Shard = .{ .index = 0, .count = 1 };
+
+    pub fn parse(text: []const u8) ?Shard {
+        if (std.mem.eql(u8, text, "none")) return none;
+        const slash = std.mem.indexOfScalar(u8, text, '/') orelse return null;
+        const index = std.fmt.parseInt(Part, text[0..slash], 10) catch return null;
+        const count = std.fmt.parseInt(Part, text[slash + 1 ..], 10) catch return null;
+        if (index == 0 or index > count) return null;
+        return .{ .index = index, .count = count };
+    }
+
+    pub fn from_options(b: *std.Build) Shard {
+        const help = "The part of the faults that this computer tries, such as 2/6, or none";
+        const text = b.option([]const u8, "shard", help) orelse return whole;
+        return parse(text) orelse std.debug.panic("-Dshard={s} is not like 2/6, nor none", .{text});
+    }
+
+    /// Whether this part has the fault at `position` of the list. Each one is in a single part.
+    fn has(shard: Shard, position: usize) bool {
+        return shard.index > 0 and position % shard.count == shard.index - 1;
+    }
+};
+
 pub const Harness = struct {
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -102,6 +133,10 @@ pub const Harness = struct {
     /// To finish sooner while working. The plan then misses the other ones, and says so.
     module: ?[]const u8,
     fault: ?[]const u8,
+    /// The part of the faults that this computer tries, when several share them.
+    shard: Shard,
+    /// The names of the ones that it leaves to the others. The verifier says how many they are.
+    elsewhere: std.ArrayList(u8) = .empty,
     /// Every example, compiled, and every tool to measure. ci depends on it.
     examples: *std.Build.Step,
     /// The tests of a Mac also run with what an app takes to other ones.
@@ -548,7 +583,12 @@ pub const Harness = struct {
         const b = harness.b;
         const mutate = harness.create_tool("mutate");
         const step = b.step("faults", "Try the faults, or with -Dfault only those with that name");
-        for (faults) |fault| {
+        for (faults, 0..) |fault, position| {
+            if (!harness.shard.has(position)) {
+                const name = b.fmt("fault.{s}\n", .{fault.name});
+                harness.elsewhere.appendSlice(b.graph.arena, name) catch @panic("OOM");
+                continue;
+            }
             const directory = b.fmt("src/{s}", .{fault.layer});
             const change = modules.run_here(b, mutate);
             change.addFileArg(b.path(b.fmt("{s}/{s}", .{ directory, fault.file })));
@@ -583,7 +623,10 @@ pub const Harness = struct {
             if (is_wanted) step.dependOn(&run.step);
         }
         if (step.dependencies.items.len > 0) return;
-        const wanted = harness.fault orelse unreachable;
+        const wanted = harness.fault orelse {
+            step.dependOn(&b.addFail("this part has no faults").step);
+            return;
+        };
         step.dependOn(&b.addFail(b.fmt("no fault has {s} in its name", .{wanted})).step);
     }
 
@@ -1432,6 +1475,10 @@ pub const Harness = struct {
             for (harness.checks.items) |ledger| {
                 run.addArg("--ledger");
                 run.addFileArg(ledger);
+            }
+            if (harness.elsewhere.items.len > 0) {
+                run.addArg("--elsewhere");
+                run.addFileArg(b.addWriteFiles().add("elsewhere", harness.elsewhere.items));
             }
             run.has_side_effects = true;
             run.stdio = .inherit;
