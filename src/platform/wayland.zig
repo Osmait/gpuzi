@@ -481,11 +481,10 @@ pub const WaylandWindow = struct {
         };
         window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
         window.bind_global(registry, global, wl.Seat, 5, &window.seat);
-        // The second version says which edges are against something, and the sixth whether
-        // anybody sees the window.
-        window.bind_global(registry, global, xdg.WmBase, 6, &window.wm_base);
-        window.bind_global(registry, global, xdg.WmBase, 2, &window.wm_base);
-        window.bind_global(registry, global, xdg.WmBase, 1, &window.wm_base);
+        // As new as it can be: the second version says which edges are against something, with the
+        // third a popup moves while it is open, and the sixth says whether anybody sees the window.
+        const shell_version = std.math.clamp(global.version, 1, 6);
+        window.bind_global(registry, global, xdg.WmBase, shell_version, &window.wm_base);
         window.bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
         window.bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
         window.bind_global(registry, global, wp.CursorShapeManagerV1, 1, &window.shapes);
@@ -1043,7 +1042,9 @@ const WindowSurface = struct {
         const needs_frame = surface.serial != null or !surface.has_committed;
         surface.serial = serial;
         const is_news = surface.tell_geometry();
-        if (!is_news and !needs_frame) surface.acknowledge(serial);
+        if (is_news or needs_frame) return;
+        surface.acknowledge(serial);
+        surface.commit_at_rest();
     }
 
     /// Everything up to this configuration is known.

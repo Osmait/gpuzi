@@ -63,8 +63,9 @@ pub const Region = extern struct { x: i32, y: i32, width: u32, height: u32 };
 pub const Held = extern struct {
     metas_count: u32,
     memories_count: u32,
-    metas: [*]const Meta,
-    memories: [*]const Memory,
+    /// Null when there is none of them.
+    metas: ?[*]const Meta,
+    memories: ?[*]const Memory,
 };
 pub const Buffer = extern struct { held: *const Held };
 

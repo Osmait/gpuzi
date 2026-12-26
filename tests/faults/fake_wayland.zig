@@ -123,6 +123,11 @@ pub const Compositor = struct {
     whole_screen: enum { never, any, chosen } = .never,
     /// Of every object. Since 3 what is dragged is agreed on, and a popup may move.
     version: u32 = 3,
+    /// The one of the shell that is offered, and the one that the app chose.
+    shell_offered: u32 = 9,
+    shell_chosen: u32 = 0,
+    /// An answer to a configuration counts from the next commit.
+    is_answer_waiting: bool = false,
     /// A second screen is there, which may be unplugged.
     has_second_screen: bool = false,
     /// The socket takes nothing more for now.
@@ -314,6 +319,7 @@ pub fn show(surface: ?*anyopaque, size: [2]u32) void {
 /// Of the window.
 fn commit() void {
     check_part();
+    compositor.is_answer_waiting = false;
     if (compositor.layer_is_new and !compositor.layer.is_right()) blame("zwlr_layer_surface_v1");
     compositor.layer_is_new = false;
     if (compositor.seen_limits == null) {
@@ -456,6 +462,10 @@ fn torment() void {
     if (commit_count > 0) compositor.configures = true;
 }
 
+fn is_shell(name: []const u8) bool {
+    return std.mem.eql(u8, name, "xdg_wm_base");
+}
+
 fn announce(registry: *Proxy) void {
     compositor.announced = true;
     const globals = [_][*:0]const u8{
@@ -480,7 +490,7 @@ fn announce(registry: *Proxy) void {
         send(registry, 0, &.{
             .{ .number = @intCast(number) },
             .{ .pointer = name },
-            .{ .number = 9 },
+            .{ .number = if (is_shell(std.mem.span(name))) compositor.shell_offered else 9 },
         });
     }
     if (compositor.has_second_screen) send(registry, 0, &.{
@@ -517,7 +527,10 @@ fn note_layer(opcode: u32, arguments: [*]const Argument) void {
             side.* = arguments[index].number;
         },
         4 => asked.keyboard = arguments[0].number,
-        6 => asked.acknowledged = arguments[0].number,
+        6 => {
+            asked.acknowledged = arguments[0].number;
+            compositor.is_answer_waiting = true;
+        },
         8 => asked.depth = arguments[0].number,
         else => {},
     }
@@ -634,7 +647,7 @@ export fn wl_proxy_marshal_array_flags(
     proxy: *Proxy,
     opcode: u32,
     interface: ?*const Interface,
-    _: u32,
+    version: u32,
     flags: u32,
     arguments: ?[*]Argument,
 ) ?*Proxy {
@@ -647,9 +660,14 @@ export fn wl_proxy_marshal_array_flags(
         compositor.layer.has_output = arguments.?[2].pointer != null;
         compositor.layer.depth = arguments.?[3].number;
     }
+    if (interface) |wanted| if (is_shell(std.mem.span(wanted.name))) {
+        compositor.shell_chosen = version;
+    };
     const pong = 3;
-    if (std.mem.eql(u8, proxy.name, "xdg_wm_base") and opcode == pong) {
-        compositor.pong = arguments.?[0].number;
+    if (is_shell(proxy.name) and opcode == pong) compositor.pong = arguments.?[0].number;
+    const answer = 4;
+    if (std.mem.eql(u8, proxy.name, "xdg_surface") and opcode == answer) {
+        compositor.is_answer_waiting = true;
     }
     const set_source = 1;
     if (std.mem.eql(u8, proxy.name, "wp_viewport") and opcode == set_source) {

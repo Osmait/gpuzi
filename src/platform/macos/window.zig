@@ -267,7 +267,12 @@ pub const MacWindow = struct {
                 window.application,
                 "nextEventMatchingMask:untilDate:inMode:dequeue:",
                 .{ @as(usize, any_event), until, mode, objc.bool_of(true) },
-            ) orelse return;
+            ) orelse {
+                // A menu that is open takes events by itself, also the one that wakes this. With
+                // nothing left there is none, and the next one has to be asked for.
+                window.is_woken = false;
+                return;
+            };
             until = past;
             window.pass_event(event);
         }

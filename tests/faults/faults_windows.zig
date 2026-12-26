@@ -695,11 +695,38 @@ test "faults: a configuration with the same size is answered at once, and nothin
     try window.prepare_commit(.main, .{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
     window.commit(.main);
+    // The fourth commit brings another scale, and here the size is what counts.
+    compositor.commits_before_close = 30;
+    try window.prepare_commit(.main, .{ .width = 8, .height = 8 });
+    window.commit(.main);
+    try std.testing.expect(try is_told_size(&window));
+    try window.prepare_commit(.main, .{ .width = 8, .height = 8 });
+    window.commit(.main);
 
     compositor.layer.acknowledged = 0;
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expect(compositor.layer.acknowledged > 0);
+    // It counts from a commit, and no frame comes to bring one.
+    try std.testing.expect(!compositor.is_answer_waiting);
+}
+
+test "faults: of the versions of the shell, the newest that both know" {
+    for ([_][2]u32{ .{ 1, 1 }, .{ 2, 2 }, .{ 3, 3 }, .{ 5, 5 }, .{ 6, 6 }, .{ 9, 6 } }) |case| {
+        start_again();
+        fake_wayland.compositor.shell_offered = case[0];
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 64);
+        defer queue.deinit(allocator);
+        var window: platform.Window = undefined;
+        try window.init(&queue, .{
+            .title = "menus",
+            .app_id = "dev.gpuzi.menus",
+            .size = .{ .width = 8, .height = 8 },
+        });
+        defer window.deinit();
+        try std.testing.expectEqual(case[1], fake_wayland.compositor.shell_chosen);
+    }
 }
 
 /// Waits once, and returns the time of day that came.

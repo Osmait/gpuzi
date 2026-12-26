@@ -312,6 +312,14 @@ pub extern "user32" fn TrackPopupMenu(
 pub extern "user32" fn PostMessageW(?Window, u32, usize, isize) callconv(.winapi) i32;
 pub extern "user32" fn EnumDisplaySettingsW(Text, u32, *Mode) callconv(.winapi) i32;
 pub extern "gdi32" fn CreateBitmap(i32, i32, u32, u32, ?*const anyopaque) callconv(.winapi) Handle;
+pub extern "gdi32" fn CreateDIBSection(
+    Handle,
+    *const BitmapHeader,
+    colors_from: u32,
+    bits: *?[*]u8,
+    ?*anyopaque,
+    offset: u32,
+) callconv(.winapi) Handle;
 pub extern "gdi32" fn DeleteObject(Handle) callconv(.winapi) i32;
 pub extern "dwmapi" fn DwmSetWindowAttribute(
     Window,
@@ -323,6 +331,21 @@ pub extern "imm32" fn ImmGetContext(Window) callconv(.winapi) Handle;
 pub extern "imm32" fn ImmReleaseContext(Window, Handle) callconv(.winapi) i32;
 pub extern "imm32" fn ImmSetCompositionWindow(Handle, *const Composing) callconv(.winapi) i32;
 pub extern "imm32" fn ImmAssociateContextEx(Window, Handle, u32) callconv(.winapi) i32;
+
+/// Of an image with four bytes for each pixel, and no list of colors after it.
+pub const BitmapHeader = extern struct {
+    size: u32 = @sizeOf(BitmapHeader),
+    width: i32,
+    height: i32,
+    planes: u16 = 1,
+    bits: u16 = 32,
+    compression: u32 = 0,
+    image_size: u32 = 0,
+    across_per_meter: i32 = 0,
+    down_per_meter: i32 = 0,
+    colors_used: u32 = 0,
+    colors_important: u32 = 0,
+};
 
 pub const Flash = extern struct {
     size: u32 = @sizeOf(Flash),

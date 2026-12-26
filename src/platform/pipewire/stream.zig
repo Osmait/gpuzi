@@ -261,7 +261,7 @@ fn read_format(bytes: []const u8) ?Stream.Format {
 /// Null for one with nothing to show, or that says to look outside of its memory.
 fn read_frame(format: Stream.Format, held: *const library_zig.Held) ?stdx.VideoFrame {
     if (held.memories_count == 0) return null;
-    const memory = &held.memories[0];
+    const memory = &(held.memories orelse return null)[0];
     const bytes = memory.bytes orelse return null;
     const chunk = memory.chunk orelse return null;
     if (chunk.flags & library_zig.chunk_corrupted != 0 or chunk.size == 0) return null;
@@ -287,7 +287,8 @@ const Part = struct { x: u32, y: u32, width: u32, height: u32 };
 /// Some desktops give a window as a part of a picture that is as large as the screen.
 fn seen_part(format: Stream.Format, held: *const library_zig.Held) Part {
     const all: Part = .{ .x = 0, .y = 0, .width = format.width, .height = format.height };
-    for (held.metas[0..held.metas_count]) |*meta| {
+    const metas = held.metas orelse return all;
+    for (metas[0..held.metas_count]) |*meta| {
         if (meta.kind != library_zig.meta_crop) continue;
         if (meta.size < @sizeOf(library_zig.Region)) continue;
         const region: *const library_zig.Region = @ptrCast(@alignCast(meta.data orelse continue));
@@ -322,7 +323,7 @@ test "pipewire: a picture is inside of its memory, and a window is a part of it"
         .size = @sizeOf(library_zig.Region),
         .data = &region,
     };
-    const held: library_zig.Held = .{
+    var held: library_zig.Held = .{
         .metas_count = 1,
         .memories_count = 1,
         .metas = @ptrCast(&meta),
@@ -335,6 +336,16 @@ test "pipewire: a picture is inside of its memory, and a window is a part of it"
     try expect_equal(32 + 8, part.what.bgra.bytes[0]);
     region.width = 0;
     try expect_equal(8, read_frame(format, &held).?.width);
+    // With none of them, C has nowhere to point at.
+    held.metas = null;
+    held.metas_count = 0;
+    try expect_equal(8, read_frame(format, &held).?.width);
+    held.memories = null;
+    try expect_equal(null, read_frame(format, &held));
+    held.memories_count = 0;
+    try expect_equal(null, read_frame(format, &held));
+    held.memories = @ptrCast(&memory);
+    held.memories_count = 1;
     const wrong = [_]library_zig.Chunk{
         .{ .offset = 1, .size = 128, .stride = 32, .flags = 0 },
         .{ .offset = 0, .size = 128, .stride = 31, .flags = 0 },

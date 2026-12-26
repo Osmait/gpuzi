@@ -220,3 +220,91 @@ test "windows window: the session waits for an app that asks, and ends the other
         window.keep_window(.main);
     }
 }
+
+/// What the app asked of the system before, which only tells it when it is asked for something.
+fn execution_state() u32 {
+    const goes_on: u32 = 0x80000000;
+    const before = win32.SetThreadExecutionState(goes_on);
+    _ = win32.SetThreadExecutionState(before | goes_on);
+    return before & ~goes_on;
+}
+
+test "windows window: the screen stays on while any window wants it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    const second: stdx.WindowIndex = .of(1);
+    const options: WinWindow.WindowOptions = .{
+        .title = "another one",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 200, .height = 100 },
+    };
+    const screen_on: u32 = 0x02;
+    try window.open(second, options);
+    window.control(.main, .{ .stay_awake = true });
+    window.control(second, .{ .stay_awake = true });
+    window.control(second, .{ .stay_awake = false });
+    try expect_equal(screen_on, execution_state());
+    // Nor does one that closes speak for the others, whether it had asked or not.
+    window.close_window(second);
+    try expect_equal(screen_on, execution_state());
+    try window.open(second, options);
+    window.control(second, .{ .stay_awake = true });
+    window.control(.main, .{ .stay_awake = false });
+    try expect_equal(screen_on, execution_state());
+    window.close_window(second);
+    try expect_equal(0, execution_state());
+}
+
+const IconInfo = extern struct {
+    is_icon: i32,
+    x: u32,
+    y: u32,
+    mask: win32.Handle,
+    color: win32.Handle,
+};
+extern "user32" fn GetIconInfo(win32.Handle, *IconInfo) callconv(.winapi) i32;
+extern "gdi32" fn GetBitmapBits(win32.Handle, i32, [*]u8) callconv(.winapi) i32;
+
+test "windows window: an icon of any size is shown, and a wrong one changes nothing" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const allocator = std.testing.allocator;
+    const side_max = stdx.WindowIcon.side_max;
+    const bytes = try allocator.alloc(u8, side_max * side_max * 4);
+    defer allocator.free(bytes);
+    for (0..bytes.len / 4) |index| bytes[4 * index ..][0..4].* = .{ 1, 2, 3, 200 };
+    const found = try allocator.alloc(u8, bytes.len);
+    defer allocator.free(found);
+    const get_icon = 0x007f;
+    for ([_]u32{ 1, 17, 128, 256, side_max }) |side| {
+        const size = side * side * 4;
+        fixture.window.control(.main, .{ .icon = .{
+            .pixels = .{ .side = side, .bytes = bytes[0..size] },
+        } });
+        const shown = fixture.say(get_icon, 1, 0);
+        try expect(shown != 0);
+        var info: IconInfo = undefined;
+        try expect(GetIconInfo(@ptrFromInt(@as(usize, @bitCast(shown))), &info) != 0);
+        defer _ = win32.DeleteObject(info.mask);
+        defer _ = win32.DeleteObject(info.color);
+        const got = GetBitmapBits(info.color, @intCast(size), found.ptr);
+        try expect_equal(@as(i32, @intCast(size)), got);
+        for (0..size / 4) |index| {
+            try expect_equal([4]u8{ 3, 2, 1, 200 }, found[4 * index ..][0..4].*);
+        }
+        const mask_size = (side + 15) / 16 * 2 * side;
+        try expect_equal(
+            @as(i32, @intCast(mask_size)),
+            GetBitmapBits(info.mask, @intCast(mask_size), found.ptr),
+        );
+        try expect(std.mem.allEqual(u8, found[0..mask_size], 0));
+        // It says nothing right, so the one of before stays.
+        fixture.window.control(.main, .{ .icon = .{
+            .pixels = .{ .side = side, .bytes = bytes[0 .. size - 1] },
+        } });
+        try expect_equal(shown, fixture.say(get_icon, 1, 0));
+    }
+}

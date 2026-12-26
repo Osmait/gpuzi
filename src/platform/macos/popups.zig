@@ -63,6 +63,13 @@ pub const MacPopups = struct {
             send(void, slot.view, "setLayer:", .{slot.layer});
             send(void, slot.view, "setWantsLayer:", .{objc.bool_of(true)});
             send(void, slot.window, "setContentView:", .{slot.view});
+            slot.tell_input();
+        }
+
+        /// What only shows something, as a tooltip, leaves the mouse to what is behind it.
+        fn tell_input(slot: *const Slot) void {
+            const is_passed = objc.bool_of(!slot.box.takes_input);
+            send(void, slot.window, "setIgnoresMouseEvents:", .{is_passed});
         }
 
         pub fn close(slot: *Slot, parent: Id) void {
@@ -98,6 +105,7 @@ pub const MacPopups = struct {
             if (slot.window != null) {
                 if (!std.meta.eql(slot.box, box)) {
                     slot.box = box;
+                    slot.tell_input();
                     place(slot, parent);
                 }
             } else if (!slot.is_refused or !std.meta.eql(slot.box, box)) {
@@ -128,13 +136,14 @@ pub const MacPopups = struct {
         return result;
     }
 
-    /// The one in front at a point of the screens.
+    /// The one in front at a point of the screens, of those that take the mouse.
     pub fn at(popups: *const MacPopups, point: objc.Point) ?u8 {
         var index: u8 = popups_max;
         while (index > 0) {
             index -= 1;
             const slot = &popups.slots[index];
-            if (slot.window != null and holds(slot.frame_now(), point)) return index;
+            if (slot.window == null or !slot.box.takes_input) continue;
+            if (holds(slot.frame_now(), point)) return index;
         }
         return null;
     }

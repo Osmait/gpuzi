@@ -329,3 +329,27 @@ test "mac popups: neither a frame nor a press asks whether the window is zoomed"
         try expect_equal(count, Told.zoomed_count);
     }
 }
+
+test "mac popups: one that takes no input leaves the mouse to what is behind it" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    var tooltip = menu;
+    for ([_]bool{ true, false, true }) |takes_input| {
+        tooltip.takes_input = takes_input;
+        try case.window.show_popups(.main, &.{tooltip});
+        try expect_equal(!takes_input, is(case.popup(0), "ignoresMouseEvents"));
+        const frame = case.frame(0);
+        const inside: objc.Point = .{ .x = frame.origin.x + 1, .y = frame.origin.y + 1 };
+        const wanted: ?u8 = if (takes_input) 0 else null;
+        try expect_equal(wanted, case.surface().popups.at(inside));
+    }
+    // A new one too, and the one under it still takes them.
+    try case.window.show_popups(.main, &.{});
+    tooltip.takes_input = false;
+    try case.window.show_popups(.main, &.{ menu, tooltip });
+    try expect(is(case.popup(1), "ignoresMouseEvents"));
+    const frame = case.frame(1);
+    const inside: objc.Point = .{ .x = frame.origin.x + 1, .y = frame.origin.y + 1 };
+    try expect_equal(0, case.surface().popups.at(inside));
+}

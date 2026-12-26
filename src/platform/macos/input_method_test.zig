@@ -375,6 +375,10 @@ test "input method: what is written without a key ends the wait" {
     try expect(panel.is_woken);
     try case.expect_written("👍");
     try case.expect_nothing();
+    // A menu took the event that wakes, and the next one is asked for again.
+    case.window.is_woken = true;
+    for (0..64) |_| try case.window.wait(.{ .timeout_ms = 0 });
+    try expect(!case.window.is_woken);
     // While AppKit handles an event the wait ends by itself, and when nobody waits there is none.
     case.window.is_woken = false;
     case.insert(objc.string("a"));

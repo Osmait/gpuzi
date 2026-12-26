@@ -76,6 +76,8 @@ pub const Surface = struct {
     /// Whether its first frame was asked for again.
     has_repeated: bool = false,
     icon: win32.Handle = null,
+    /// It asked for the screen to stay on.
+    is_awake: bool = false,
     name: [24]u8 = undefined,
     name_size: u8 = 0,
 
@@ -392,14 +394,21 @@ pub const Surface = struct {
         surface.place(.{ 0, 0, 0, 0 }, keeps_place | keeps_size | frame_changed);
     }
 
-    /// For all of the app, which has one state. The last window that says it counts.
-    fn stay_awake(_: *Surface, yes: bool) void {
+    /// The system knows of apps and not of windows, so it hears whether any of them wants it.
+    fn stay_awake(surface: *Surface, yes: bool) void {
+        if (surface.is_awake == yes) return;
+        surface.is_awake = yes;
+        var is_any = yes;
+        for (&surface.owner.surfaces) |*slot| if (slot.*) |*other| {
+            is_any = is_any or other.is_awake;
+        };
         const goes_on: u32 = 0x80000000;
         const screen_on: u32 = 0x02;
-        _ = win32.SetThreadExecutionState(if (yes) goes_on | screen_on else goes_on);
+        _ = win32.SetThreadExecutionState(if (is_any) goes_on | screen_on else goes_on);
     }
 
     fn show_icon(surface: *Surface, icon: stdx.WindowIcon) void {
+        if (!icon.is_right()) return stdx.log.warn("an icon of a wrong size", .{});
         const made = switch (icon) {
             .pixels => |picture| make_icon(picture),
             .app, .name => null,
@@ -742,20 +751,24 @@ fn letter_of(virtual: usize, said: keys.Place, with_shift: bool) ?u21 {
 
 /// Null when the system does not make it.
 fn make_icon(picture: stdx.WindowIcon.Pixels) win32.Handle {
-    const whole: stdx.WindowIcon = .{ .pixels = picture };
-    const side_max = 128;
-    if (!whole.is_right() or picture.side > side_max) return null;
-    var colors: [side_max * side_max * 4]u8 = undefined;
+    const side: i32 = @intCast(picture.side);
+    var bits: ?[*]u8 = null;
+    // A height below zero says that the first row is the one at the top.
+    const header: win32.BitmapHeader = .{ .width = side, .height = -side };
+    const color = win32.CreateDIBSection(null, &header, 0, &bits, null, 0) orelse return null;
+    defer _ = win32.DeleteObject(color);
+    const colors = (bits orelse return null)[0..picture.bytes.len];
     var at: usize = 0;
     while (at < picture.bytes.len) : (at += 4) {
         // Windows has the blue first.
         const red, const green, const blue, const alpha = picture.bytes[at..][0..4].*;
         colors[at..][0..4].* = .{ blue, green, red, alpha };
     }
-    const side: i32 = @intCast(picture.side);
-    const color = win32.CreateBitmap(side, side, 1, 32, &colors);
-    defer _ = win32.DeleteObject(color);
-    const mask = win32.CreateBitmap(side, side, 1, 1, null);
+    // How much of each pixel is seen comes with its color. One bit for each, in rows of whole pairs
+    // of bytes: without them the system leaves there whatever its memory had.
+    const side_max = stdx.WindowIcon.side_max;
+    const all_seen: [side_max / 8 * side_max]u8 = @splat(0);
+    const mask = win32.CreateBitmap(side, side, 1, 1, &all_seen) orelse return null;
     defer _ = win32.DeleteObject(mask);
     return win32.CreateIconIndirect(&.{ .mask = mask, .color = color });
 }

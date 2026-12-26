@@ -449,6 +449,8 @@ pub const Surface = struct {
         server.delete_property(surface.id, name);
     }
 
+    /// The server counts how many times an app asked for it, so each window only ends what it
+    /// began itself.
     pub fn stay_awake(surface: *Surface, is_on: bool) void {
         if (surface.is_awake == is_on) return;
         const sleep = surface.server.sleep orelse return;

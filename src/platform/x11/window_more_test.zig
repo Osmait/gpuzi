@@ -160,6 +160,23 @@ test "x11: a window that closes lets the screen go dark" {
     try expect_equal(0, pretended.last(sleep_major).?.read(u32, 4));
 }
 
+test "x11: each window ends only what it asked for, because the server counts" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try open_second(&fixture, .{});
+    const before = pretended.count_of(sleep_major);
+    for ([_]bool{ true, true, false, false }) |is_on| {
+        fixture.window.control(second, .{ .stay_awake = is_on });
+    }
+    try expect_equal(2, pretended.count_of(sleep_major) - before);
+    // One that never asked for it ends nothing of the others.
+    fixture.window.control(.main, .{ .stay_awake = true });
+    fixture.window.close_window(second);
+    try expect_equal(3, pretended.count_of(sleep_major) - before);
+    try expect_equal(1, pretended.last(sleep_major).?.read(u32, 4));
+}
+
 test "x11: the desktop knows of which app a window is" {
     var fixture: Fixture = undefined;
     try fixture.init();

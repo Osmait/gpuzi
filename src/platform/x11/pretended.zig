@@ -134,6 +134,12 @@ pub fn heard_count() usize {
     return request_count;
 }
 
+pub fn count_of(major: u8) u32 {
+    var found: u32 = 0;
+    for (requests[0..request_count]) |*request| found += @intFromBool(request.major() == major);
+    return found;
+}
+
 /// The last thing with that first byte.
 pub fn last(major: u8) ?*const Request {
     var index = request_count;
