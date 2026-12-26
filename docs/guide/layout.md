@@ -211,7 +211,13 @@ const options: gpuzi.Ui.Options = .{
 
 `.name` is what Fontconfig finds. With `.bytes`, the family is a font file that your program brings, for
 example with `@embedFile`. Letters that the family does not have come from other fonts of the system: first
-from the names in `.fallbacks`, if you give some. `.features` turns on what a font has to offer, such as
+from the names in `.fallbacks`, if you give some.
+
+The person may not have the family that you name. Then the first of its `.fallbacks` that is there takes its
+place, or else what the system finds closest, and the log says which one. An app whose columns need letters that
+are all as wide says so: `.{ .name = "JetBrains Mono", .fallbacks = &.{"monospace"} }`.
+
+`.features` turns on what a font has to offer, such as
 `.{ .tag = "tnum".* }` for figures that are all as wide.
 
 `gpuzi.list_font_families(arena)` gives the names of all the families of the computer, for a page of settings.

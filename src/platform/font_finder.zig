@@ -18,6 +18,7 @@ const assert = stdx.assert;
 
 /// This many fonts of each family are kept. After some hundreds, the rest are repetitions.
 const list_length_max = 512;
+const languages_max = 64;
 
 /// The families that this computer has, in memory of `arena`.
 pub fn list_families(arena: std.mem.Allocator) Names.Error![]const [:0]const u8 {
@@ -50,12 +51,22 @@ test "font finder: it lists the families, and each one gives fonts" {
     for (names[1..], names[0 .. names.len - 1]) |name, before| {
         try std.testing.expect(!std.mem.eql(u8, name, before));
     }
-    const families = [_]Family{.{ .name = names[0] }};
+    const missing = "nobody has this one";
+    const families = [_]Family{
+        .{ .name = names[0] },
+        .{ .name = missing },
+        .{ .name = missing, .weight = 700, .fallbacks = &.{names[0]} },
+    };
     var finder: FontFinder = try .init(std.testing.allocator, .{
         .families = &families,
         .files_max = 1,
     });
-    finder.deinit(std.testing.allocator);
+    defer finder.deinit(std.testing.allocator);
+    try std.testing.expectEqual(null, finder.lists[0].used_instead_of(families[0]));
+    try std.testing.expect(finder.lists[1].used_instead_of(families[1]) != null);
+    // The first of its fallbacks that is here takes its place.
+    const used = finder.lists[2].used_instead_of(families[2]) orelse return error.NotReplaced;
+    try std.testing.expect(files.is_same_name(names[0], used));
 }
 
 const List = struct {
@@ -64,6 +75,21 @@ const List = struct {
     fn fonts(list: List) []?*c.FcPattern {
         const count: usize = @intCast(list.set.nfont);
         return list.set.fonts[0..@min(count, list_length_max)];
+    }
+
+    /// The family of the first font, if it is not the one that was asked for.
+    fn used_instead_of(list: List, family: Family) ?[]const u8 {
+        var used: ?[]const u8 = null;
+        // The same family has a name for each language.
+        for (0..languages_max) |index| {
+            var name: [*c]c.FcChar8 = null;
+            const font = list.fonts()[0];
+            const found = c.FcPatternGetString(font, c.FC_FAMILY, @intCast(index), &name);
+            if (found != c.FcResultMatch) break;
+            if (!family.is_replaced_by(std.mem.span(name))) return null;
+            if (index == 0) used = std.mem.span(name);
+        }
+        return used;
     }
 };
 
@@ -103,9 +129,12 @@ pub const FontFinder = struct {
         const set_defaults = find_set_defaults("FcConfigSetDefaultSubstitute");
         var ready: u32 = 0;
         errdefer for (lists[0..ready]) |list| c.FcFontSetDestroy(list.set);
-        for (options.families, lists) |family, *list| {
+        for (options.families, lists, 0..) |family, *list, index| {
             list.* = .{ .set = try sort(config, family, set_defaults) };
             ready += 1;
+            if (list.used_instead_of(family)) |name| {
+                files.tell_replaced(options.families, index, name);
+            }
         }
         return .{ .config = config, .lists = lists, .maps = maps };
     }

@@ -1,6 +1,7 @@
 //! What is asked for when a font is looked for and what is found, the same in every system.
 
 const std = @import("std");
+const stdx = @import("stdx");
 const system = @import("system.zig");
 
 pub const Family = struct {
@@ -11,7 +12,51 @@ pub const Family = struct {
     is_italic: bool = false,
     /// The families that go after it, before the ones that the system would choose.
     fallbacks: []const [:0]const u8 = &.{},
+
+    /// If another one is used, this one is not in the computer. Never for the names that stand for
+    /// whatever the computer has.
+    pub fn is_replaced_by(family: Family, used: []const u8) bool {
+        const kinds = [_][]const u8{
+            "sans", "sans-serif", "system-ui", "serif", "monospace", "mono", "emoji",
+        };
+        for (kinds) |kind| if (std.ascii.eqlIgnoreCase(family.name, kind)) return false;
+        return !is_same_name(family.name, used);
+    }
 };
+
+/// As Fontconfig compares them: neither the spaces nor the capital letters count.
+pub fn is_same_name(one: []const u8, other: []const u8) bool {
+    var left = std.mem.tokenizeScalar(u8, one, ' ');
+    var right = std.mem.tokenizeScalar(u8, other, ' ');
+    var first = left.next() orelse "";
+    var second = right.next() orelse "";
+    while (first.len > 0 and second.len > 0) {
+        const count = @min(first.len, second.len);
+        if (!std.ascii.eqlIgnoreCase(first[0..count], second[0..count])) return false;
+        first = if (count == first.len) left.next() orelse "" else first[count..];
+        second = if (count == second.len) right.next() orelse "" else second[count..];
+    }
+    return first.len == 0 and second.len == 0;
+}
+
+/// An app that asks for a font which the person does not have looks broken, and whoever wrote it
+/// has the font. It is said once for each name, which an app asks for with several weights.
+pub fn tell_replaced(families: []const Family, index: usize, used: []const u8) void {
+    const name = families[index].name;
+    for (families[0..index]) |before| if (is_same_name(before.name, name)) return;
+    stdx.log.warn("there is no font \"{s}\": \"{s}\" is used", .{ name, used });
+}
+
+test "font files: a family is replaced when what is used has another name" {
+    const family: Family = .{ .name = "JetBrains Mono" };
+    try std.testing.expect(!family.is_replaced_by("JetBrains Mono"));
+    try std.testing.expect(!family.is_replaced_by("jetbrainsmono"));
+    try std.testing.expect(!family.is_replaced_by(" Jet Brains MONO "));
+    for ([_][]const u8{ "", "JetBrains", "JetBrains Mono NL", "Inter" }) |other| {
+        try std.testing.expect(family.is_replaced_by(other));
+    }
+    try std.testing.expect(!(Family{ .name = "Monospace" }).is_replaced_by("Inter"));
+}
 
 /// The names of the families of a system, each one once and in the order of the letters.
 pub const Names = struct {

@@ -16,7 +16,7 @@ const Names = files.Names;
 /// The font itself and those that the system would use for what it lacks, which are some sixty.
 const list_length_max = 256;
 const path_size_max = 1_024;
-const name_size_max = 128;
+const name_size_max = @import("../font_lists.zig").name_size_max;
 
 extern const kCTFontFamilyNameAttribute: cf.Ref;
 extern const kCTFontTraitsAttribute: cf.Ref;
@@ -82,15 +82,13 @@ pub const FontFinder = struct {
     pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
-        var inner: Lists = try .init(
+        return .{ .inner = try .init_filled(
             allocator,
-            options.families.len,
+            options.families,
             options.files_max,
             list_length_max,
-        );
-        errdefer inner.deinit(allocator);
-        for (options.families, inner.lists) |family, *list| try fill(list, family);
-        return .{ .inner = inner };
+            CoreText{},
+        ) };
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
@@ -165,13 +163,28 @@ fn weight_on_mac(weight: u16) f64 {
     return steps[hundreds - 1];
 }
 
-fn fill(list: *List, family: Family) FontFinder.Error!void {
+/// What a list asks of the system.
+const CoreText = struct {
+    pub fn fill(_: CoreText, list: *List, family: Family) error{ OutOfMemory, NoFonts }!void {
+        try fill_list(list, family);
+    }
+
+    pub fn used_by(_: CoreText, font: *const Font, room: *[name_size_max]u8) ?[]const u8 {
+        return text_of(font.descriptor, kCTFontFamilyNameAttribute, room);
+    }
+};
+
+fn fill_list(list: *List, family: Family) error{ OutOfMemory, NoFonts }!void {
     const wanted = try describe(family);
     defer cf.CFRelease(wanted);
     // Of any size: only its files are used.
     const font = CTFontCreateWithFontDescriptor(wanted, 16, null) orelse return error.NoFonts;
     defer cf.CFRelease(font);
-    append_font(list, CTFontCopyFontDescriptor(font) orelse return error.NoFonts);
+    const first = CTFontCopyFontDescriptor(font) orelse return error.NoFonts;
+    // For a name that it does not know CoreText gives a font too, with all the usual letters.
+    const is_here = is_of(first, family.name);
+    if (is_here) append_font(list, first);
+    defer if (!is_here) cf.CFRelease(first);
     for (family.fallbacks) |name| {
         var other = family;
         other.name = name;
@@ -180,14 +193,22 @@ fn fill(list: *List, family: Family) FontFinder.Error!void {
         const found = CTFontCreateWithFontDescriptor(described, 16, null) orelse continue;
         defer cf.CFRelease(found);
         if (list.count == list_length_max / 2) break;
-        append_font(list, CTFontCopyFontDescriptor(found) orelse continue);
+        const descriptor = CTFontCopyFontDescriptor(found) orelse continue;
+        if (is_of(descriptor, name)) append_font(list, descriptor) else cf.CFRelease(descriptor);
     }
+    if (!is_here) append_font(list, cf.CFRetain(first));
     const others = CTFontCopyDefaultCascadeListForLanguages(font, null) orelse return;
     defer cf.CFRelease(others);
     const count: usize = @intCast(cf.CFArrayGetCount(others));
     for (0..@min(count, list_length_max - list.count)) |index| {
         append_font(list, cf.CFRetain(cf.CFArrayGetValueAtIndex(others, @intCast(index))));
     }
+}
+
+fn is_of(descriptor: cf.Ref, name: [:0]const u8) bool {
+    var room: [name_size_max]u8 = undefined;
+    const family = text_of(descriptor, kCTFontFamilyNameAttribute, &room) orelse return false;
+    return files.is_same_name(name_on_mac(name), family);
 }
 
 /// The last one of the system has a box for every character, which gpuzi draws by itself.
@@ -228,7 +249,11 @@ fn dictionary(keys: [2]cf.Ref, values: [2]cf.Ref) error{OutOfMemory}!cf.Ref {
 }
 
 fn name_of(descriptor: cf.Ref, room: *[name_size_max]u8) ?[]const u8 {
-    const name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) orelse return null;
+    return text_of(descriptor, kCTFontNameAttribute, room);
+}
+
+fn text_of(descriptor: cf.Ref, attribute: cf.Ref, room: *[name_size_max]u8) ?[]const u8 {
+    const name = CTFontDescriptorCopyAttribute(descriptor, attribute) orelse return null;
     defer cf.CFRelease(name);
     if (cf.CFStringGetCString(name, room, room.len, cf.string_utf8) == 0) return null;
     return std.mem.sliceTo(room, 0);
@@ -333,6 +358,25 @@ test "font finder: a Mac gives letters, other scripts and emoji, and opens their
     }
     // There is no place for another file.
     try std.testing.expectEqual(null, finder.open(finder.find(0, 'a', null).?));
+}
+
+test "font finder: on a Mac a fallback takes the place of a family that is not there" {
+    const missing = "nobody has this one";
+    const families = [_]Family{
+        .{ .name = "Menlo", .fallbacks = &.{"serif"} },
+        .{ .name = missing, .fallbacks = &.{ "nor this one", "monospace" } },
+        .{ .name = missing },
+    };
+    const options: FontFinder.Options = .{ .families = &families, .files_max = 1 };
+    var finder: FontFinder = try .init(std.testing.allocator, options);
+    defer finder.deinit(std.testing.allocator);
+    var room: [name_size_max]u8 = undefined;
+    for (finder.inner.lists[0..2]) |*list| {
+        const used = (CoreText{}).used_by(&list.fonts[0], &room);
+        try std.testing.expectEqualStrings("Menlo", used orelse "");
+    }
+    const other = (CoreText{}).used_by(&finder.inner.lists[2].fonts[0], &room).?;
+    try std.testing.expect(families[2].is_replaced_by(other));
 }
 
 test "font finder: a file that is broken has no font" {

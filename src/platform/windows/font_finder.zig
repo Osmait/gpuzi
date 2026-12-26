@@ -12,7 +12,8 @@ const FoundFile = files.FoundFile;
 const Names = files.Names;
 
 const list_length_max = 256;
-const name_units_max = 256;
+const name_size_max = @import("../font_lists.zig").name_size_max;
+const name_units_max = name_size_max / 3;
 const path_units_max = 1_024;
 
 const Guid = extern struct { a: u32, b: u16, c: u16, d: [8]u8 };
@@ -83,6 +84,21 @@ const Collection = struct {
         return .{ .object = collection orelse return null };
     }
 
+    pub fn fill(collection: Collection, list: *List, family_asked: Family) error{}!void {
+        append_named(list, collection, family_asked, family_asked.name);
+        for (family_asked.fallbacks) |name| append_named(list, collection, family_asked, name);
+        for (usual_fallbacks) |name| append_named(list, collection, family_asked, name);
+        for (0..collection.count()) |index| {
+            append_font(list, collection, family_asked, @intCast(index));
+        }
+    }
+
+    pub fn used_by(_: Collection, font: *const *Object, room: *[name_size_max]u8) ?[]const u8 {
+        const owner = font.*.give(3) orelse return null;
+        defer owner.release();
+        return name_of(owner, room);
+    }
+
     fn count(collection: Collection) u32 {
         return collection.object.number(3);
     }
@@ -109,14 +125,14 @@ pub fn list_families(arena: std.mem.Allocator) Names.Error![]const [:0]const u8 
     for (0..collection.count()) |index| {
         const family = collection.family(@intCast(index)) orelse continue;
         defer family.release();
-        var room: [name_units_max * 3]u8 = undefined;
+        var room: [name_size_max]u8 = undefined;
         try names.add(arena, name_of(family, &room) orelse continue);
     }
     return names.sorted();
 }
 
 /// In English when it has it, which is how everybody writes it in an app.
-fn name_of(family: *Object, room: *[name_units_max * 3]u8) ?[]const u8 {
+fn name_of(family: *Object, room: *[name_size_max]u8) ?[]const u8 {
     const texts = family.give(6) orelse return null;
     defer texts.release();
     const Find = fn (*Object, win32.Text, *u32, *i32) callconv(.winapi) i32;
@@ -152,18 +168,13 @@ pub const FontFinder = struct {
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
         const collection = Collection.open() orelse return error.FontsUnavailable;
         defer collection.object.release();
-        var inner: Lists = try .init(
+        return .{ .inner = try .init_filled(
             allocator,
-            options.families.len,
+            options.families,
             options.files_max,
             list_length_max,
-        );
-        errdefer inner.deinit(allocator);
-        for (options.families, inner.lists) |family, *list| {
-            fill(list, collection, family);
-            if (list.count == 0) return error.NoFonts;
-        }
-        return .{ .inner = inner };
+            collection,
+        ) };
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
@@ -266,13 +277,6 @@ const usual_fallbacks = [_][]const u8{
     "Cambria Math",
 };
 
-fn fill(list: *List, collection: Collection, family: Family) void {
-    append_named(list, collection, family, family.name);
-    for (family.fallbacks) |name| append_named(list, collection, family, name);
-    for (usual_fallbacks) |name| append_named(list, collection, family, name);
-    for (0..collection.count()) |index| append_font(list, collection, family, @intCast(index));
-}
-
 fn append_named(list: *List, collection: Collection, family: Family, name: []const u8) void {
     if (collection.find(name)) |index| return append_font(list, collection, family, index);
     for (names_on_windows(name)) |other| {
@@ -317,10 +321,23 @@ test "font finder: Windows gives letters, and opens their files" {
     try std.testing.expectEqual(null, finder.open(finder.find(0, 'a', null).?));
 }
 
-test "font finder: the families of Windows have names" {
+test "font finder: the families of Windows have names, and one takes the place of a missing one" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const names = try list_families(arena.allocator());
     try std.testing.expect(names.len > 0);
     for (names) |name| try std.testing.expect(name.len > 0);
+    const last = names[names.len - 1];
+    const families = [_]Family{
+        .{ .name = last },
+        .{ .name = "nobody has this one", .fallbacks = &.{last} },
+    };
+    const options: FontFinder.Options = .{ .families = &families, .files_max = 1 };
+    var finder: FontFinder = try .init(std.testing.allocator, options);
+    defer finder.deinit(std.testing.allocator);
+    for (finder.inner.lists) |*list| {
+        var room: [name_size_max]u8 = undefined;
+        const used = Collection.used_by(undefined, &list.fonts[0], &room);
+        try std.testing.expectEqualStrings(last, used orelse "");
+    }
 }

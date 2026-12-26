@@ -7,6 +7,9 @@ const files = @import("font_files.zig");
 const Candidate = files.Candidate;
 const assert = stdx.assert;
 
+/// Room for the name of a family: 256 units of Windows, each one of three bytes at most.
+pub const name_size_max = 768;
+
 /// A font of a family, those that go before it in its list, and nobody asked for yet.
 pub fn FontLists(comptime Font: type, comptime let_go: fn (*Font) void) type {
     return struct {
@@ -52,6 +55,27 @@ pub fn FontLists(comptime Font: type, comptime let_go: fn (*Font) void) type {
                 ready += 1;
             }
             return .{ .lists = lists, .maps = maps };
+        }
+
+        /// One for each family. `system` has `fill`, which puts the fonts of one, and `used_by`,
+        /// the family of a font.
+        pub fn init_filled(
+            allocator: std.mem.Allocator,
+            families: []const files.Family,
+            files_max: u32,
+            fonts_max: u32,
+            system: anytype,
+        ) error{ OutOfMemory, NoFonts }!Self {
+            var self: Self = try .init(allocator, families.len, files_max, fonts_max);
+            errdefer self.deinit(allocator);
+            for (families, self.lists, 0..) |family, *list, index| {
+                try system.fill(list, family);
+                if (list.count == 0) return error.NoFonts;
+                var room: [name_size_max]u8 = undefined;
+                const used = system.used_by(&list.fonts[0], &room) orelse continue;
+                if (family.is_replaced_by(used)) files.tell_replaced(families, index, used);
+            }
+            return self;
         }
 
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
