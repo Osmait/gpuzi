@@ -1136,7 +1136,9 @@ pub const Frame = struct {
         const to = frame.node_of(now);
         for (frame.floats[0..frame.float_count]) |slot| {
             const mount = frame.tree.views[slot].mount;
-            if (mount == none or !frame.is_around(from, mount)) continue;
+            // The list is of the last frame that was put together, and the tree may be ahead of it.
+            if (mount == none or !frame.tree.floats(mount)) continue;
+            if (!frame.is_around(from, mount)) continue;
             if (to) |some| if (frame.is_around(mount, some)) continue;
             outside.handlers[outside.count] = frame.tree.nodes.items(.on_click)[mount] orelse
                 continue;
@@ -1571,13 +1573,19 @@ pub const Frame = struct {
             result.y += rects[at].y;
             const outer = nodes.items(.parent)[at];
             if (outer == none) break;
-            const scroll_slot = nodes.items(.scroll)[outer];
-            if (scroll_slot == none) continue;
-            const entry = &frame.tree.scrolls.entries[scroll_slot];
-            result.x -= entry.across.shift;
-            result.y -= entry.down.shift;
+            const shift = frame.shift_of(outer);
+            result.x -= shift[0];
+            result.y -= shift[1];
         }
         return result;
+    }
+
+    /// How far what is inside of a node has scrolled, across and down.
+    pub fn shift_of(frame: *const Frame, node: u32) [2]f32 {
+        const slot = frame.tree.nodes.items(.scroll)[node];
+        if (slot == none) return .{ 0, 0 };
+        const entry = &frame.tree.scrolls.entries[slot];
+        return .{ entry.across.shift, entry.down.shift };
     }
 
     // The focus, always in what the user is looking at.

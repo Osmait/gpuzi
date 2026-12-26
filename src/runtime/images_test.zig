@@ -1183,3 +1183,38 @@ test "images: one that has more pieces than the atlas is told once, and one that
         try expect_equal(is_full, ui.windows[0].now.was_atlas_full);
     }
 }
+
+test "images: a name is never of another image, however many there were" {
+    const allocator = std.testing.allocator;
+    const red = [_]u8{ 255, 0, 0, 255 };
+    var images: Images = try .init(allocator, .{ .count_max = 1, .pixels_bytes_max = 8 });
+    defer images.deinit(allocator);
+    const gone = try images.load_rgba(&red, 1, 1);
+    try std.testing.expect(images.forget(gone));
+    // As many as 16 bits can tell from each other.
+    for (1..1 << 16) |_| {
+        const next = try images.load_rgba(&red, 1, 1);
+        try std.testing.expect(images.forget(next));
+    }
+    const live = try images.load_rgba(&(red ++ red), 2, 1);
+    try expect_equal(null, images.size_of(gone));
+    try std.testing.expect(!images.forget(gone));
+    try expect_equal([2]u32{ 2, 1 }, images.size_of(live).?);
+}
+
+test "images: a place whose names were all used is not used again" {
+    const allocator = std.testing.allocator;
+    const red = [_]u8{ 255, 0, 0, 255 };
+    for ([_]u32{ 1, 2, 3 }) |count| {
+        var images: Images = try .init(allocator, .{ .count_max = count, .pixels_bytes_max = 64 });
+        defer images.deinit(allocator);
+        for (images.entries) |*entry| entry.generation = images.generations_max() - 1;
+        for (0..count) |_| {
+            const last = try images.load_rgba(&red, 1, 1);
+            try expect_equal(null, last.video_index());
+            try expect_equal(null, last.native_view_index());
+            try std.testing.expect(last != .none and images.forget(last));
+        }
+        try std.testing.expectError(error.ImagesFull, images.load_rgba(&red, 1, 1));
+    }
+}

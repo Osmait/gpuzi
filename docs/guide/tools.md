@@ -58,6 +58,9 @@ test "menus: the question closes with a press outside of it, or does what it say
 It finds things by their names, as a screen reader does. So what it cannot find, a person who does not see
 cannot find either. An image has no name until you say it, with `builder.say`.
 
+`person.clicks` presses the middle of what is seen of a thing. When all of it is cut or scrolled away, or something
+else is over it, the answer is `error.NotSeen`, because nobody could press it.
+
 `person.write_tree` writes all that a screen reader finds as text, with a line for each thing: its role, its
 name, its value and its states. The order and the words are always the same, so a test can compare it with a
 file. What is written in a private field is not told. `gpuzi.testing.write_tree` does the same for

@@ -82,18 +82,18 @@ pub const Person = struct {
         return .{ .time_ns = person.now_ns, .event = .{ .input = event } };
     }
 
-    /// The button, the text or the row that says exactly this.
+    /// The button, the text or the row that says exactly this, in the middle of what is seen of it.
+    /// `error.NotSeen` when it is not there, and when all of it is cut, scrolled away or covered.
     pub fn clicks(person: *Person, name: []const u8) !void {
         try person.clicks_with(.left, name);
     }
 
     pub fn clicks_with(person: *Person, button: platform.Button, name: []const u8) !void {
-        const place = person.find(name) orelse return error.NotSeen;
+        const reading = person.ui.reading(.main) orelse return error.NotSeen;
+        const named = reading.thing_named(name) orelse return error.NotSeen;
+        const point = reading.click_point(named) orelse return error.NotSeen;
         try person.does(&.{
-            .{ .pointer_entered = .{
-                .x = place.x + place.width / 2,
-                .y = place.y + place.height / 2,
-            } },
+            .{ .pointer_entered = .{ .x = point[0], .y = point[1] } },
             .{ .button_pressed = button },
             .{ .button_released = button },
         });
@@ -136,7 +136,8 @@ pub const Person = struct {
         try write_tree_of(&reading, writer, options);
     }
 
-    /// Where the first one with this name is, from the outside in.
+    /// Where the first one with this name is, from the outside in, also when it is cut or scrolled
+    /// away.
     pub fn find(person: *Person, name: []const u8) ?scene.Rect {
         const reading = person.ui.reading(.main) orelse return null;
         return reading.find(name);

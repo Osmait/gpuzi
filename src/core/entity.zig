@@ -859,7 +859,7 @@ const Slot = struct {
     leased: bool = false,
     /// Destroyed while leased. Nobody finds it, and whoever leased it still uses its memory.
     doomed: bool = false,
-    /// Its `before_destroy` runs.
+    /// Its `before_destroy` runs. It can still be read, and nobody else can change it any more.
     is_leaving: bool = false,
 };
 
@@ -1254,6 +1254,8 @@ pub const Store = struct {
 
     fn take_lease(storage: *Storage, entity: stdx.Handle) ?*anyopaque {
         const slot = storage.live_slot(entity) orelse return null;
+        // Its `before_destroy` is changing it, and what it destroys may look for it.
+        if (slot.is_leaving) return null;
         if (slot.leased) std.debug.panic(
             "{s} {d} is already leased: it was asked for again before one of its functions, " ++
                 "or whoever leased it, had finished",

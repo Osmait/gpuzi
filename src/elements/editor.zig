@@ -103,9 +103,15 @@ pub const Editor = struct {
             .cursor = editor.cursor,
             .anchor = editor.anchor,
         }, editor.room[range.start..range.end]);
+        // It may be a piece of this text, which moves to make room, so it is read before that.
+        if (kept.len > 0) write_clean(given, kept, editor.has_lines);
         const room = editor.make_room(range, size);
-        write_clean(given, room, editor.has_lines);
-        if (kept.len > 0) @memcpy(kept, room);
+        if (kept.len > 0) {
+            @memcpy(room, kept);
+        } else {
+            assert(size == 0 or !stdx.overlap(given, editor.room));
+            write_clean(given, room, editor.has_lines);
+        }
         // Undoing goes word by word, and line by line.
         if (size > 0 and (room[size - 1] == ' ' or room[size - 1] == '\n')) editor.history.close();
         // A mark that was written may have joined the letter after it.
@@ -774,6 +780,41 @@ test "editor: what is being composed goes where it would be written, and nothing
     }
     try testing.expectEqualStrings("abcd", editor.bytes());
     try testing.expectEqualStrings("bc", editor.selected());
+}
+
+test "editor: a piece of the text itself is written as it was" {
+    for ([_]struct { select: u32, from: u32, to: u32, after: []const u8 }{
+        .{ .select = 0, .from = 2, .to = 5, .after = "añdbñde" },
+        // Instead of what is around it, and of what is before it.
+        .{ .select = 4, .from = 2, .to = 4, .after = "añe" },
+        .{ .select = 1, .from = 4, .to = 6, .after = "adeñde" },
+        .{ .select = 0, .from = 0, .to = 6, .after = "aabñdebñde" },
+    }) |case| {
+        var room: [32]u8 = undefined;
+        var editor: Editor = .{ .room = &room, .history = try .init(testing.allocator, 32) };
+        defer editor.history.deinit(testing.allocator);
+        try editor.insert("abñde");
+        editor.put_cursor(1, false);
+        editor.put_cursor(1 + case.select, true);
+        try editor.insert(editor.bytes()[case.from..case.to]);
+        try testing.expectEqualStrings(case.after, editor.bytes());
+        try testing.expect(editor.undo());
+        try testing.expectEqualStrings("abñde", editor.bytes());
+        try testing.expect(editor.redo());
+        try testing.expectEqualStrings(case.after, editor.bytes());
+    }
+}
+
+test "editor: writing at the end of a long line does not read the line" {
+    const allocator = testing.allocator;
+    const room = try allocator.alloc(u8, 4 << 20);
+    defer allocator.free(room);
+    @memset(room, 'a');
+    // Reading this line for every letter is more than 10,000 times this work.
+    var editor: Editor = .{ .room = room, .size = (4 << 20) - 10_000 };
+    editor.put_cursor(editor.size, false);
+    for (0..10_000) |_| try editor.insert("b");
+    try testing.expectEqual(room.len, editor.cursor);
 }
 
 test "editor: erasing and then writing are two steps" {

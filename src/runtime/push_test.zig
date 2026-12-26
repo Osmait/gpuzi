@@ -120,3 +120,15 @@ test "push: a click is still one, and after a deep press letting go is none" {
     try std.testing.expectApproxEqAbs(0.25, last.fraction_x(), 0.001);
     try std.testing.expectApproxEqAbs(0.5, last.fraction_y(), 0.001);
 }
+
+test "push: when the pointer leaves it is over, and another element hears the next one" {
+    const state = try run(&.{
+        .{ .pointer_entered = .{ .x = 25, .y = 25 } },
+        .{ .pushed = .{ .depth = .deep, .amount = 0.25 } },
+        .pointer_left,
+        .{ .pointer_entered = .{ .x = 25, .y = 75 } },
+        .{ .pushed = .{ .depth = .click, .amount = 0.5 } },
+    });
+    try expect_equal(3, state.steps);
+    try expect_equal(.click, state.last.?.depth);
+}

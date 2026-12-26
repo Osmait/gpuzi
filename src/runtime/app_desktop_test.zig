@@ -223,7 +223,7 @@ test "app desktop: what nobody asked is told in the window with the focus" {
 }
 
 const Opened = struct {
-    state: struct { count: u32 = 0, told: [256]u8 = undefined, told_size: u32 = 0 } = .{},
+    state: struct { count: u32 = 0, told: [64 << 10]u8 = undefined, told_size: u32 = 0 } = .{},
 
     pub fn take(opened: *Opened, context: *core.Context(Opened)) void {
         const state = &opened.state;
@@ -256,6 +256,15 @@ test "app desktop: a file to open is its path, and anything else is the link as 
     var app: HeadlessApp = try .init(allocator, .{});
     defer app.deinit(allocator);
     const many: [platform.links_size_max + 1]u8 = @splat('a');
+    // Exactly as many as may come, and nothing ends the last one.
+    const all = platform.links_size_max / 4;
+    var most: [4 * all]u8 = undefined;
+    for (0..all) |index| most[4 * index ..][0..4].* = "b:1\x00".*;
+    most[4 * (all - 1) ..][0..4].* = "c:22".*;
+    var told: std.Io.Writer.Allocating = .init(allocator);
+    defer told.deinit();
+    for (1..all) |_| try told.writer.writeAll("link b:1|");
+    try told.writer.writeAll("link c:22|");
     for ([_][2][]const u8{
         .{ "file:///tmp/my%20notes.txt\x00a:1\x00", "file /tmp/my notes.txt|link a:1|" },
         .{ "FILE://localhost/a%C3%B1o\x00", "file /a\u{f1}o|" },
@@ -269,6 +278,7 @@ test "app desktop: a file to open is its path, and anything else is the link as 
         // Only to see the app, and too many of them, which nobody hears.
         .{ "", "" },
         .{ &many, "" },
+        .{ &most, told.written() },
     }) |pair| {
         errdefer std.debug.print("the links were {s}\n", .{pair[0][0..@min(pair[0].len, 80)]});
         const count = ui.store.read(page).?.state.count;

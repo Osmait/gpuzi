@@ -169,9 +169,10 @@ pub const AppDesktop = struct {
 
     /// The system writes a file as a link, with a space as `%20`. The app hears its path.
     fn tell_links(ui: *Ui, listener: core.Handler, links: []const u8) bool {
-        var room: [platform.links_size_max]u8 = undefined;
+        // The last one may come without what ends it.
+        var room: [platform.links_size_max + 1]u8 = undefined;
         // A path with its mark is shorter than its link, so what fits as links fits so too.
-        if (links.len > room.len) {
+        if (links.len > platform.links_size_max) {
             stdx.log.warn("{d} bytes of links are too many to open", .{links.len});
             return false;
         }

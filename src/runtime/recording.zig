@@ -578,7 +578,7 @@ pub const Reader = struct {
                 .group = try reader.int(u64),
                 .value = try reader.int(u16),
             } },
-            .links => .{ .links = try reader.take(try reader.int(u32)) },
+            .links => .{ .links = try reader.links() },
             .tray => .{ .tray = try reader.number_of(stdx.TrayNews) },
             .global_shortcut => .{ .global_shortcut = .{
                 .news = try reader.number_of(stdx.GlobalShortcutNews),
@@ -615,6 +615,11 @@ pub const Reader = struct {
                 .button = try reader.int(u8),
             } },
         };
+    }
+
+    fn links(reader: *Reader) LoadError![]const u8 {
+        const bytes = try reader.take(try reader.int(u32));
+        return if (bytes.len > platform.links_size_max) error.Broken else bytes;
     }
 
     /// News that are one number, which starts with what they say.

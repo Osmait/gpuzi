@@ -1548,3 +1548,38 @@ test "frame: a grid changes its columns, refuses a wrong number, and goes" {
     try testing.expectEqual(10, frame.scene.items()[1].bounds[0]);
     try testing.expectEqual(0, frame.tree.few.used(.grids));
 }
+
+test "frame: who left a view that floated is told nothing in the name of what took its place" {
+    var limits = small;
+    limits.keys = 4;
+    limits.primitives = 4;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const field: Element = .{ .key = 1, .keys = &.{ .takes_focus = true } };
+    const other: Element = .{ .key = 2, .keys = &.{ .takes_focus = true } };
+    var menu: Element = .{ .view = view_of(2), .floats = true, .on_click = answer(5) };
+    menu.style.position = .absolute;
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, .{ .view = view_of(1) }, other };
+    content.views[1] = &.{ field, menu };
+    content.views[2] = &.{box(5, 5, red)};
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const before: ElementId = .{ .view = view_of(1), .key = 1 };
+    frame.focus.current = .{ .view = view_of(0), .key = 2 };
+    try testing.expectEqual(1, frame.left_floats(before).count);
+    // It closes, and then something that is clicked takes its place, in frames that do not fit.
+    const shape = solid(5, 5, blue);
+    const tall: Element = .{ .view = view_of(3) };
+    content.views[3] = &.{ .{}, shape, shape, shape, shape, shape };
+    for ([_][]const Element{
+        &.{ field, tall },
+        &.{ field, tall, .{ .view = view_of(2), .on_click = answer(9) } },
+    }) |elements| {
+        content.views[1] = elements;
+        frame.mark(view_of(1));
+        const refused = frame.build(content.source()).refused;
+        try testing.expectEqual(.primitives, refused.cause.full.pool);
+        try testing.expectEqual(0, frame.left_floats(before).count);
+    }
+}

@@ -101,6 +101,9 @@ pub const Ui = struct {
     /// Who hears how hard the trackpad is pressed, until it is not.
     is_running: bool = false,
     pushed: ?core.ElementId = null,
+    pushed_window: WindowIndex = .main,
+    /// That window closed, and who hears it has not heard that it is over.
+    is_push_lost: bool = false,
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
     /// The window that has the focus now, if one of them has it.
@@ -354,6 +357,7 @@ pub const Ui = struct {
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
         if (ui.window_at(window).frame.pinching != null) ui.is_pinch_lost = true;
+        if (ui.pushed != null and ui.pushed_window == window) ui.is_push_lost = true;
         if (ui.pasted_in == window) ui.pasted_in = .main;
         ui.desktop.forget_window(window);
         if (ui.reader) |*reader| reader.forget_window(window);
@@ -1324,7 +1328,7 @@ pub const Ui = struct {
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
         if (ui.is_aim_lost or ui.keyboard.is_lost or ui.gesture.is_lost) return true;
-        if (ui.is_pinch_lost) return true;
+        if (ui.is_pinch_lost or ui.is_push_lost) return true;
         for (ui.windows) |*some| {
             if (some.is_unheard or some.is_picture_lost) return true;
         }
@@ -1341,6 +1345,7 @@ pub const Ui = struct {
         }
         ui_input.lose_aim(ui);
         if (ui.is_pinch_lost) ui_input.cancel_pinches(ui);
+        if (ui.is_push_lost) ui_input.push_nothing(ui, null);
         for (ui.windows, 0..) |*some, window| {
             if (some.is_picture_lost) ui.tell_painted(.of(window), .{}, "");
             if (!some.is_unheard) continue;

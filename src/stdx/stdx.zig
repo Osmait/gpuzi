@@ -77,6 +77,7 @@ pub const WindowPicture = @import("window.zig").WindowPicture;
 pub const WindowState = @import("window.zig").WindowState;
 pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;
+pub const overlap = @import("assert.zig").overlap;
 pub const unescape = @import("unescape.zig").unescape;
 pub const shape_of = @import("shape.zig").shape_of;
 pub const Colors = @import("colors.zig").Colors;

@@ -878,6 +878,8 @@ pub const Texts = struct {
             rows.pass(section);
         }
         while (rows.next()) |row| {
+            // It is in a later one. Below them all it is in the last one.
+            if (y >= rows.top and rows.is_followed()) continue;
             const letters = texts.letters_in(&row, entry.style.size);
             found = row.line.offset;
             const has_break = text.ends_with_break(row.line);
@@ -1043,6 +1045,11 @@ const Rows = struct {
         rows.lines.cursor = rows.texts.glyphs.cursor(section.chain);
         rows.after = section.after;
         return true;
+    }
+
+    /// Whether there is another line after the last one that `next` gave.
+    fn is_followed(rows: *const Rows) bool {
+        return rows.lines_left > 0 and (rows.lines.cursor.left > 0 or rows.after != none);
     }
 
     fn next(rows: *Rows) ?Row {

@@ -761,3 +761,29 @@ test "texts: letters and icons take the color of what the mouse is over" {
     try expect_equal(null, window.build(&elements));
     try window.expect_colors(&usual);
 }
+
+test "texts: a point is looked for only in the line where it is" {
+    var window: Window = .{};
+    var room = limits;
+    room.text_size = 4_096;
+    room.glyphs = 4_096;
+    room.primitives = 1_024;
+    try window.init_with(100, room);
+    defer window.deinit();
+    const bytes: [4_096]u8 = @splat('a');
+    var element = written(&bytes);
+    element.text.?.marks = &.{ .breaks_words = true };
+    try expect_equal(null, window.build(&.{element}));
+    const texts = &window.frame.tree.texts;
+    const box: scene.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 10_000 };
+    var before: u32 = 0;
+    // Above all of them, in the first one, further down, and below them all.
+    for ([_]f32{ -50, 5, 300, 9_000 }) |y| {
+        texts.rows_measured_count = 0;
+        const found = texts.offset_at(0, box, 1, y);
+        try expect_equal(1, texts.rows_measured_count);
+        try expect(found >= before);
+        before = found;
+    }
+    try expect(before > 4_000);
+}

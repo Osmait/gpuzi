@@ -165,3 +165,124 @@ test "person: letters of more than one byte are written whole, and there may be 
     moved[0] = .{ .pointer_entered = .{ .x = 0, .y = 1 } };
     try person.does(&moved);
 }
+
+/// A title and, right below it, a box that cuts a row that went up behind the title.
+const Cut = struct {
+    const Context = core.Context(Cut);
+
+    state: struct { up: f32, is_covered: bool = false, heard: ?u8 = null },
+
+    pub fn hear(cut: *Cut, _: *Context, which: u64) void {
+        cut.state.heard = @intCast(which);
+    }
+
+    pub fn describe(cut: *const Cut, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .column, .grow = 1 } });
+        try add(builder, context, 1, "Title", .{});
+        try builder.open(.{ .clips = true, .style = .{ .height = .{ .points = 20 } } });
+        try add(builder, context, 2, "Row", .{ .margin = .{ .top = -cut.state.up } });
+        builder.close();
+        if (cut.state.is_covered) try add(builder, context, 3, "Cover", .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .points = 20 } },
+        });
+        builder.close();
+    }
+
+    fn add(
+        builder: *core.Builder,
+        context: *const Context,
+        key: u8,
+        name: []const u8,
+        placed: @FieldType(core.Element, "style"),
+    ) !void {
+        var style = placed;
+        style.shrink = 0;
+        style.width = .{ .points = 100 };
+        style.height = .{ .points = 20 };
+        try builder.leaf(.{ .key = key, .style = style, .on_click = context.on_with(.hear, key) });
+        try builder.say(.{ .role = .button, .name = name });
+    }
+};
+
+test "person: only what is seen of a button is clicked, and nothing else in its place" {
+    const allocator = std.testing.allocator;
+    const Shown = struct { up: f32, is_covered: bool = false, seen: ?[2]f32 };
+    for ([_]Shown{
+        .{ .up = 0, .seen = .{ 20, 20 } },
+        .{ .up = 12, .seen = .{ 20, 8 } },
+        .{ .up = 20, .seen = null },
+        .{ .up = 0, .is_covered = true, .seen = .{ 20, 20 } },
+    }) |case| {
+        var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Cut, 1)}, .fonts = null });
+        defer ui.deinit(allocator);
+        const cut = try ui.create(Cut, .{
+            .state = .{ .up = case.up, .is_covered = case.is_covered },
+        });
+        ui.show(cut);
+        var person: Person = try .init_with(allocator, &ui, .{
+            .size = .{ .width = 200, .height = 100 },
+        });
+        defer person.deinit();
+        try person.waits(1);
+        const reading = ui.reading(.main).?;
+        const row = reading.thing_named("Row").?;
+        const part = reading.seen_part(row.node);
+        try std.testing.expectEqual(case.seen == null, part == null);
+        if (case.seen) |seen| try std.testing.expectEqual(seen, .{ part.?.y, part.?.height });
+        // What the row has behind the title is of the title for who points there.
+        try std.testing.expectEqual(reading.thing_named("Title"), reading.thing_at(50, 10));
+        const can = case.seen != null and !case.is_covered;
+        if (can) try person.clicks("Row") else {
+            try std.testing.expectError(error.NotSeen, person.clicks("Row"));
+        }
+        const heard = ui.read(cut).?.state.heard;
+        try std.testing.expectEqual(if (can) @as(?u8, 2) else null, heard);
+    }
+}
+
+/// A list whose chosen row is leaving, and a button with a text that leaves too.
+const Fading = struct {
+    state: struct {} = .{},
+
+    pub fn describe(
+        _: *const Fading,
+        context: *const core.Context(Fading),
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{});
+        try builder.open(.{ .key = 1, .keys = &.{ .takes_focus = true } });
+        try builder.say(.{ .role = .list, .name = "Rows" });
+        try builder.leaf(.{ .key = 2, .keys = &.{ .is_leaving = true } });
+        try builder.say(.{ .role = .list_item, .name = "One", .states = .{ .is_chosen = true } });
+        builder.close();
+        try builder.open(.{ .key = 3, .on_click = context.on(.press) });
+        try builder.leaf(.{ .text = .{ .bytes = "Save", .style = .{ .size = 10 } } });
+        try builder.leaf(.{
+            .key = 4,
+            .keys = &.{ .is_leaving = true },
+            .text = .{ .bytes = "all", .style = .{ .size = 10 } },
+        });
+        builder.close();
+        builder.close();
+    }
+
+    pub fn press(_: *Fading, _: *core.Context(Fading)) void {}
+};
+
+test "person: what is leaving is neither what the person is at nor part of a name" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Fading, 1)},
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    ui.show(try ui.create(Fading, .{}));
+    var person: Person = try .init(allocator, &ui);
+    defer person.deinit();
+    try person.presses("tab");
+    const reading = ui.reading(.main).?;
+    const at = reading.attention().?;
+    try std.testing.expectEqual(core.Role.list, reading.access(at).role);
+    try std.testing.expect(reading.thing_named("Save") != null);
+}

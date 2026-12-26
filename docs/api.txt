@@ -1537,13 +1537,17 @@ gpuzi.Reading: struct, used through its functions
   fn click(*const Reading, testing.Thing) ?Handler
   fn bounds(*const Reading, testing.Thing) Rect
   fn is_seen(*const Reading, u32) bool
+  fn seen_part(*const Reading, u32) ?Rect
+  fn click_point(*const Reading, testing.Thing) ?[2]f32
   fn find(*const Reading, []const u8) ?Rect
+  fn thing_named(*const Reading, []const u8) ?testing.Thing
   fn parent(*const Reading, testing.Thing) ?testing.Thing
   fn children(*const Reading, testing.Thing) testing.ThingChildren
   fn name(*const Reading, testing.Thing, []u8) []const u8
   fn texts(*const Reading, testing.Thing, []u8) []const u8
   fn attention(*const Reading) ?testing.Thing
   fn thing_at(*const Reading, f32, f32) ?testing.Thing
+  fn is_seen_at(*const Reading, u32, f32, f32) bool
   fn is_floating(*const Reading, u32) bool
   fn last_of(*const Reading, Role) ?testing.Thing
   fn is_private(*const Reading, testing.Thing) bool
@@ -2007,6 +2011,7 @@ gpuzi.low.Clip: struct
   bottom: f32
   const everywhere
   fn from(Rect) low.Clip
+  fn moved(low.Clip, f32, f32) low.Clip
   fn intersect(low.Clip, low.Clip) low.Clip
   fn is_empty(low.Clip) bool
 

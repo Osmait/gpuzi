@@ -197,4 +197,5 @@ Nobody destroys an entity because it is not shown any more. If you make one for 
 it when the document closes. All of those that are left end with `ui.deinit`.
 
 What an entity made for itself, and nobody else knows of, goes with it: write `before_destroy(*T, *Context(T))`
-and call `context.destroy` there. It runs right before the entity goes.
+and call `context.destroy` there. It runs right before the entity goes. Meanwhile others may read it, and
+`context.lease` of it gives null.

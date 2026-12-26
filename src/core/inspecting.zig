@@ -52,10 +52,7 @@ pub const Inspection = struct {
         var found_floats = false;
         var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
         while (walk.next()) |node| {
-            const box = reading.frame.bounds_of(node);
-            const is_in = x >= box.x and x < box.x + box.width and
-                y >= box.y and y < box.y + box.height;
-            if (!is_in or !reading.is_seen(node)) continue;
+            if (!reading.is_seen_at(node, x, y)) continue;
             const floats = reading.is_floating(node);
             if (found_floats and !floats) continue;
             found = node;

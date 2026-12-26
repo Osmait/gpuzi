@@ -170,6 +170,7 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
         .pointer_left => {
             ui.here().hold(false);
             cancel_pinches(ui);
+            if (ui.pushed_window == event.window) push_nothing(ui, null);
             if (!is_of_finger) ui.gesture.hold_nothing(ui);
         },
         .reset => {
@@ -258,6 +259,7 @@ fn push(ui: *Ui, point: platform.Point, pushed: platform.Push) void {
     const id = ui.pushed orelse under;
     if (!std.meta.eql(id, under)) return;
     ui.pushed = id;
+    ui.pushed_window = ui.at;
     const at: [2]f32 = .{ point.x, point.y };
     const handler = ui.here().push(id, at, depth, pushed.amount) orelse return;
     // It was the second click that somebody heard, so letting go is not also the first one.
@@ -266,14 +268,14 @@ fn push(ui: *Ui, point: platform.Point, pushed: platform.Push) void {
 }
 
 /// Who heard that it is pressed hears that it is not, wherever the pointer is now.
-fn push_nothing(ui: *Ui, pointer: ?platform.Point) void {
+pub fn push_nothing(ui: *Ui, pointer: ?platform.Point) void {
+    ui.is_push_lost = false;
     const id = ui.pushed orelse return;
     ui.pushed = null;
     const point: platform.Point = pointer orelse .{ .x = 0, .y = 0 };
     const at: [2]f32 = .{ point.x, point.y };
-    const window = ui.window_showing(id.view);
-    const handler = ui.frame_of(window).push(id, at, .none, 0) orelse return;
-    answering.run_in(ui, window, handler, "");
+    const handler = ui.frame_of(ui.pushed_window).push(id, at, .none, 0) orelse return;
+    answering.run_in(ui, ui.pushed_window, handler, "");
 }
 
 fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {

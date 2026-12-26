@@ -562,16 +562,16 @@ const Reader = struct {
         words.all[outline_start] = outline_size;
         try reader.put_paint(style.fill, style, style.fill_opacity * opacity, &outline);
         const line = try reader.put_line(tag, style, opacity, &outline);
-        const margin = line.margin;
+        const across, const down = line.margin;
         words.all[start + 1] = words.used - start - 2;
         const reach = outline.reach;
         for ([4]f32{
-            reach.left - margin,  reach.top - margin,
-            reach.right + margin, reach.bottom + margin,
+            reach.left - across,  reach.top - down,
+            reach.right + across, reach.bottom + down,
         }, start + 2..) |side, at| words.all[at] = @bitCast(side);
         // What is out of the drawing is passed over.
-        const wide = @min(1, reach.right + margin) - @max(0, reach.left - margin);
-        const rise: Rise = .{ .top = reach.top - margin, .bottom = reach.bottom + margin };
+        const wide = @min(1, reach.right + across) - @max(0, reach.left - across);
+        const rise: Rise = .{ .top = reach.top - down, .bottom = reach.bottom + down };
         const tall = rise.seen();
         if (!(wide > 0 and tall > 0)) return;
         reader.show(rise);
@@ -622,8 +622,8 @@ const Reader = struct {
 
     const Line = struct {
         is_seen: bool = false,
-        /// How far from its outline it may reach.
-        margin: f32 = 0,
+        /// How far from its outline it may reach, across and down.
+        margin: [2]f32 = .{ 0, 0 },
         /// In how many it is drawn, or somewhat more.
         edges: f32 = 0,
     };
@@ -653,8 +653,11 @@ const Reader = struct {
             (edges_per_piece + ends + edges_per_side * @min(1, 2 * radius)) * dashes;
         const miter = if (style.join == .miter) style.miter else 1;
         const corner = @max(miter, std.math.sqrt2);
-        const margin = style.stroke_width / 2 * corner * outline.matrix.stretch();
-        if (!(margin <= Outline.far)) return error.TooLarge;
+        var margin = outline.matrix.stretches();
+        for (&margin) |*side| {
+            side.* *= style.stroke_width / 2 * corner;
+            if (!(side.* <= Outline.far)) return error.TooLarge;
+        }
         return .{ .is_seen = true, .margin = margin, .edges = edges };
     }
 

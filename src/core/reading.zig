@@ -269,34 +269,77 @@ pub const Reading = struct {
     }
 
     pub fn is_seen(reading: *const Reading, node: u32) bool {
+        return reading.seen_part(node) != null;
+    }
+
+    /// Where it is seen in the window, without what is cut or scrolled away. Null when nothing is.
+    pub fn seen_part(reading: *const Reading, node: u32) ?scene.Rect {
         const frame = reading.frame;
         const nodes = frame.tree.nodes;
-        const box = frame.bounds_of(node);
-        var left = @max(0, box.x);
-        var top = @max(0, box.y);
-        var right = @min(frame.window.width, box.x + box.width);
-        var bottom = @min(frame.window.height, box.y + box.height);
+        const rects = frame.engine.rects;
+        // From the corner of the one that it is at, outwards.
+        var part: scene.Clip = .{
+            .left = 0,
+            .top = 0,
+            .right = rects[node].width,
+            .bottom = rects[node].height,
+        };
+        var floats = false;
         var at = node;
-        while (nodes.items(.parent)[at] != none) {
+        while (true) {
             // Only the window cuts what floats.
-            if (reading.kept(at)) |what| if (what.floats) break;
-            at = nodes.items(.parent)[at];
-            if (!nodes.items(.look)[at].clips) continue;
-            const outer = frame.bounds_of(at);
-            left = @max(left, outer.x);
-            top = @max(top, outer.y);
-            right = @min(right, outer.x + outer.width);
-            bottom = @min(bottom, outer.y + outer.height);
+            if (reading.kept(at)) |what| floats = floats or what.floats;
+            const outer = nodes.items(.parent)[at];
+            const shift = if (outer == none) [2]f32{ 0, 0 } else frame.shift_of(outer);
+            part = part.moved(rects[at].x - shift[0], rects[at].y - shift[1]);
+            const is_cut = outer == none or (!floats and nodes.items(.look)[outer].clips);
+            const size = if (outer == none)
+                [2]f32{ frame.window.width, frame.window.height }
+            else
+                [2]f32{ rects[outer].width, rects[outer].height };
+            if (is_cut) part = part.intersect(.{
+                .left = 0,
+                .top = 0,
+                .right = size[0],
+                .bottom = size[1],
+            });
+            if (part.is_empty()) return null;
+            if (outer == none) break;
+            at = outer;
         }
-        return left < right and top < bottom;
+        return .{
+            .x = part.left,
+            .y = part.top,
+            .width = part.right - part.left,
+            .height = part.bottom - part.top,
+        };
+    }
+
+    /// Where somebody who wants this one clicks: the middle of what is seen of it. Null when
+    /// nothing is, and when what is over it there would hear the click.
+    pub fn click_point(reading: *const Reading, named: Thing) ?[2]f32 {
+        assert(reading.has(named));
+        const part = reading.seen_part(named.node) orelse return null;
+        const point: [2]f32 = .{ part.x + part.width / 2, part.y + part.height / 2 };
+        const area = reading.frame.area_at(point[0], point[1]) orelse return point;
+        const own = reading.click(named) orelse return point;
+        if (std.meta.eql(area.handler, own)) return point;
+        // A button inside of a row is in its middle for who clicks there too.
+        const top = reading.thing_at(point[0], point[1]) orelse return null;
+        const is_inside = reading.frame.tree.is_inside(top.node, named.node);
+        return if (is_inside) point else null;
     }
 
     /// Where the first thing with exactly this name is, in the order in which they are described.
     pub fn find(reading: *const Reading, wanted: []const u8) ?scene.Rect {
+        return reading.bounds(reading.thing_named(wanted) orelse return null);
+    }
+
+    pub fn thing_named(reading: *const Reading, wanted: []const u8) ?Thing {
         var all = reading.things();
         var room: [1024]u8 = undefined;
         while (all.next()) |found| {
-            if (std.mem.eql(u8, reading.name(found, &room), wanted)) return reading.bounds(found);
+            if (std.mem.eql(u8, reading.name(found, &room), wanted)) return found;
         }
         return null;
     }
@@ -405,8 +448,9 @@ pub const Reading = struct {
         while (walk.next()) |node| {
             const what = reading.kept(node) orelse continue;
             // What floats from it, such as its open menu, is not part of its name. A button in a
-            // row has its own.
-            walk.skips = node != named.node and (what.floats or reading.is_thing(node));
+            // row has its own. What is leaving is not there any more.
+            walk.skips = node != named.node and
+                (what.floats or reading.is_thing(node) or reading.is_behind(node));
             if (walk.skips) continue;
             if (what.text) |text| line.add(text.bytes);
         }
@@ -451,6 +495,8 @@ pub const Reading = struct {
         assert(walk.next() == named.node);
         while (walk.next()) |node| {
             reading.frame.update.nodes_walked += 1;
+            walk.skips = reading.is_behind(node);
+            if (walk.skips) continue;
             const told_of = reading.told(node) orelse continue;
             const is_chosen = switch (told_of.role) {
                 .radio_button => told_of.states.is_checked,
@@ -469,16 +515,19 @@ pub const Reading = struct {
         var found_floats = false;
         var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
         while (walk.next()) |node| {
-            const box = reading.frame.bounds_of(node);
-            const is_in = x >= box.x and x < box.x + box.width and
-                y >= box.y and y < box.y + box.height;
-            if (!is_in or !reading.is_thing(node) or !reading.is_seen(node)) continue;
+            if (!reading.is_seen_at(node, x, y) or !reading.is_thing(node)) continue;
             const floats = reading.is_floating(node);
             if (found_floats and !floats) continue;
             found = node;
             found_floats = floats;
         }
         return if (found) |node| reading.thing(node) else null;
+    }
+
+    pub fn is_seen_at(reading: *const Reading, node: u32, x: f32, y: f32) bool {
+        const part = reading.seen_part(node) orelse return false;
+        return x >= part.x and x < part.x + part.width and
+            y >= part.y and y < part.y + part.height;
     }
 
     pub fn is_floating(reading: *const Reading, node: u32) bool {

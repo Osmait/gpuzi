@@ -83,10 +83,20 @@ pub const Matrix = struct {
         return .{ matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f };
     }
 
-    /// How much longer a line may become.
+    /// How much longer a line may become, in the direction where it grows the most. That may be
+    /// between the two sides, as in a box that is turned and then flattened.
     pub fn stretch(matrix: Matrix) f32 {
-        const across = std.math.hypot(matrix.a, matrix.b);
-        return @max(across, std.math.hypot(matrix.c, matrix.d));
+        const turned = std.math.hypot(matrix.a + matrix.d, matrix.b - matrix.c);
+        const mirrored = std.math.hypot(matrix.a - matrix.d, matrix.b + matrix.c);
+        return (turned + mirrored) / 2;
+    }
+
+    /// The same, but only of what it grows across and down.
+    pub fn stretches(matrix: Matrix) [2]f32 {
+        return .{
+            std.math.hypot(matrix.a, matrix.c),
+            std.math.hypot(matrix.b, matrix.d),
+        };
     }
 };
 
@@ -586,6 +596,29 @@ test "svg_path: an outline is drawn up to a mistake, and refused when it goes to
     }
     words.used = 0;
     try std.testing.expectError(error.NoRoom, test_outline(&words, "M0 0h1h1h1h1h1h1h1"));
+}
+
+test "svg_path: no line grows more than a transform says, and some line grows that much" {
+    for ([_][]const u8{
+        "scale(1 .05) rotate(45)", "rotate(30) scale(3 .2)", "skewX(60)", "scale(-2 5)",
+        "matrix(1 2 3 4 5 6)",     "rotate(20) scale(4)",    "scale(0)",
+    }) |value| {
+        const matrix = parse_transform(value).?;
+        var most: [3]f32 = @splat(0);
+        for (0..720) |half_degree| {
+            const angle = std.math.degreesToRadians(@as(f32, @floatFromInt(half_degree)) / 2);
+            const point = matrix.apply(.{ .x = @cos(angle), .y = @sin(angle) });
+            const x = point.x - matrix.e;
+            const y = point.y - matrix.f;
+            for (&most, [3]f32{ std.math.hypot(x, y), @abs(x), @abs(y) }) |*largest, now| {
+                largest.* = @max(largest.*, now);
+            }
+        }
+        const told = [1]f32{matrix.stretch()} ++ matrix.stretches();
+        for (told, most) |wanted, found| {
+            try std.testing.expectApproxEqRel(wanted, found, 1e-4);
+        }
+    }
 }
 
 test "svg_path: transforms are applied from the last to the first" {

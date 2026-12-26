@@ -25,7 +25,14 @@ const Spot = struct {
         ticket: u32 = 0,
         prints: bool = false,
         saved: u32 = 0,
+        pushes: u32 = 0,
+        is_pushed: bool = false,
     } = .{},
+
+    pub fn push(spot: *Spot, _: *Context, pushed: core.Pushed) void {
+        spot.state.pushes += 1;
+        spot.state.is_pushed = pushed.depth != .none;
+    }
 
     pub fn answer(spot: *Spot, context: *Context, verb: Verb) void {
         if (verb == .save) spot.state.saved += 1;
@@ -58,6 +65,7 @@ const Spot = struct {
                 .takes_focus = true,
                 .on_hover = context.on_hover(.hover, 0),
                 .on_drop = context.on(.dropped),
+                .on_push = context.on(.push),
                 .on_drop_over = context.on_hover(.drop_over, 0),
                 .answers = if (spot.state.prints)
                     context.answers(Verb, &.{ .save, .print }, .answer)
@@ -310,6 +318,23 @@ test "windows: one that closes under what is dragged tells its view that it is g
     try std.testing.expect(!case.state_of(1).is_dropping);
     case.drag(over);
     try std.testing.expect(case.state_of(1).is_dropping);
+}
+
+test "windows: one that closes under a press of the trackpad ends it, and the next one is heard" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const deep: platform.Input = .{ .pushed = .{ .depth = .deep, .amount = 0.5 } };
+    case.send(.of(1), .{ .pointer_entered = middle }, apart);
+    case.send(.of(1), deep, apart);
+    try std.testing.expect(case.state_of(1).is_pushed);
+    case.close();
+    try expect_equal(2, case.state_of(1).pushes);
+    try std.testing.expect(!case.state_of(1).is_pushed);
+    const here: platform.InputState = .{ .pointer = middle, .focused = true };
+    case.send(.main, .{ .pointer_entered = middle }, here);
+    case.send(.main, deep, here);
+    try std.testing.expect(case.state_of(0).is_pushed);
 }
 
 /// It counts how many times it is pressed.

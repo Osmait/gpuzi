@@ -500,6 +500,15 @@ pub const Clip = extern struct {
         };
     }
 
+    pub fn moved(clip: Clip, x: f32, y: f32) Clip {
+        return .{
+            .left = clip.left + x,
+            .top = clip.top + y,
+            .right = clip.right + x,
+            .bottom = clip.bottom + y,
+        };
+    }
+
     pub fn intersect(clip: Clip, other: Clip) Clip {
         return .{
             .left = @max(clip.left, other.left),

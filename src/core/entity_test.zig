@@ -532,3 +532,56 @@ test "entity: a timer may be cancelled by another one that is due at the same ti
     try expect_equal(0, store.read(listener).?.state.sum);
     try expect(!store.pass_time(20));
 }
+
+/// Two that destroy each other, as a list and its menu may do.
+const Owner = struct {
+    const Context = core.Context(Owner);
+
+    state: struct { other: ?core.Entity(Owner) = null },
+    data: struct { log: *Log },
+
+    const Log = struct { leaving_count: u32 = 0, leased_count: u32 = 0, read_count: u32 = 0 };
+
+    pub fn deinit(_: *Owner) void {}
+
+    pub fn close(_: *Owner, context: *Context) void {
+        stdx.assert(context.destroy(context.entity));
+    }
+
+    pub fn before_destroy(owner: *Owner, context: *Context) void {
+        const log = owner.data.log;
+        log.leaving_count += 1;
+        const other = owner.state.other orelse return;
+        if (context.read(other) != null) log.read_count += 1;
+        if (context.lease(other)) |lease| {
+            lease.release();
+            log.leased_count += 1;
+        }
+        _ = context.destroy(other);
+    }
+};
+
+test "entity: nobody else changes one that is being destroyed" {
+    for ([_]bool{ false, true }) |closes_itself| {
+        var store: core.Store = try .init(std.testing.allocator, &.{.of(Owner, 2)});
+        defer store.deinit(std.testing.allocator);
+        var log: Owner.Log = .{};
+        const list = try store.create(Owner, .{ .state = .{}, .data = .{ .log = &log } });
+        const menu = try store.create(Owner, .{
+            .state = .{ .other = list },
+            .data = .{ .log = &log },
+        });
+        {
+            const lease = store.lease(list).?;
+            defer lease.release();
+            lease.value.state.other = menu;
+        }
+        if (closes_itself) {
+            try expect_equal(.ran, store.dispatch(list.on(.close)));
+        } else try expect(store.destroy(list));
+        // The list could change its menu, and the menu could only read the list.
+        try expect_equal(Owner.Log{ .leaving_count = 2, .leased_count = 1, .read_count = 2 }, log);
+        try expect_equal(null, store.read(list));
+        try expect_equal(null, store.read(menu));
+    }
+}

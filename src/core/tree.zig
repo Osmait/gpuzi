@@ -837,6 +837,7 @@ pub const Tree = struct {
         const known = &tree.view_of_entity[view.handle.index];
         if (known.* == slot) known.* = none;
         if (tree.root == slot) tree.root = none;
+        view.mount = none;
         tree.view_slots.release(slot);
     }
 
@@ -857,7 +858,7 @@ pub const Tree = struct {
     }
 
     /// Whether the first one, which may be `none`, is this node or is inside it.
-    fn is_inside(tree: *const Tree, inner: u32, root: u32) bool {
+    pub fn is_inside(tree: *const Tree, inner: u32, root: u32) bool {
         var at = inner;
         while (at != none) : (at = tree.nodes.items(.parent)[at]) {
             if (at == root) return true;

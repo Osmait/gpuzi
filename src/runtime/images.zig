@@ -69,6 +69,8 @@ pub const Corner = struct {
 
 pub const Images = struct {
     entries: []Entry,
+    /// Of a name, for which of the entries it is.
+    index_bits: u5,
     count: u32 = 0,
     /// Of every image, with their colors multiplied by their alpha.
     pixels: []u8,
@@ -150,8 +152,9 @@ pub const Images = struct {
         copies_offset: u32 = 0,
         copies_size: u32 = 0,
         kind: enum { none, pixels, drawing, moving } = .none,
-        /// How many were here before.
-        generation: u16 = 0,
+        /// How many were here before. Once it is `generations_max`, nothing is kept here again:
+        /// it would have the name of one that is gone.
+        generation: u32 = 0,
     };
 
     const Moving = struct {
@@ -175,8 +178,23 @@ pub const Images = struct {
         }
     };
 
-    /// What a `core.Image` is.
-    const Name = packed struct(u32) { index: u16, generation: u16 };
+    /// What a `core.Image` is. The index takes only the bits that it needs, below the generation,
+    /// so an app that shows one new picture after another never runs out of names.
+    const Name = struct { index: u32, generation: u32 };
+
+    /// The first one that is not of an image that was loaded.
+    const names_end = @backingInt(core.Image.native_view(stdx.native_views_max - 1));
+
+    fn name_of(images: *const Images, image: core.Image) Name {
+        const number = @backingInt(image);
+        const bits = images.index_bits;
+        return .{ .index = number - (number >> bits << bits), .generation = number >> bits };
+    }
+
+    /// Public for the tests.
+    pub fn generations_max(images: *const Images) u32 {
+        return names_end >> images.index_bits;
+    }
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) !Images {
         assert(limits.drawn_side_max > 0);
@@ -214,6 +232,7 @@ pub const Images = struct {
         errdefer copies_room.deinit(allocator);
         return .{
             .entries = entries,
+            .index_bits = @intCast(std.math.log2_int_ceil(u32, @max(1, limits.count_max))),
             .pixels = pixels,
             .pixels_room = pixels_room,
             .pixels_max = limits.pixels_bytes_max,
@@ -272,7 +291,10 @@ pub const Images = struct {
 
     /// Null when there are as many as there may be. Nothing is taken yet.
     fn free_slot(images: *const Images) ?u16 {
-        for (images.entries, 0..) |entry, index| if (entry.kind == .none) return @intCast(index);
+        for (images.entries, 0..) |*entry, index| {
+            const is_spent = entry.generation == images.generations_max();
+            if (entry.kind == .none and !is_spent) return @intCast(index);
+        }
         return null;
     }
 
@@ -283,13 +305,14 @@ pub const Images = struct {
         place.* = entry;
         place.generation = generation;
         images.count += 1;
-        const name: Name = .{ .index = slot, .generation = generation };
-        return @fromBackingInt(@as(u32, @bitCast(name)));
+        const number = generation << images.index_bits | slot;
+        assert(number < names_end);
+        return @fromBackingInt(number);
     }
 
     /// Null for one that does not exist, or that was forgotten.
     pub fn find(images: *const Images, image: core.Image) ?*Entry {
-        const name: Name = @bitCast(@backingInt(image));
+        const name = images.name_of(image);
         if (name.index >= images.entries.len) return null;
         const entry = &images.entries[name.index];
         if (entry.kind == .none or entry.generation != name.generation) return null;
@@ -300,7 +323,7 @@ pub const Images = struct {
     pub fn forget(images: *Images, image: core.Image) bool {
         const entry = images.find(image) orelse return false;
         const gone = entry.*;
-        entry.* = .{ .generation = gone.generation +% 1 };
+        entry.* = .{ .generation = gone.generation + 1 };
         images.count -= 1;
         switch (gone.kind) {
             .none => unreachable,
@@ -460,8 +483,7 @@ pub const Images = struct {
     pub fn show(images: *Images, image: core.Image, now_ns: u64) [2]u16 {
         const entry = images.find(image) orelse return .{ 0, 0 };
         if (entry.kind != .moving) return .{ 0, 0 };
-        const name: Name = @bitCast(@backingInt(image));
-        const moving = &images.moving[name.index];
+        const moving = &images.moving[images.name_of(image).index];
         if (!moving.is_painted) {
             moving.is_painted = true;
             images.has_moved = true;
@@ -490,8 +512,7 @@ pub const Images = struct {
     pub fn wait(images: *Images, image: core.Image) void {
         const entry = images.find(image) orelse return;
         if (entry.kind != .moving) return;
-        const name: Name = @bitCast(@backingInt(image));
-        images.moving[name.index].lacks_pieces = true;
+        images.moving[images.name_of(image).index].lacks_pieces = true;
     }
 
     fn load_svg(images: *Images, bytes: []const u8) Error!core.Image {

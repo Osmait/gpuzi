@@ -42,6 +42,8 @@ pub fn line_before(bytes: []const u8, offset: u32) u32 {
 
 /// The first place between two characters that is not before `offset`.
 pub fn boundary_from(bytes: []const u8, offset: u32) u32 {
+    // Where most letters are written, and a line may be very long.
+    if (offset >= bytes.len) return @intCast(bytes.len);
     const line = line_before(bytes, offset);
     var graphemes: text.Graphemes = .init(bytes[line..]);
     while (graphemes.next()) |grapheme| {
