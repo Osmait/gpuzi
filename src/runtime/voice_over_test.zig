@@ -341,7 +341,8 @@ fn Shown(comptime Page: type, comptime windows: u8) type {
                 .ui = undefined,
                 .app = undefined,
                 .over = try .init(allocator, .{ .windows = windows, .nodes = nodes }),
-                .view = objc.new("NSObject"),
+                // Of no window, and still one that may be asked for it.
+                .view = objc.new("NSView"),
             };
             errdefer objc.release(shown.view);
             errdefer shown.over.deinit(allocator);
@@ -659,11 +660,11 @@ test "voice over: what is in a popup is found there, and is where the popup went
     }
 }
 
-/// Something without a name that takes the focus, a button, and what is new.
+/// A page that takes the focus itself, with a button and what is new.
 const Bell = struct {
     state: struct { news: enum { quiet, rings, stops } = .quiet } = .{},
 
-    const plain = 1;
+    const page = 1;
     const button = 2;
 
     pub fn next(bell: *Bell, _: *core.Context(Bell)) void {
@@ -671,10 +672,9 @@ const Bell = struct {
     }
 
     pub fn describe(bell: *const Bell, _: *const core.Context(Bell), builder: *core.Builder) !void {
-        try builder.open(.{});
         const keys: core.Keys = .{ .takes_focus = true };
+        try builder.open(.{ .key = page, .keys = &keys });
         const style: @import("layout").Style = .{ .height = .{ .points = 10 } };
-        try builder.leaf(.{ .key = plain, .style = style, .keys = &keys });
         try builder.leaf(.{ .key = button, .style = style, .keys = &keys });
         try builder.say(.{ .role = .button, .name = "Ring" });
         try builder.leaf(.{ .style = style });
@@ -710,7 +710,7 @@ test "voice over: what is new in a window that nobody asked yet is told once som
     try expect_equal(1, over.told.alerts);
 }
 
-test "voice over: what gets the focus back from something without a name is told again" {
+test "voice over: what gets the focus back from the page itself is told again" {
     const pool: objc.Pool = .start();
     defer pool.end();
     var shown: Shown(Bell, 1) = undefined;
@@ -719,7 +719,7 @@ test "voice over: what gets the focus back from something without a name is told
     _ = shown.inside(.main);
     const frame = shown.ui.frame_of(.main);
     const view = frame.root.?;
-    for ([_]u64{ Bell.button, Bell.plain, Bell.button }, [_]u32{ 1, 1, 2 }) |key_next, count| {
+    for ([_]u64{ Bell.button, Bell.page, Bell.button }, [_]u32{ 1, 1, 2 }) |key_next, count| {
         frame.ask_focus(.{ .view = view, .key = key_next });
         try shown.show_next();
         shown.over.tell(.main);
