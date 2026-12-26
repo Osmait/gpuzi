@@ -68,6 +68,11 @@ const Compositor = struct {
         window.frame_pending = false;
     }
 
+    /// It is always seen.
+    pub fn takes_frames(_: *const Compositor, _: stdx.WindowIndex) bool {
+        return true;
+    }
+
     pub fn prepare_commit(window: *Compositor, _: stdx.WindowIndex, _: platform.Size) !void {
         window.frame_pending = true;
     }

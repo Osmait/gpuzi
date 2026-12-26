@@ -190,6 +190,11 @@ const SimulatedWindow = struct {
         window.frame_pending = false;
     }
 
+    /// It is always seen.
+    pub fn takes_frames(_: *const SimulatedWindow, _: stdx.WindowIndex) bool {
+        return true;
+    }
+
     pub fn prepare_commit(window: *SimulatedWindow, _: stdx.WindowIndex, _: platform.Size) !void {
         window.frame_pending = true;
     }

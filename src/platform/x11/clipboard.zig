@@ -87,6 +87,8 @@ pub const Reading = struct {
         if (!reading.in_pieces) return .waiting;
         const property = reading.take(server, window) orelse return .failed;
         defer property.deinit();
+        // Another program that takes it first cuts nothing off.
+        if (property.kind() == 0) return .waiting;
         // An empty one is the end.
         if (property.value().len == 0) return reading.end();
         return reading.add(property) orelse .waiting;
@@ -384,6 +386,10 @@ pub const X11Clipboard = struct {
         // Very old programs name no property.
         const named = event.read(u32, 24);
         const property = if (named != 0) named else target;
+        // Who asks again in the same place gave up on what was on its way there.
+        for (&clipboard.sendings) |*slot| if (slot.*) |sending| {
+            if (sending.window == requestor and sending.property == property) slot.* = null;
+        };
         const source = clipboard.source_of(event.read(u32, 16));
         const is_given = if (source) |some|
             clipboard.give(some, requestor, target, property)

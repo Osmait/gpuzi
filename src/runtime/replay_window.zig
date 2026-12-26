@@ -35,6 +35,11 @@ pub const ReplayWindow = struct {
         window.queue.push(window.turns.time_last_ns, .quit_requested);
     }
 
+    /// It is always seen.
+    pub fn takes_frames(_: *const ReplayWindow, _: stdx.WindowIndex) bool {
+        return true;
+    }
+
     pub fn prepare_commit(window: *ReplayWindow, _: stdx.WindowIndex, _: platform.Size) !void {
         window.commit_count += 1;
     }

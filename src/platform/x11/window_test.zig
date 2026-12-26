@@ -53,6 +53,39 @@ const Fixture = struct {
         return found;
     }
 
+    /// How many times the app heard that a button went down.
+    fn presses(fixture: *Fixture) usize {
+        var found: usize = 0;
+        while (fixture.queue.pop()) |entry| switch (entry.event) {
+            .input => |input| found += @intFromBool(input == .button_pressed),
+            else => {},
+        };
+        return found;
+    }
+
+    /// The mouse did something over the window, at this pixel of it and of the screen.
+    fn point(fixture: *Fixture, kind: u16, button: u32, x: u32, y: u32) !void {
+        var event: [80]u8 align(4) = @splat(0);
+        event[0] = long;
+        event[1] = pretended.first_major;
+        event[4..8].* = @bitCast(@as(u32, (event.len - 32) / 4));
+        event[8..10].* = @bitCast(kind);
+        for ([_]struct { u8, u32 }{
+            .{ 12, 100 },     .{ 16, button },  .{ 24, fixture.id() }, .{ 32, x << 16 },
+            .{ 36, y << 16 }, .{ 40, x << 16 }, .{ 44, y << 16 },
+        }) |each| event[each[0]..][0..4].* = @bitCast(each[1]);
+        pretended.say(&event);
+        try fixture.hear();
+    }
+
+    /// What another program that takes what is dragged says to this one.
+    fn answer_drag(fixture: *Fixture, name: @import("server.zig").Atom) !void {
+        pretended.say_numbers(message, &.{
+            .{ 4, fixture.id() }, .{ 8, fixture.atom(name) }, .{ 12, pretended.under }, .{ 16, 1 },
+        });
+        try fixture.hear();
+    }
+
     fn id(fixture: *const Fixture) u32 {
         return fixture.window.surfaces[0].?.id;
     }
@@ -68,6 +101,12 @@ const selection_asked = 30;
 const property_changed = 28;
 const message = 33;
 const long = 35;
+
+/// Kinds of what the mouse does.
+const pressed = 4;
+const released = 5;
+const moved = 6;
+const entered = 7;
 
 test "x11: a window says what it is before it is shown" {
     var fixture: Fixture = undefined;
@@ -180,6 +219,94 @@ test "x11: the popups of another window are of it, and go with it" {
     try std.testing.expect(is_gone);
 }
 
+test "x11: a popup that would pass the end of its screen is moved into it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    pretended.owner = 5;
+    window.server.screen.clear_visual = 44;
+    const surface = &window.surfaces[0].?;
+    window.screens.places[0] = .{ 0, 0, 1000, 700 };
+    window.screens.places[1] = .{ 1000, 100, 800, 600 };
+    const Try = struct { [2]i32, ?u8, PopupBox, [2]i32 };
+    for ([_]Try{
+        // Where it fits it stays where it was asked for.
+        .{ .{ 200, 440 }, 0, .{ .x = 20, .y = 30, .width = 180, .height = 198 }, .{ 220, 470 } },
+        .{ .{ 200, 440 }, 0, .{ .x = 20, .y = 293, .width = 180, .height = 198 }, .{ 220, 502 } },
+        .{ .{ 900, 440 }, 0, .{ .x = 20, .y = 0, .width = 180, .height = 198 }, .{ 820, 440 } },
+        .{ .{ 5, 5 }, 0, .{ .x = -20, .y = -30, .width = 180, .height = 198 }, .{ 0, 0 } },
+        // The end of a second screen is not where the first one ends.
+        .{ .{ 1600, 400 }, 1, .{ .x = 90, .y = 200, .width = 180, .height = 198 }, .{ 1620, 502 } },
+        // Of one that is too large the start is seen.
+        .{ .{ 1600, 400 }, 1, .{ .x = 0, .y = 0, .width = 100, .height = 900 }, .{ 1600, 100 } },
+        // Out of all the screens there is nowhere to move it.
+        .{ .{ 5000, 400 }, null, .{ .x = 5, .y = 6, .width = 100, .height = 90 }, .{ 5005, 406 } },
+    }) |each| {
+        surface.origin = each[0];
+        surface.state.display = each[1];
+        const before = pretended.heard_count();
+        try window.show_popups(.main, &.{each[2]});
+        const configure_window = 12;
+        const placed = for (pretended.heard_since(before)) |*request| {
+            const position_and_size = 15;
+            if (request.major() != configure_window) continue;
+            if (request.read(u16, 8) == position_and_size) break request;
+        } else return error.NotPlaced;
+        try std.testing.expectEqual(each[3], placed.read([2]i32, 12));
+        // Moved and never cut.
+        const size = [2]u32{ @intFromFloat(each[2].width), @intFromFloat(each[2].height) };
+        try std.testing.expectEqual(size, placed.read([2]u32, 20));
+        try window.show_popups(.main, &.{});
+    }
+}
+
+test "x11: after something is dragged and let go in its window, the mouse goes on" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try fixture.window.clipboard_access().drag(.main, .{ .text = "a card" });
+    fixture.forget();
+    try fixture.point(moved, 0, 90, 90);
+    try fixture.point(released, 1, 90, 90);
+    try std.testing.expectEqual(null, fixture.window.clipboard.?.drag.going);
+    fixture.forget();
+    // Nobody says that it entered, because for the server it was always there.
+    try fixture.point(pressed, 1, 90, 90);
+    try std.testing.expectEqual(1, fixture.presses());
+}
+
+test "x11: what is let go over a slow program is given once, and the app hears the mouse" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    pretended.under = 9000;
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try fixture.window.clipboard_access().drag(.main, .{ .text = "a card" });
+    try fixture.answer_drag(.XdndStatus);
+    const before = pretended.heard_count();
+    try fixture.point(released, 1, 500, 500);
+    fixture.forget();
+    // It asks the person something, and the person comes back to the app meanwhile.
+    for (0..3) |_| {
+        try fixture.point(pressed, 1, 20, 20);
+        try fixture.point(released, 1, 20, 20);
+    }
+    try std.testing.expectEqual(3, fixture.presses());
+    const send_event = 25;
+    var drops: u32 = 0;
+    for (pretended.heard_since(before)) |request| {
+        if (request.major() != send_event) continue;
+        drops += @intFromBool(request.read(u32, 20) == fixture.atom(.XdndDrop));
+    }
+    try std.testing.expectEqual(1, drops);
+    try fixture.answer_drag(.XdndFinished);
+    try std.testing.expectEqual(null, fixture.window.clipboard.?.drag.going);
+}
+
 test "x11: a new size is told once, however many steps it had" {
     var fixture: Fixture = undefined;
     try fixture.init();
@@ -283,6 +410,60 @@ test "x11: what is long is given in pieces, each one when the last was taken" {
     }
     try std.testing.expectEqual(text.len, given);
     try std.testing.expect(pieces > 1);
+}
+
+test "x11: who asks again for what is long begins again, and gets each piece once" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    fixture.window.pointer.time = 5;
+    const text = try std.testing.allocator.alloc(u8, text_max);
+    defer std.testing.allocator.free(text);
+    for (text, 0..) |*letter, index| letter.* = 'a' + @as(u8, @intCast(index >> 14));
+    try fixture.window.clipboard_access().write(.clipboard, text);
+    const other = 9000;
+    const property = 9001;
+    const deleted = 1;
+    // It gives up after a piece, and asks for all of it once more in the same place.
+    for (0..2) |_| {
+        pretended.say_numbers(selection_asked, &.{
+            .{ 4, 5 },                           .{ 8, fixture.id() },
+            .{ 12, other },                      .{ 16, fixture.atom(.CLIPBOARD) },
+            .{ 20, fixture.atom(.UTF8_STRING) }, .{ 24, property },
+        });
+        try fixture.hear();
+        const before = pretended.heard_count();
+        pretended.say_numbers(property_changed, &.{
+            .{ 4, other }, .{ 8, property }, .{ 16, deleted },
+        });
+        try fixture.hear();
+        const change_property = 18;
+        var pieces: u32 = 0;
+        for (pretended.heard_since(before)) |request| {
+            if (request.major() != change_property) continue;
+            pieces += 1;
+            try std.testing.expectEqual('a', request.bytes[24]);
+        }
+        try std.testing.expectEqual(1, pieces);
+    }
+}
+
+test "x11: a piece that somebody else took is not the end of a text" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    const own = window.clipboard.?.window;
+    const property = fixture.atom(.GPUZI_TRANSFER);
+    pretended.owner = 9000;
+    try std.testing.expect(window.clipboard_access().read(.clipboard));
+    const reading = &window.clipboard.?.reading.?;
+    reading.step = .bytes;
+    reading.part.in_pieces = true;
+    // The server says that it is there, and it is gone when it is asked for.
+    pretended.say_numbers(property_changed, &.{ .{ 4, own }, .{ 8, property } });
+    try fixture.hear();
+    try std.testing.expect(window.clipboard.?.reading != null);
 }
 
 test "x11: what another program copied later stays" {

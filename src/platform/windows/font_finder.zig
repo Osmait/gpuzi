@@ -6,6 +6,7 @@ const files = @import("../font_files.zig");
 const win32 = @import("win32.zig");
 const Candidate = files.Candidate;
 const Family = files.Family;
+const font_instances = @import("../font_instances.zig");
 const FontLists = @import("../font_lists.zig").FontLists;
 const FoundFile = files.FoundFile;
 const Names = files.Names;
@@ -191,13 +192,17 @@ pub const FontFinder = struct {
     /// for the same one opens it twice, so whoever asks keeps what it got.
     pub fn open(finder: *FontFinder, candidate: Candidate) ?FoundFile {
         if (!finder.inner.has_room()) return null;
-        const face = finder.inner.font_of(candidate).*.give(13) orelse return null;
+        const font = finder.inner.font_of(candidate).*;
+        const face = font.give(13) orelse return null;
         defer face.release();
         var room: [path_units_max * 3]u8 = undefined;
         const path = path_of(face, &room) orelse return null;
         const map = files.map_file(path) orelse return null;
         finder.inner.keep(map);
-        return .{ .bytes = map, .index = face.number(5) };
+        const index = face.number(5);
+        // Of a file with all the weights, Windows says the same number for each of them.
+        const instance = font_instances.nearest(map, index, @intCast(font.number(4)));
+        return .{ .bytes = map, .index = (instance << 16) | index };
     }
 };
 
@@ -230,10 +235,11 @@ fn path_of(face: *Object, room: *[path_units_max * 3]u8) ?[:0]const u8 {
     return room[0..size :0];
 }
 
-/// The names that every desktop with Fontconfig knows, and Windows does not.
+/// The names that every desktop with Fontconfig knows, and Windows does not. Those with one file
+/// for each weight go before those with one for all of them.
 fn names_on_windows(name: []const u8) []const []const u8 {
-    const sans = &[_][]const u8{ "Segoe UI Variable Text", "Segoe UI", "Tahoma", "Arial" };
-    const mono = &[_][]const u8{ "Cascadia Mono", "Consolas", "Courier New" };
+    const sans = &[_][]const u8{ "Segoe UI", "Segoe UI Variable Text", "Tahoma", "Arial" };
+    const mono = &[_][]const u8{ "Consolas", "Cascadia Mono", "Courier New" };
     const pairs = [_]struct { []const u8, []const []const u8 }{
         .{ "sans", sans },                  .{ "sans-serif", sans },
         .{ "system-ui", sans },             .{ "serif", &.{ "Georgia", "Times New Roman" } },

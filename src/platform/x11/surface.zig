@@ -5,6 +5,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const wire = @import("wire.zig");
 const Atom = @import("server.zig").Atom;
+const FrameClock = @import("../frame_clock.zig").FrameClock;
 const Geometry = @import("../event.zig").Geometry;
 const Screens = @import("screens.zig").Screens;
 const Server = @import("server.zig").Server;
@@ -54,7 +55,7 @@ pub const Surface = struct {
     /// Of the last frame that was announced.
     frame: u32 = 0,
     /// When the screen takes it, in a server that does not say it.
-    frame_due_ns: ?u64 = null,
+    frames: FrameClock = .{},
     is_awake: bool = false,
     /// The app hid it.
     is_away: bool = false,
@@ -221,7 +222,7 @@ pub const Surface = struct {
         surface.state.is_hidden = true;
         // What the screen says later is of a frame that nobody waits for.
         surface.frame +%= 1;
-        surface.frame_due_ns = null;
+        surface.frames.due_ns = null;
         server.send(&wire.One{ .head = .{ .major = 10 }, .id = surface.id }, "");
         const unmapped = 18;
         var event: [32]u8 = @splat(0);

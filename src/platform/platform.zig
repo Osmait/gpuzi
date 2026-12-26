@@ -93,6 +93,8 @@ test {
     _ = @import("popups.zig");
     _ = @import("instance.zig");
     _ = @import("event.zig");
+    _ = @import("font_instances.zig");
+    _ = @import("frame_clock.zig");
     _ = @import("global_shortcuts.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");
@@ -117,5 +119,6 @@ test {
     _ = @import("tray.zig");
     _ = @import("tray_item_test.zig");
     _ = @import("voice.zig");
+    _ = @import("windows/system_keys.zig");
     _ = system;
 }

@@ -160,7 +160,9 @@ pub const X11Pointer = struct {
         const scrolled = pointer.scroll(event);
         const known = pointer.queue.state.pointer;
         const is_same = if (known) |place| place.x == at.x and place.y == at.y else false;
-        if (!is_same) pointer.push(window, .{ .pointer_moved = at });
+        // After something was dragged nobody says that the pointer is here again. When the app
+        // knows that it is, this is one more step.
+        if (!is_same) pointer.push(window, .{ .pointer_entered = at });
         if (scrolled.x == 0 and scrolled.y == 0) return;
         pointer.push(window, .{ .scrolled = scrolled });
     }
@@ -213,7 +215,7 @@ pub const X11Pointer = struct {
         pointer.held_count = if (is_down) pointer.held_count +| 1 else pointer.held_count -| 1;
         if (is_down and pointer.held == null) pointer.held = @truncate(number);
         if (pointer.held_count == 0) pointer.held = null;
-        pointer.push(window, .{ .pointer_moved = at });
+        pointer.push(window, .{ .pointer_entered = at });
         pointer.push(window, if (is_down)
             .{ .button_pressed = button }
         else

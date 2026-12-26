@@ -379,6 +379,11 @@ pub const MacWindow = struct {
         };
     }
 
+    /// The system says when one was taken, also of a window that is not seen.
+    pub fn takes_frames(_: *const MacWindow, _: WindowIndex) bool {
+        return true;
+    }
+
     pub fn prepare_commit(window: *MacWindow, which: WindowIndex, _: Size) !void {
         window.surfaces[which.index()].?.expect_frame();
     }

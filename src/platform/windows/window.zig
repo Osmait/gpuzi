@@ -186,7 +186,7 @@ pub const WinWindow = struct {
         window.around.deliver(now_ns(), window.queue);
         var list: PollList = .{};
         for (window.surfaces) |slot| if (slot) |surface| {
-            if (surface.frame_due_ns) |due_ns| list.wake_by(due_ns);
+            if (surface.frames.due_ns) |due_ns| list.wake_by(due_ns);
         };
         const asked = patience.prepare_wait(&list, window.queue);
         window.is_waiting = true;
@@ -261,22 +261,25 @@ pub const WinWindow = struct {
         };
     }
 
+    /// Not while it is minimized or hidden: nobody sees it, and the graphics card has no images for
+    /// a window without a size.
+    pub fn takes_frames(window: *const WinWindow, which: WindowIndex) bool {
+        const surface = &(window.surfaces[which.index()] orelse return false);
+        return !surface.is_away and win32.IsIconic(surface.handle) == 0;
+    }
+
     /// The system does not say when the screen takes a frame, so it is counted.
     pub fn prepare_commit(window: *WinWindow, which: WindowIndex, _: Size) !void {
         const surface = &window.surfaces[which.index()].?;
         const rate = window.rate_of(surface.handle);
-        const now = now_ns();
-        const every = std.time.ns_per_s / @as(u64, rate);
-        const before = surface.frame_due_ns orelse now;
-        surface.frame_due_ns = @max(before, now) + every;
+        surface.frames.commit(now_ns(), std.time.ns_per_s / @as(u64, rate));
     }
 
     fn end_frames(window: *WinWindow) void {
         const now = now_ns();
         for (&window.surfaces) |*slot| {
             const surface = &(slot.* orelse continue);
-            if (now < surface.frame_due_ns orelse continue) continue;
-            surface.frame_due_ns = null;
+            if (!surface.frames.end(now)) continue;
             window.queue.push_in(now, surface.index, .frame_taken);
             surface.repeat_first();
         }

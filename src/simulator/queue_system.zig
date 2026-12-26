@@ -259,6 +259,11 @@ const SimulatedWindow = struct {
         if (window.queue.count > 0 and patience.timeout_ms != 0) window.slept_with_work = true;
     }
 
+    /// It is always seen.
+    pub fn takes_frames(_: *const SimulatedWindow, _: stdx.WindowIndex) bool {
+        return true;
+    }
+
     pub fn prepare_commit(_: *SimulatedWindow, _: stdx.WindowIndex, _: platform.Size) !void {}
 
     pub fn commit(_: *SimulatedWindow, _: stdx.WindowIndex) void {}

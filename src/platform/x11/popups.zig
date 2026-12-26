@@ -34,6 +34,8 @@ pub const X11Popups = struct {
         /// Its first corner in the whole screen, in pixels.
         origin: [2]i32,
         scale_120: u32,
+        /// The one that the window is in, in pixels. Null when it is out of all of them.
+        screen: ?[4]i32,
     };
 
     /// One in each box, in order, and none after them.
@@ -134,12 +136,19 @@ pub const X11Popups = struct {
         const corner = slot.box.corner();
         const size = slot.box.size();
         const scale_120 = parent.scale_120;
-        const values = [_]u32{
-            @bitCast(parent.origin[0] + pixels_of(corner[0], scale_120)),
-            @bitCast(parent.origin[1] + pixels_of(corner[1], scale_120)),
+        const sides = [2]u32{
             Geometry.pixels_of(size.width, scale_120),
             Geometry.pixels_of(size.height, scale_120),
         };
+        var start: [2]i32 = undefined;
+        for (&start, parent.origin, corner, sides, 0..) |*to, origin, length, side, axis| {
+            to.* = origin + pixels_of(length, scale_120);
+            const screen = parent.screen orelse continue;
+            // Moved and never cut, as a compositor of Wayland does. Nobody else does it here.
+            const end = screen[axis] + screen[axis + 2] - @as(i32, @intCast(side));
+            to.* = @max(screen[axis], @min(to.*, end));
+        }
+        const values = [2]u32{ @bitCast(start[0]), @bitCast(start[1]) } ++ sides;
         configure(slot, parent.server, 1 | 2 | 4 | 8, &values);
     }
 

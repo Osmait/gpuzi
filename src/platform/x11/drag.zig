@@ -19,6 +19,7 @@ const now_ns = @import("../clock.zig").now_ns;
 const pack = @import("../drop.zig").pack;
 const paths_of_list = @import("../drop.zig").paths_of_list;
 const text_atoms = @import("clipboard.zig").text_atoms;
+const assert = stdx.assert;
 const WindowIndex = stdx.WindowIndex;
 
 const version = 5;
@@ -289,10 +290,16 @@ pub const X11Drag = struct {
         drag.go_over();
     }
 
-    /// While something goes out, the pointer is of it and not of the app.
+    /// While something goes out, the pointer is of it and not of the app. Once it was let go, it is
+    /// of the app again, however long the other program takes.
+    pub fn has_pointer(drag: *const X11Drag) bool {
+        const going = drag.going orelse return false;
+        return going.due_ns == null;
+    }
+
     pub fn pointer_moved(drag: *X11Drag, at: [2]f32, time: u32) void {
         const going = &drag.going.?;
-        if (going.due_ns != null) return;
+        assert(going.due_ns == null);
         going.at = .{ whole(at[0]), whole(at[1]) };
         going.time = time;
         // It answers first, so a slow program is told of the last place alone.
@@ -350,6 +357,7 @@ pub const X11Drag = struct {
     /// The button went up.
     pub fn let_go(drag: *X11Drag, time: u32) void {
         const going = &drag.going.?;
+        assert(going.due_ns == null);
         going.time = time;
         going.due_ns = now_ns() + answer_ns_max;
         // What it says of the last place decides.

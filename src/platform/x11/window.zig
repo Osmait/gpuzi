@@ -263,7 +263,7 @@ pub const X11Window = struct {
         _ = list.add(window.descriptor(), .read);
         if (window.clipboard) |*clipboard| clipboard.prepare_wait(&list);
         for (window.surfaces) |slot| if (slot) |surface| {
-            if (surface.frame_due_ns) |due_ns| list.wake_by(due_ns);
+            if (surface.frames.due_ns) |due_ns| list.wake_by(due_ns);
         };
         const timeout_ms = patience.prepare_wait(&list, window.queue);
         list.wait(if (window.queue.count > 0) 0 else timeout_ms);
@@ -450,7 +450,7 @@ pub const X11Window = struct {
         const device_changed = 1;
         if (kind == device_changed) return pointer.hear(event, .main, 1, .{ .x = 0, .y = 0 });
         const id = event.read(u32, 24);
-        if (window.clipboard) |*clipboard| if (clipboard.drag.going != null) {
+        if (window.clipboard) |*clipboard| if (clipboard.drag.has_pointer()) {
             const button_release = 5;
             const motion = 6;
             const at = [2]f32{ event.fixed(32), event.fixed(36) };
@@ -477,7 +477,7 @@ pub const X11Window = struct {
         const surface = &window.surfaces[which.index()].?;
         surface.frame +%= 1;
         const frames = window.server.frames orelse {
-            surface.frame_due_ns = now_ns() + frame_ns;
+            surface.frames.commit(now_ns(), frame_ns);
             return;
         };
         window.server.send(&wire.NotifyFrame{
@@ -493,9 +493,7 @@ pub const X11Window = struct {
         const now = now_ns();
         for (&window.surfaces) |*slot| {
             const surface = &(slot.* orelse continue);
-            if (now < surface.frame_due_ns orelse continue) continue;
-            surface.frame_due_ns = null;
-            window.push(surface.index, .frame_taken);
+            if (surface.frames.end(now)) window.push(surface.index, .frame_taken);
         }
     }
 
@@ -507,6 +505,7 @@ pub const X11Window = struct {
             .window = surface.id,
             .origin = surface.origin,
             .scale_120 = surface.scale_120,
+            .screen = if (surface.state.display) |index| window.screens.places[index] else null,
         };
     }
 

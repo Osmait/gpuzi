@@ -3,8 +3,10 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system_keys = @import("system_keys.zig");
 const keys = @import("keys.zig");
 const win32 = @import("win32.zig");
+const FrameClock = @import("../frame_clock.zig").FrameClock;
 const Button = @import("../input.zig").Button;
 const Event = @import("../event.zig").Event;
 const Geometry = @import("../event.zig").Geometry;
@@ -65,8 +67,8 @@ pub const Surface = struct {
     is_away: bool = false,
     /// Of what an input method wrote, whose letters may come in halves.
     written: keys.Letters = .{},
-    /// When the screen may take another frame. Null when nobody waits for that.
-    frame_due_ns: ?u64 = null,
+    /// When the screen may take another frame.
+    frames: FrameClock = .{},
     /// Whether its first frame was asked for again.
     has_repeated: bool = false,
     icon: win32.Handle = null,
@@ -469,16 +471,15 @@ pub const Surface = struct {
             },
             message.key_down, message.system_key_down => {
                 surface.press(kind, wide, @bitCast(@as(i32, @truncate(long_))));
-                // Alt and F4, and the menu of the window, are of the system.
-                if (kind == message.system_key_down) return null;
+                const is_of_system = system_keys.is_of_system(.down, wide);
+                if (kind == message.system_key_down and is_of_system) return null;
             },
             message.key_up, message.system_key_up => {
                 const place_said: keys.Place = @bitCast(@as(i32, @truncate(long_)));
                 if (keys.key_of(place_said)) |key| surface.tell(.{ .key_released = key });
                 owner.tell_held(false);
-                // Alt alone would open a menu that is not there, and take the keyboard.
-                const is_alt = wide == win32.virtual.alt;
-                if (kind == message.system_key_up and !is_alt) return null;
+                const is_of_system = system_keys.is_of_system(.up, wide);
+                if (kind == message.system_key_up and is_of_system) return null;
             },
             // Those of a key were taken with it. These are of an input method.
             message.character => {

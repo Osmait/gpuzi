@@ -13,8 +13,8 @@ const assert = @import("stdx").assert;
 const requests_max = 512;
 const events_max = 32;
 const request_bytes_max = 512;
-/// Room for an event of 40 bytes, with what libxcb puts in the middle.
-const event_bytes = 48;
+/// Room for an event of the pointer, which has 80 bytes, with what libxcb puts in the middle.
+const event_bytes = 88;
 
 pub const Request = struct {
     bytes: [request_bytes_max]u8,
@@ -47,6 +47,9 @@ var majors: u8 = 0;
 var is_gone = false;
 /// Who has what was copied. Null for whoever asked for it last.
 pub var owner: ?u32 = null;
+/// The window of another program that is under every point of the screen, and takes what is
+/// dragged there. Zero for none.
+pub var under: u32 = 0;
 var owner_asked: u32 = 0;
 var setup: [120]u8 align(4) = undefined;
 var connection: u32 = 0;
@@ -62,6 +65,7 @@ pub fn start() Library {
     is_gone = false;
     owner = null;
     owner_asked = 0;
+    under = 0;
     setup = @splat(0);
     std.mem.writeInt(u16, setup[6..8], (setup.len - 8) / 4, .native);
     std.mem.writeInt(u16, setup[26..28], 65_535, .native);
@@ -205,11 +209,14 @@ fn wait_for_reply(
     _: ?*?*anyopaque,
 ) callconv(.c) ?[*]align(4) u8 {
     const request = &requests[sequence - 1];
-    const memory: *align(4) [32]u8 = @ptrCast(@alignCast(std.c.malloc(32).?));
+    // With room for a property of one number.
+    const memory: *align(4) [36]u8 = @ptrCast(@alignCast(std.c.malloc(36).?));
     memory.* = @splat(0);
     memory[0] = 1;
     const intern = 16;
+    const get_property = 20;
     const get_owner = 23;
+    const translate = 40;
     const query_extension = 98;
     switch (request.major()) {
         intern => {
@@ -217,6 +224,16 @@ fn wait_for_reply(
             atoms += 1;
         },
         get_owner => memory[8..12].* = @bitCast(owner orelse owner_asked),
+        // Only that one has something to say, and it is the version of the protocol of dragging.
+        get_property => if (under != 0 and request.read(u32, 4) == under) {
+            const version = 5;
+            memory[1] = 32;
+            for ([_]u32{ 1, 4, 0, 1 }, 1..) |number, index| {
+                memory[index * 4 ..][0..4].* = @bitCast(number);
+            }
+            memory[32..36].* = @bitCast(@as(u32, version));
+        },
+        translate => memory[8..12].* = @bitCast(under),
         query_extension => {
             memory[8] = 1;
             memory[9] = first_major + majors;

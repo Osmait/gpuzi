@@ -496,7 +496,6 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// False for one that is hidden. What it has to show waits until it is seen again, and
         /// then the desktop says how large it is.
         fn takes_frames(loop: *const Self, window: WindowIndex) bool {
-            if (comptime !@hasDecl(Window, "takes_frames")) return true;
             return loop.window.takes_frames(window);
         }
 
