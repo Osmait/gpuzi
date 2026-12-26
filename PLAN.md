@@ -551,23 +551,23 @@ Nothing of 1.0 waits for them (ADR 0122):
 - **Zig:** only the stable version, today 0.17.1 [R6].
 - **Versions 0.x:** breaking changes go in minor versions and with a migration guide [R7].
 
-The documentation grows with the code. It starts with `STYLE.md` and `ARCHITECTURE.md`; `TESTING.md`
-arrived with the simulator and `BENCHMARKS.md` arrives with the first measurement. Seven documents
-before the first module would soon be out of date.
+The documentation grows with the code, and [docs/README.md](docs/README.md) says what each document is
+for. The files for whoever arrives from outside were written when the features were there.
 
 ```
 gpuzi/
 ├── build.zig  build.zig.zon  README.md  LICENSE  CHANGELOG.md  AGENTS.md
 ├── CONTRIBUTING.md  SECURITY.md  CODE_OF_CONDUCT.md  THIRD_PARTY_NOTICES.md
 ├── PLAN.md    plan/  requirements.zon  layers.zon
-├── docs/      STYLE.md  ARCHITECTURE.md  TESTING.md  adr/  budgets/  phases/
+├── docs/      README.md  guide/  STYLE.md  ARCHITECTURE.md  TESTING.md  BENCHMARKS.md
+│              migrating.md  api.txt  adr/  budgets/  phases/  macos/
 ├── evidence/  measurements and statements that close criteria
 ├── src/       stdx/  layout/  text/  scene/  core/  elements/  runtime/
 │              platform/  gpu/  simulator/  gpuzi.zig
 ├── tools/     tidy, plan verifier, test runner, fault injector
 ├── shaders/   GLSL and its SPIR-V; CI checks that they match
-├── examples/  counter  search  bar
-├── tests/     external_consumer/  regressions/  faults.zon
+├── examples/  notes  gallery  chat  search  windows  bar  guide/
+├── tests/     external_consumer/  golden/  whole_app/  faults.zon  bugs.zon
 └── bench/
 ```
 
@@ -584,7 +584,7 @@ gpuzi/
 
 ## 10. First pull requests
 
-After phase 0:
+All of them are done. This is the order that was planned after phase 0:
 
 1. Minimal package, external project that consumes it, license, README and STYLE.
 2. `tidy.zig`, with invalid samples that must fail, and CI.
@@ -604,6 +604,9 @@ After phase 0:
    or the AUR; trademarks and domains were not searched.
 
 ## 12. What nobody has checked
+
+This was written before phase 1, and is kept to show what the plan started from. What was measured since
+is in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 - gooey, GPUI, zui and zig-uikit were neither compiled nor measured. What is said comes from their code
   and documentation. The figures for zui are its author's.

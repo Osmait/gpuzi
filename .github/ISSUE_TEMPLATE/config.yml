@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A vulnerability
+    url: https://github.com/Osmait/gpuzi/security/advisories/new
+    about: Only the maintainer reads it.
+  - name: The guide
+    url: https://github.com/Osmait/gpuzi/blob/main/docs/guide/README.md
+    about: How to make an app, from an empty folder.

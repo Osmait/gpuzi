@@ -1,0 +1,48 @@
+name: An error
+description: Something crashes, looks wrong or does not answer
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling. If it lets somebody do harm, please use
+        [the private form](https://github.com/Osmait/gpuzi/security/advisories/new) and not this one.
+  - type: textarea
+    id: seen
+    attributes:
+      label: What happens, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      description: The smallest app that shows it, or the steps in one of the examples. A picture helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Linux with Wayland, Linux with X11, macOS, Windows]
+    validations:
+      required: true
+  - type: input
+    id: details
+    attributes:
+      label: Desktop, graphics card and driver
+      placeholder: Hyprland 0.57, Radeon 780M, Mesa 26.2
+  - type: input
+    id: version
+    attributes:
+      label: Version of gpuzi
+      description: The number, or the commit
+      placeholder: 0.8.0
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: What it wrote
+      description: The log or the trace of the crash. Look at it first and take away what is private.
+      render: text

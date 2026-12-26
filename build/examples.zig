@@ -77,6 +77,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open the first window of the guide",
     },
     .{
+        .name = "first",
+        .file = "first.zig",
+        .help = "Open the counter of the README",
+    },
+    .{
         .name = "model",
         .file = "model.zig",
         .help = "Open two counters and their sum, of the guide",

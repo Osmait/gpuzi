@@ -1,60 +1,168 @@
 # gpuzi
 
-A native UI framework for Linux, written in Zig and drawn with Vulkan. State lives in entities
-outside the tree, views are described in code, and the tree is retained: the work of a frame depends
-on what changed, not on the size of the window.
+A native UI framework for Zig, drawn by the graphics card. In the manner of [GPUI](https://www.gpui.rs/): the
+state lives in entities, the views are written in code, and only what changed is described again.
 
-**Status: 0.8.0, before 1.0.** What the plan builds is there, and what is left is mostly use: apps that people
-have open every day, and one that somebody else wrote. `zig build release` lists what 1.0 still needs. A
-version may still break something, and then [docs/migrating.md](docs/migrating.md) says how to follow it.
+![A notes editor made with gpuzi, with an open menu, a list and styled text](tests/golden/notes.png)
 
-- **Layout and text.** Rows, columns and grids. Text in any direction, with parts of different looks, selected
-  and copied also where it is only read.
+*`examples/notes.zig`. This picture is one of the tests: the build fails when gpuzi draws it in another way.*
+
+## Status
+
+**0.8.0, before 1.0.** The features are there, and it is young: few apps use it, and nearly all of them are by
+its author. A new version may break something, and [docs/migrating.md](docs/migrating.md) then says what to
+change.
+
+| System | State |
+| --- | --- |
+| Linux with Wayland | The one that gpuzi is made for |
+| Linux with X11, macOS | Being tried. They work, and fewer people and fewer desktops have tried them |
+| Windows | Being tried. It has only run in wine |
+
+## What it has
+
+- **Layout and text.** Rows, columns and grids. Text in any direction and script, with parts of different looks,
+  that can be selected and copied.
 - **Controls.** Text fields and areas with undo and input methods, buttons, check boxes, switches, sliders,
-  lists to choose from, menus and tooltips. All of them work with the keyboard and with a screen reader.
-- **Content.** Lists of any length with rows of any height, photos, icons in SVG, and drawings of your own.
-- **The desktop.** Several windows, popups, bars, dialogs for files, notices, touch, and files and pictures
-  that go from one program to another.
-- **Tools.** An inspector that says which line made each box and what each view takes, code that loads again in
-  an open window, going back in time, and tests without a screen.
+  lists to choose from, menus, dialogs and tooltips. All of them work with the keyboard and with a screen
+  reader.
+- **Content.** Lists of any length with rows of any height, photos, videos, SVG, and drawings of your own.
+- **The desktop.** Several windows, popups, bars, file dialogs, notifications, the tray, touch, and dragging
+  files and pictures from one program to another.
+- **Tools.** An inspector that says which line made each box, code that loads again in an open window, going
+  back in time, and tests that use an app without a screen.
 
-```sh
-zig build check                            # after each change, in about a minute
-zig build ci                               # every check, before main; the same command that CI runs
-zig build release                          # what 1.0 still needs
-zig build counter                          # open examples/counter.zig, the smallest app with text
-zig build lights                           # open the game of examples/lights.zig
-zig build search                           # open the search tool of examples/search.zig, for the keyboard
-zig build notes                            # open the editor of notes of examples/notes.zig
-zig build chat                             # open the chat of examples/chat.zig, with photos and a chart
-zig build gallery                          # open every control, in examples/gallery.zig
-zig build shelf                            # open the place to leave files and pictures of examples/shelf.zig
-zig build windows                          # open an app with two windows, examples/windows.zig
-zig build bar                              # open the bar for Hyprland of examples/bar.zig
-zig build measure-rows                     # time a list of 3,000 rows
-zig build measure-layout                   # time the layout alone while a window changes its width
-zig build measure-text                     # time a window full of text
-zig build measure-typing                   # time the answer to a key and to the wheel
-zig build measure-frames -- scroll          # time whole frames on the screen; also cursor and row
-zig build golden -- check tests/golden     # compare with the reference images
+## A first app
+
+<!-- from examples/guide/first.zig -->
+```zig
+const std = @import("std");
+const gpuzi = @import("gpuzi");
+
+const theme: gpuzi.Theme = .{};
+
+const Counter = struct {
+    const Context = gpuzi.Context(Counter);
+
+    state: struct { count: u32 = 0 } = .{},
+
+    pub fn press(counter: *Counter, context: *Context) void {
+        counter.state.count += 1;
+        context.notify();
+    }
+
+    pub fn describe(
+        counter: *const Counter,
+        context: *const Context,
+        builder: *gpuzi.Builder,
+    ) !void {
+        var room: [32]u8 = undefined;
+        const said = std.fmt.bufPrint(&room, "Pressed {d} times", .{
+            counter.state.count,
+        }) catch unreachable;
+        try builder.open(.{ .style = .{ .padding = .all(24), .gap = 12, .align_items = .start } });
+        try builder.leaf(.{ .text = .{ .bytes = said, .style = theme.text } });
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .padding = theme.padding },
+            .fill = theme.surface,
+            .hovered_fill = theme.hovered,
+            .radius = theme.radius,
+            .on_click = context.on(.press),
+            .text = .{ .bytes = "Press me", .style = theme.text },
+        });
+        builder.close();
+    }
+};
+
+pub fn main(init: std.process.Init) !void {
+    var ui: gpuzi.Ui = try .init(init.gpa, .{ .entities = &.{.of(Counter, 1)} });
+    defer ui.deinit(init.gpa);
+    ui.show(try ui.create(Counter, .{}));
+
+    var app: gpuzi.App = undefined;
+    try app.init(init.gpa, .{ .title = "Counter", .app_id = "org.example.counter" }, ui.view());
+    defer app.deinit();
+    try app.run();
+}
 ```
 
-It needs Linux with Wayland (X11 is being tried), Zig 0.17.1, `glslc`, and the development files of
-Vulkan, Wayland, wayland-protocols, xkbcommon, HarfBuzz, FreeType and Fontconfig. The examples need a
-Vulkan 1.3 driver. The images also need the Khronos validation layer and a driver in software, such as lavapipe.
+A handler changes the state and says so with `context.notify()`. Only that view is described again.
 
-| Read | To learn |
+## Use it
+
+You need **Zig 0.17.1**, `glslc` and the development files of a few libraries. In Ubuntu 24.04:
+
+```sh
+sudo apt-get install glslc libvulkan-dev libwayland-dev wayland-protocols \
+  libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig-dev
+```
+
+In the folder of your project:
+
+```sh
+zig fetch --save git+https://github.com/Osmait/gpuzi
+```
+
+and in its `build.zig`:
+
+```
+const gpuzi = b.dependency("gpuzi", .{ .target = target, .optimize = optimize });
+app.root_module.addImport("gpuzi", gpuzi.module("gpuzi"));
+```
+
+To open a window you need a driver of Vulkan 1.3. [The guide](docs/guide/start.md) goes step by step, from an
+empty folder.
+
+## See it work
+
+From a copy of this repository:
+
+```sh
+zig build notes      # the editor of the picture
+zig build gallery    # every control
+zig build chat       # long messages, photos and a chart
+zig build search     # a search over 3,000 records, only with the keyboard
+zig build windows    # an app with two windows
+zig build bar        # a desktop bar for Hyprland
+```
+
+`zig build --help` lists the rest.
+
+## How fast it is
+
+The same app with 3,000 rows, made with four frameworks and used by the same program. Milliseconds from the
+input to the frame; lower is better.
+
+| | gpuzi | zui | dvui | GPUI |
+| --- | ---: | ---: | ---: | ---: |
+| Mouse over a row | 0.20 | **0.18** | 20.9 | 200 |
+| A key | 0.31 | **0.16** | 40.2 | 126 |
+| Filter | **1.12** | 3.18 | 18.3 | 259 |
+| Sort | **1.29** | 1.99 | 20.9 | 202 |
+| At rest, memory (MB) | 149 | **100** | 142 | 333 |
+
+Measured on 2026-12-22 with an older gpuzi, on one computer. The author of gpuzi wrote its app and the one of
+dvui; the others are by other people. The 3,000 rows are all real elements, which is a hard case on purpose:
+with a virtual list every one of them is fast. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the six apps that
+were measured, all the steps, what gpuzi loses, and how to repeat it.
+
+## How it is tested
+
+A simulator uses every part at random and repeats any failure from its seed. Whole apps are used the same way.
+Over 350 mistakes are put in the code on purpose, one at a time, and a check has to notice each one. What is
+drawn is compared with pictures. [docs/TESTING.md](docs/TESTING.md) says how.
+
+## Read more
+
+| | |
 | --- | --- |
-| [docs/guide](docs/guide/README.md) | How to make an app with gpuzi, from an empty folder |
-| [PLAN.md](PLAN.md) | What was built and why, and what 1.0 still needs |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The layers and what each may use |
-| [docs/STYLE.md](docs/STYLE.md) | How the code is written |
-| [docs/TESTING.md](docs/TESTING.md) | What is checked, and what to do with an error |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | How gpuzi compares with other frameworks, and who wrote each app |
-| [docs/phases](docs/phases) | A page for each finished phase, with examples to play with |
-| [docs/adr](docs/adr) | Decisions, with their evidence |
-| [AGENTS.md](AGENTS.md) | The steps of a change, for people and for coding agents |
+| [docs/guide](docs/guide/README.md) | How to make an app |
+| [docs](docs/README.md) | Everything else that is written, and what each part is for |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to report an error or send a change |
+| [CHANGELOG.md](CHANGELOG.md) | What each version brought |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability in private |
 
 ## License
 
-[Apache 2.0](LICENSE).
+[Apache 2.0](LICENSE). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists what comes from others.

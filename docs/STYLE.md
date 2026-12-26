@@ -37,6 +37,7 @@ When two good ideas collide, the one higher up wins.
 | What the build runs says in which folder | `run_folder` |
 | Deterministic layers do not touch the clock, files, threads or addresses | `ambient_nondeterminism` |
 | Every file is used | `dead_file` |
+| The links of a document go to files that are there | `broken_link` |
 | Every directory of `src/` is a layer of the table | `unknown_layer` |
 | Every function is used, or at least has a test | `unused_function` |
 | No 120 equal tokens, some fifteen lines, in two places of `src`. Tests may repeat | `repeated_code` |

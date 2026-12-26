@@ -1250,7 +1250,7 @@ pub const Harness = struct {
         const b = harness.b;
         const step = b.step("check-guide", "Use the programs of docs/guide and check its code");
         const documents = modules.run_here(b, harness.create_tool("guide"));
-        documents.addArg("docs/guide");
+        documents.addArgs(&.{ "docs/guide", "README.md" });
         documents.has_side_effects = true;
         documents.expectExitCode(0);
         step.dependOn(&documents.step);

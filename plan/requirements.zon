@@ -133,7 +133,7 @@
         .{ .id = "T9", .verification = .{ .automatic = .{"tidy.debug_assert"} } },
         .{ .id = "T10", .verification = .{ .automatic = .{"tidy.float_mode"} } },
         .{ .id = "T11", .verification = .{ .automatic = .{"tidy.ambient_nondeterminism"} } },
-        .{ .id = "T12", .verification = .{ .automatic = .{"tidy.dead_file"} } },
+        .{ .id = "T12", .verification = .{ .automatic = .{ "tidy.dead_file", "tidy.broken_link" } } },
         .{ .id = "T13", .verification = .{ .review = "assertions state facts that could be false" } },
         .{ .id = "T14", .verification = .{ .review = "units come last; comments give the reason" } },
         .{ .id = "T15", .verification = .{ .review = "two arguments of one type cannot be swapped" } },

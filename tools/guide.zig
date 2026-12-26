@@ -1,5 +1,6 @@
-//! guide DIRECTORY. Every piece of Zig in the documents of that directory is in the file that the
-//! line before it names, so what somebody copies was compiled.
+//! guide DIRECTORY DOCUMENT... Every piece of Zig in the documents of that directory, and in the
+//! ones that are named, is in the file that the line before it names, so what somebody copies was
+//! compiled.
 
 const std = @import("std");
 
@@ -11,34 +12,54 @@ const named_end = " -->";
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const arguments = try init.minimal.args.toSlice(arena);
-    if (arguments.len != 2) return error.WrongArguments;
+    if (arguments.len < 2) return error.WrongArguments;
     const cwd = std.Io.Dir.cwd();
     var directory = try cwd.openDir(init.io, arguments[1], .{ .iterate = true });
     defer directory.close(init.io);
-    var block_count: u32 = 0;
-    var wrong_count: u32 = 0;
+    var found: Found = .{};
+    const limit: std.Io.Limit = .limited(file_size_max);
     var entries = directory.iterate();
     while (try entries.next(init.io)) |entry| {
         if (!std.mem.endsWith(u8, entry.name, ".md")) continue;
-        const limit: std.Io.Limit = .limited(file_size_max);
         const document = try directory.readFileAlloc(init.io, entry.name, arena, limit);
+        try found.look(arena, init.io, entry.name, document);
+    }
+    if (found.block_count == 0) return error.NothingToCheck;
+    for (arguments[2..]) |name| {
+        const before = found.block_count;
+        try found.look(arena, init.io, name, try cwd.readFileAlloc(init.io, name, arena, limit));
+        if (found.block_count == before) return error.NothingToCheck;
+    }
+    if (found.wrong_count > 0) return error.CodeDiffers;
+}
+
+const Found = struct {
+    block_count: u32 = 0,
+    wrong_count: u32 = 0,
+
+    fn look(
+        found: *Found,
+        arena: std.mem.Allocator,
+        io: std.Io,
+        name: []const u8,
+        document: []const u8,
+    ) !void {
+        const limit: std.Io.Limit = .limited(file_size_max);
         var blocks: Blocks = .{ .lines = std.mem.splitScalar(u8, document, '\n') };
         while (blocks.next()) |block| {
-            block_count += 1;
+            found.block_count += 1;
             const source = if (block.path) |path|
-                cwd.readFileAlloc(init.io, path, arena, limit) catch null
+                std.Io.Dir.cwd().readFileAlloc(io, path, arena, limit) catch null
             else
                 null;
             if (source) |text| if (has(text, block.code)) continue;
-            wrong_count += 1;
+            found.wrong_count += 1;
             const path = block.path orelse "a file that it does not name";
             const format = "{s}:{d}: this code is not in {s}\n";
-            std.debug.print(format, .{ entry.name, block.line, path });
+            std.debug.print(format, .{ name, block.line, path });
         }
     }
-    if (block_count == 0) return error.NothingToCheck;
-    if (wrong_count > 0) return error.CodeDiffers;
-}
+};
 
 const Block = struct { path: ?[]const u8, line: u32, code: []const u8 };
 

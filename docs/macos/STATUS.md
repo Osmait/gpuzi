@@ -1,6 +1,7 @@
-# Where the port to macOS is
+# Where the port to macOS was on 2026-12-23
 
-**Stages 1 to 4 are finished, 2026-12-23.** It stops here, until the owner says how to go on.
+These are the notes of the port, as they were left when stage 4 ended. It is in `main` since then
+([ADR 0093](../adr/0093-macos-is-in-main-and-not-in-1.0.md)), and [REPORT.md](REPORT.md) says what works.
 
 | Step of `PLAN.md` | State |
 | --- | --- |

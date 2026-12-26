@@ -17,19 +17,29 @@ To open a window you need a desktop with Wayland, or with X11, which is being tr
 
 ## A new project
 
-Put a copy of gpuzi beside the folder of your project:
+A project is three files. They are in [examples/guide/hello](../../examples/guide/hello), so you can copy the
+folder:
 
 ```
-gpuzi/
 hello/
   build.zig
   build.zig.zon
   src/main.zig
 ```
 
-These three files are in [examples/guide/hello](../../examples/guide/hello), so you can copy the folder.
+`build.zig.zon` says where gpuzi is. There are two ways.
 
-`build.zig.zon` says where gpuzi is. The path starts at the folder of this file.
+**As a package.** Take away the line `.dependencies` of the file that you copied, and run this in the folder
+of your project. It downloads gpuzi and writes the line, with the commit that you got:
+
+```sh
+zig fetch --save git+https://github.com/Osmait/gpuzi
+```
+
+Run it again to move to a newer one.
+
+**As a folder,** to read its code or change it. Put a copy of gpuzi beside the folder of your project. The path
+starts at the folder of this file:
 
 <!-- from examples/guide/hello/build.zig.zon -->
 ```zig

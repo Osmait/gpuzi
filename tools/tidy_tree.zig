@@ -66,7 +66,41 @@ pub fn check(
         if (std.mem.startsWith(u8, file.path, ".github/workflows/")) check_workflow(file, report);
         if (std.mem.eql(u8, file.path, nightly)) check_nightly(file, report);
         if (std.mem.eql(u8, file.path, "build.zig.zon")) try check_packages(arena, file, report);
+        if (std.mem.endsWith(u8, basename, ".md")) try check_links(arena, file, files, report);
     }
+}
+
+/// A link to a file or a folder of the repository. The ones to other places need the network, and
+/// what is after `#` is not looked at.
+fn check_links(
+    arena: std.mem.Allocator,
+    document: File,
+    files: []const File,
+    report: *Report,
+) !void {
+    const folder = std.fs.path.dirname(document.path) orelse ".";
+    var rest: []const u8 = document.text;
+    while (std.mem.indexOf(u8, rest, "](")) |start| {
+        rest = rest[start + 2 ..];
+        const end = std.mem.indexOfAny(u8, rest, ")\n") orelse return;
+        const target = std.mem.sliceTo(rest[0..end], '#');
+        if (rest[end] != ')' or target.len == 0) continue;
+        if (std.mem.indexOfScalar(u8, target, ':') != null) continue;
+        const path = try std.fs.path.resolvePosix(arena, &.{ folder, target });
+        if (is_there(path, files)) continue;
+        const offset = @intFromPtr(rest.ptr) - @intFromPtr(document.text.ptr);
+        const line = 1 + std.mem.countScalar(u8, document.text[0..offset], '\n');
+        report.add(.broken_link, document.path, line, "it goes to a file that is not there");
+    }
+}
+
+fn is_there(path: []const u8, files: []const File) bool {
+    if (std.mem.eql(u8, path, ".")) return true;
+    for (files) |file| {
+        if (!std.mem.startsWith(u8, file.path, path)) continue;
+        if (file.path.len == path.len or file.path[path.len] == '/') return true;
+    }
+    return false;
 }
 
 /// `core` for `src/core/anything.zig`, null outside a directory of `src`.

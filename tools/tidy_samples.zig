@@ -119,6 +119,10 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .bad = file(nightly, schedule ++ permissions ++ simulate ++ "\"7\" --seeds 9\n"),
         .good = file(nightly, schedule ++ permissions ++ simulate ++ new_seeds),
     },
+    .broken_link = .{
+        .bad = file("docs/a.md", "See [it](../b.md)."),
+        .good = file("docs/a.md", "See [it](a.md#b), [that](../docs) and [more](https://a.b/c)."),
+    },
     .unused_function = .{
         .bad = source("// alone\nfn alone() void {}\n"),
         .good = source("fn helped() void {}\ntest {\n    helped();\n}\n"),

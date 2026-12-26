@@ -1,0 +1,23 @@
+name: An idea
+description: Something that gpuzi does not do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: app
+    attributes:
+      label: What you want to make
+      description: The app and what the person who uses it would do. It matters more than how it could be written.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: How you do it now, or why it cannot be done.
+    validations:
+      required: true
+  - type: textarea
+    id: others
+    attributes:
+      label: How others do it
+      description: Another framework or another app that does it well.

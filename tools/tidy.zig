@@ -36,6 +36,7 @@ pub const Rule = enum {
     decision_record,
     workflow_pinned,
     nightly_seeds,
+    broken_link,
     // How easy it is to change, in `tidy_upkeep.zig`.
     unused_function,
     repeated_code,
