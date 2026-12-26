@@ -391,6 +391,8 @@ test "faults: a popup may be as large as the device can draw" {
     try expect_clean();
 }
 
+var loses_before_paint = false;
+
 /// What a window shows, painted into a picture right after its frame.
 fn paint_window(allocator: std.mem.Allocator) anyerror!void {
     var display: u32 = 0;
@@ -414,6 +416,8 @@ fn paint_window(allocator: std.mem.Allocator) anyerror!void {
     var started = (try window.start()).?;
     if (!try window.end_opening(&started)) return error.DeviceLost;
     if (!try window.finish(started, white, &.{})) return error.DeviceLost;
+    // As one of its popups does, which is drawn between both.
+    if (loses_before_paint) window.schedule.device_lost();
     // The first one makes what the next ones use again.
     for (0..2) |_| {
         var picture = window.paint(white, &.{}) catch |failure| {
@@ -440,6 +444,14 @@ fn paint_window(allocator: std.mem.Allocator) anyerror!void {
 
 test "faults: a window is painted into a picture, and any call for it may fail" {
     try fail_each_call(&paint_window, 60);
+}
+
+test "faults: a window whose device was lost after its frame says so when it is painted" {
+    start_again();
+    loses_before_paint = true;
+    defer loses_before_paint = false;
+    try std.testing.expectError(error.DeviceLost, paint_window(std.testing.allocator));
+    try expect_clean();
 }
 
 test "faults: a window whose device is lost while it is painted knows it" {

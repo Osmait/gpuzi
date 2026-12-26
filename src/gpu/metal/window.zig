@@ -256,7 +256,8 @@ pub const Window = struct {
         background: scene.Color,
         content: []const scene.Primitive,
     ) (Renderer.Error || Picture.Error)!Picture {
-        assert(!window.schedule.lost);
+        // What floats in it may have lost it after that frame.
+        if (window.schedule.lost) return error.DeviceLost;
         return window.try_paint(background, content) catch |failure| {
             if (failure == error.DeviceLost) window.schedule.device_lost();
             return failure;

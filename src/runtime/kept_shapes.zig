@@ -1,6 +1,7 @@
 //! The strips of the shapes that were painted last, by their key. When there is no room, the ones
 //! that were used longest ago leave, one by one, so what is on the screen stays there while there
-//! is room for all of it.
+//! is room for all of it. When there is not, the last one that came leaves: if the oldest did, each
+//! one would leave just before it is asked for, and all of them would be worked out every time.
 
 const std = @import("std");
 const scene = @import("scene");
@@ -23,6 +24,12 @@ pub const KeptShapes = struct {
     free_shape: u32 = none,
     newest: u32 = none,
     oldest: u32 = none,
+    /// The number of the image that is being painted, of any window. Zero before the first one.
+    image: u64 = 0,
+    /// What was used from this image on is still on the screen.
+    seen_from: u64 = 0,
+    /// The last image that wanted more than there is room for.
+    full_image: u64 = 0,
 
     const block_len = 16;
 
@@ -30,6 +37,8 @@ pub const KeptShapes = struct {
         key: u128 = 0,
         first_block: u32 = none,
         count: u32 = 0,
+        /// The last image that it was used for.
+        image: u64 = 0,
         /// It has more than the limits, so working it out again would show nothing again.
         is_refused: bool = false,
         /// The next one in its bucket. Of a free one, the next free one.
@@ -81,6 +90,14 @@ pub const KeptShapes = struct {
         kept.* = undefined;
     }
 
+    /// Another image starts, of one of so many windows. What the last one of each shows is on the
+    /// screen, if they take turns.
+    pub fn start_image(kept: *KeptShapes, windows_count: u32) void {
+        assert(windows_count > 0);
+        kept.image += 1;
+        kept.seen_from = kept.image -| (windows_count - 1);
+    }
+
     /// Good until the next `keep` or `refuse`. From now on it is the last one that leaves.
     pub fn find(kept: *KeptShapes, key: u128) ?*const Shape {
         const index = kept.index_of(key) orelse return null;
@@ -88,6 +105,7 @@ pub const KeptShapes = struct {
             kept.unlink(index);
             kept.link_newest(index);
         }
+        kept.shapes[index].image = kept.image;
         return &kept.shapes[index];
     }
 
@@ -97,7 +115,7 @@ pub const KeptShapes = struct {
         const shape = kept.renew(key);
         const blocks_count = blocks_of(@intCast(strips.len));
         // The new one is the newest, and has no blocks yet: all the others leave before it.
-        while (kept.free_blocks_count < blocks_count) kept.forget(kept.oldest);
+        while (kept.free_blocks_count < blocks_count) kept.forget(kept.next_out(shape.older));
         var rest = strips;
         var last: *u32 = &shape.first_block;
         while (rest.len > 0) {
@@ -143,15 +161,23 @@ pub const KeptShapes = struct {
     /// An empty one with this key, as the newest.
     fn renew(kept: *KeptShapes, key: u128) *Shape {
         if (kept.index_of(key)) |index| kept.forget(index);
-        if (kept.free_shape == none) kept.forget(kept.oldest);
+        if (kept.free_shape == none) kept.forget(kept.next_out(kept.newest));
         const index = kept.free_shape;
         const shape = &kept.shapes[index];
         kept.free_shape = shape.next;
         const bucket = kept.bucket_of(key);
-        shape.* = .{ .key = key, .next = bucket.* };
+        shape.* = .{ .key = key, .next = bucket.*, .image = kept.image };
         bucket.* = index;
         kept.link_newest(index);
         return shape;
+    }
+
+    /// The one that was used longest ago, or `last` when that one is on the screen too.
+    fn next_out(kept: *KeptShapes, last: u32) u32 {
+        const is_seen = kept.shapes[kept.oldest].image >= kept.seen_from;
+        if (kept.image == 0 or !is_seen) return kept.oldest;
+        kept.full_image = kept.image;
+        return last;
     }
 
     fn forget(kept: *KeptShapes, index: u32) void {

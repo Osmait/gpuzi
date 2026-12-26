@@ -66,6 +66,10 @@ pub fn add(page: *Page, context: *Context) void {
   on a screen with a larger scale. It is left out too, with a message that names `drawing_sheet`. Raise
   `sheet_size` in `Ui.Options.drawings.raster`, and with it `upload_bytes`, because the sheet travels whole. A
   line with very many points may need `strips_max` there, and the one of `Ui.Options.drawings`.
+- What the shapes of the drawings became is remembered, for 1,024 of them in all the windows together. A chart
+  with more, such as one with a color for each of its points, is shown whole, and some of its shapes are worked
+  out again for each image. A message says so once: raise `shapes_max` in `Ui.Options.drawings`, and `strips_max`
+  when they are large. What has the same color may also be painted at once, as a single shape.
 
 First ask why the view is so large. A few thousand rows belong in a list: see [lists.md](lists.md).
 

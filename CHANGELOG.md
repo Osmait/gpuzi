@@ -13,6 +13,16 @@ Until 1.0, a new middle number may break an app and a new last number never does
   which rows are seen was sometimes answered about another window.
 - An empty list of options, a number that is none, and bytes that are not text in a control no longer end the
   app.
+- A `Dialog` in a window lower than it scrolls, so its buttons are always within reach.
+- `ImageApp` lets time go on, so what moves is painted at its end, and its PNG says which colors it has.
+- A timer that also asks something of a window no longer freezes the app.
+- A window with more shapes in its drawings than are remembered only works out again those that do not fit.
+- On Linux an app that is opened again comes to the front also from a terminal, and in GNOME.
+- X11: menus stay inside of the screen, the mouse goes on after something is dragged, and long texts are pasted
+  whole.
+- Windows: a minimized window rests, what moves goes as fast as the screen, F10 does not take the keyboard, and
+  bold text is bold.
+- What a portal, a keyring or an icon theme says wrong no longer ends or freezes the app.
 
 **Changed**
 

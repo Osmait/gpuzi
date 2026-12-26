@@ -72,6 +72,11 @@ pub const ScreenReader = struct {
         set(opener.context, reader.over.hearing());
     }
 
+    /// Before it closes. On a bus nobody holds anything of it.
+    pub fn forget_window(reader: *ScreenReader, window: stdx.WindowIndex) void {
+        if (comptime builtin.os.tag.isDarwin()) reader.over.forget_window(window);
+    }
+
     /// Tells what changed, and answers what was asked. The windows are only read when there is
     /// something to say.
     pub fn speak(

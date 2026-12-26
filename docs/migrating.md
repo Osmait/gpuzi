@@ -2,6 +2,15 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## Not in a version yet
+
+Nothing has another name. What an app may notice:
+
+- A `Dialog` scrolls when its window is too low for it, so it takes one more node of `limits.nodes`, and one of the
+  boxes that scroll.
+- `ImageApp.draw` hears the timers, and `ImageApp.Image` has `colors`, which `to_png` writes in the file.
+- A log says once when the drawings that are seen at once have more shapes than `shapes_max` of `drawings`.
+
 ## From 0.7.0 to 0.8.0
 
 Everything that 0.7.0 had is there with the same name, except `Menu.state.child_at`. What an app has to change:

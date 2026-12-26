@@ -5,6 +5,7 @@ const core = @import("core");
 const elements = @import("elements");
 const files = @import("test_fonts");
 const platform = @import("platform");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
@@ -106,6 +107,10 @@ const Case = struct {
     letters: *core.PlainText,
 
     fn init() !Case {
+        return init_in(.{ .width = 400, .height = 300 });
+    }
+
+    fn init_in(size: platform.Size) !Case {
         const allocator = std.testing.allocator;
         var ui: Ui = try .init(allocator, .{
             .entities = &.{
@@ -129,7 +134,6 @@ const Case = struct {
         ui.frame_of(.main).text_maker = letters.maker();
         const page = try make_page(&ui.store);
         ui.show(page);
-        const size: platform.Size = .{ .width = 400, .height = 300 };
         const app: HeadlessApp = try .init(allocator, .{ .size = size });
         return .{ .ui = ui, .app = app, .page = page, .letters = letters };
     }
@@ -396,6 +400,35 @@ test "dialog: a click out of it is only told when the app wants it" {
             if (closes) break;
         }
     }
+}
+
+/// Where the button "More" of the form is in the window.
+fn place_of_more(case: *Case) scene.Rect {
+    const frame = case.ui.frame_of(.main);
+    const more = case.form_of().more;
+    return frame.bounds_of(frame.node_of(.{ .view = more.view(), .key = 1 }).?);
+}
+
+test "dialog: in a window lower than it, the wheel and tab bring its last button into sight" {
+    const height = 130;
+    var case: Case = try .init_in(.{ .width = 400, .height = height });
+    defer case.deinit();
+    try case.press(10, 10);
+    const before = place_of_more(&case);
+    try std.testing.expect(before.y > height);
+
+    const over: platform.Input = .{ .pointer_entered = .{ .x = 200, .y = 90 } };
+    try case.run(&.{ over, .{ .scrolled = .{ .x = 0, .y = 400 } } });
+    const wheeled = place_of_more(&case);
+    try std.testing.expect(wheeled.y + wheeled.height < height);
+    try case.run(&.{ over, .{ .scrolled = .{ .x = 0, .y = -400 } } });
+    try expect_equal(before.y, place_of_more(&case).y);
+
+    // From the first one back to the last one.
+    try case.run(&.{key("shift+Tab")});
+    try case.expect_focus(case.form_of().more);
+    const reached = place_of_more(&case);
+    try std.testing.expect(reached.y >= 0 and reached.y + reached.height <= height);
 }
 
 test "dialog: without who hears it, escape does nothing" {

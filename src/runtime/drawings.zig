@@ -73,6 +73,16 @@ pub const Drawings = struct {
         drawings.* = undefined;
     }
 
+    /// Before the drawings of an image, of one of so many windows that show something.
+    pub fn start_image(drawings: *Drawings, windows_count: u32) void {
+        drawings.kept.start_image(windows_count);
+    }
+
+    /// Whether this image has more shapes than are remembered, so some are worked out each time.
+    pub fn has_too_many(drawings: *const Drawings) bool {
+        return drawings.kept.image > 0 and drawings.kept.full_image == drawings.kept.image;
+    }
+
     /// Adds every shape of a drawing. `is_full` says that this frame brings no more pixels: then,
     /// and after one that gives `UploadsFull`, those whose pixels are there already are added
     /// anyway, and the others have to wait for another frame.

@@ -491,6 +491,33 @@ test "entity: the timer of an entity that is gone is dropped once and counted" {
     try expect_equal(1, store.timers.count);
 }
 
+/// Starts itself again without delay, and asks something of its window each time.
+const Restless = struct {
+    const Context = core.Context(Restless);
+
+    state: struct { count: u32 = 0 } = .{},
+
+    pub fn go(restless: *Restless, context: *Context) void {
+        restless.state.count += 1;
+        context.ask_window(.{ .title = "again" });
+        if (restless.state.count < 100) {
+            _ = context.timers().after(context.on(.go), 0) catch unreachable;
+        }
+    }
+};
+
+test "entity: what a timer starts waits for the next event, also after asking for something" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Restless, 1)});
+    defer store.deinit(std.testing.allocator);
+    const restless = try store.create(Restless, .{});
+    _ = try store.timers.after(restless.on(.go), 0);
+    for (1..5) |count| {
+        store.timers.advance(count);
+        while (store.run_due_until_asked() == .asked) store.window_wish_count = 0;
+        try expect_equal(count, store.read(restless).?.state.count);
+    }
+}
+
 test "entity: a timer may be cancelled by another one that is due at the same time" {
     var store: core.Store = try .init(std.testing.allocator, &.{.of(Listener, 1)});
     defer store.deinit(std.testing.allocator);

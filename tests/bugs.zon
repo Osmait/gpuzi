@@ -78,5 +78,213 @@
             },
             .elsewhere = "The three questions about places go through one function, which is what was put right",
         },
+        .{
+            .issue = 280,
+            .what = "In a window whose edges the app pulls, pressing an item of a menu over an edge resized the window and chose nothing",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.windows: a menu over the edges that the app pulls is chosen from, and pulls nothing",
+            },
+            .elsewhere = "What closes a float with a press outside, which now asks the same question in the same place",
+        },
+        .{
+            .issue = 281,
+            .what = "With one shape more in the drawings of a window than are remembered, all of them were worked out again in every frame",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.drawings: with one shape more than are remembered, only that one is worked out again",
+                "test.runtime.drawings: with few strips for all of them, those that have room stay",
+                "test.runtime.drawings: two windows that need more than are remembered do not send each other away",
+            },
+            .elsewhere = "The sheets of letters and of images, which are of each window",
+        },
+        .{
+            .issue = 282,
+            .what = "A timer without delay that also asked something of a window never let the turn end, and the app froze",
+            .class = .combination,
+            .checks = .{
+                "test.core.entity: what a timer starts waits for the next event, also after asking for something",
+                "test.runtime.answering: a work in pieces lets the app go on between them, also when it asks for a title",
+            },
+            .elsewhere = "What a click, a channel and the desktop start, which already waited for the next event",
+        },
+        .{
+            .issue = 283,
+            .what = "A dialog taller than its window could not be scrolled, so nobody could reach its buttons",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.dialog: in a window lower than it, the wheel and tab bring its last button into sight",
+            },
+            .elsewhere = "Menus and lists of options, which scroll when they do not fit",
+        },
+        .{
+            .issue = 284,
+            .what = "An image of a view showed what moves as it was at the start, and no timer was heard",
+            .class = .missing,
+            .checks = .{
+                "golden.image_app",
+            },
+            .elsewhere = "What an image does not hear of a window: the time of day and the desktop are left out on purpose",
+        },
+        .{
+            .issue = 285,
+            .what = "An app with the colors of Display P3 saved an image with every color faded, because its file did not say which ones it had",
+            .class = .missing,
+            .checks = .{
+                "golden.image_app",
+            },
+            .elsewhere = "The picture of an open window, which already said it",
+        },
+        .{
+            .issue = 286,
+            .what = "An app that left a shared screen and asked for another at once heard news of the first as if they were of the second",
+            .class = .combination,
+            .checks = .{
+                "portals.screens",
+                "test.platform.tray: whether the last icon was seen is not told of the next one",
+                "test.platform.global shortcuts: what was said of the last ones is not told of those asked for later",
+            },
+            .elsewhere = "Dialogs, secrets and notices, whose news have the number of the question",
+        },
+        .{
+            .issue = 287,
+            .what = "In GNOME, a link or a file of an app that ran already did not bring its window to the front",
+            .class = .platform,
+            .checks = .{
+                "test.bundle.bundle: what a desktop of Linux reads",
+            },
+            .elsewhere = "The other files of the packages, which are made from the same one",
+        },
+        .{
+            .issue = 288,
+            .what = "Opening again an app that was hidden in the tray did nothing when the launcher gave no word for its window",
+            .class = .platform,
+            .checks = .{
+                "portals.instances",
+            },
+            .elsewhere = "Notices and the tray, which always bring a word or need none",
+        },
+        .{
+            .issue = 289,
+            .what = "In X11 a menu that did not fit under its window went past the end of the screen",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: a popup that would pass the end of its screen is moved into it",
+            },
+            .elsewhere = "Wayland and the Mac place them inside of the screen themselves; in Windows they are drawn in the window",
+        },
+        .{
+            .issue = 290,
+            .what = "In X11, after something was dragged and let go in the same window, the mouse did nothing until it left the window",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: after something is dragged and let go in its window, the mouse goes on",
+            },
+            .elsewhere = "Dragging in Wayland, where the desktop says that the pointer entered again; on a Mac its own loop does it, and Windows has no drag of its own yet",
+        },
+        .{
+            .issue = 291,
+            .what = "In X11, each click while another program still took what was dropped on it dropped it there again",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: what is let go over a slow program is given once, and the app hears the mouse",
+            },
+            .elsewhere = "Dragging in Wayland, where the button is of the desktop until the end; on a Mac the system waits for the other program",
+        },
+        .{
+            .issue = 292,
+            .what = "In X11, asking twice for a long text could paste a cut piece of it as if it were all",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: who asks again for what is long begins again, and gets each piece once",
+                "test.platform.x11: a piece that somebody else took is not the end of a text",
+            },
+            .elsewhere = "The clipboard of Wayland, of a Mac and of Windows, which give a text without pieces",
+        },
+        .{
+            .issue = 293,
+            .what = "In Windows a minimized or hidden window went on working: a still one woke up without end, and one that moved was drawn at full speed",
+            .class = .platform,
+            .checks = .{
+                "test.runtime.loop: a hidden window is not drawn and wakes nobody up, and is drawn when it is back",
+            },
+            .elsewhere = "Every window says now whether it takes frames, or it does not compile",
+        },
+        .{
+            .issue = 294,
+            .what = "In Windows, and in X11 without Present, what moves went slower than the screen: each frame lasted a step of it and what it took to draw",
+            .class = .speed,
+            .checks = .{
+                "test.platform.frame clock: what a frame takes to draw does not make the next one later",
+                "test.platform.frame clock: a slow frame loses one step, and after a rest a new step begins",
+            },
+            .elsewhere = "Wayland and the Mac say when a frame was taken",
+        },
+        .{
+            .issue = 295,
+            .what = "In Windows, F10 left the app without its keyboard until the person pressed Escape",
+            .class = .platform,
+            .checks = .{
+                "test.platform.system keys: F10 and Alt alone are of the app, and Alt with others of the system too",
+            },
+            .elsewhere = "Alt alone, which was already kept from the system",
+        },
+        .{
+            .issue = 296,
+            .what = "In Windows 11, bold text of the usual family was not bold",
+            .class = .platform,
+            .checks = .{
+                "test.platform.font instances: the weight that is asked for is found, or the nearest one",
+                "test.platform.font instances: a file that is cut or is something else has none",
+            },
+            .elsewhere = "Fontconfig already says which weight of the file it is",
+        },
+        .{
+            .issue = 305,
+            .what = "An app ended when the graphics device was lost by an open menu and somebody had just asked for a picture of the window",
+            .class = .combination,
+            .checks = .{
+                "test.faults.faults: a window whose device was lost after its frame says so when it is painted",
+            },
+            .elsewhere = "The same function on the Mac, which had the same check",
+        },
+        .{
+            .issue = 307,
+            .what = "A portal or a keyring that gave as a path what is none ended the app",
+            .class = .misuse,
+            .checks = .{
+                "portals.screens",
+                "portals.dialogs",
+            },
+            .elsewhere = "The names of who answers, which come from the bus and not from the other program",
+        },
+        .{
+            .issue = 308,
+            .what = "An icon theme whose index lists folders that it does not describe froze the start of the app",
+            .class = .speed,
+            .checks = .{
+                "test.platform.icons: a theme that lists folders without a section is read as fast as a good one",
+                "test.platform.icons: the sections of an index are found by their names, and of two the first",
+            },
+            .elsewhere = "The other files of the desktop, which are read once from start to end",
+        },
+        .{
+            .issue = 309,
+            .what = "With a screen reader that stopped reading, a name that became empty could end the app",
+            .class = .limit,
+            .checks = .{
+                "test.platform.bus: a text without room for its size writes nothing, however little is left",
+            },
+            .elsewhere = "Lists and variants of the same writer, which look at the room before",
+        },
+        .{
+            .issue = 324,
+            .what = "On a Mac with VoiceOver, closing a window and opening another one in the same handler used a view that was gone",
+            .class = .combination,
+            .checks = .{
+                "mac_code",
+            },
+            .elsewhere = "The bus of Linux, where nobody holds an object of a window",
+        },
     },
 }

@@ -5,6 +5,7 @@ const core = @import("core");
 const elements = @import("elements");
 const gpu = @import("gpu");
 const runtime = @import("runtime");
+const stdx = @import("stdx");
 const samples = @import("photo_samples");
 const control_cases = @import("control_cases.zig");
 
@@ -63,9 +64,86 @@ fn check_photos(arena: std.mem.Allocator, loader: gpu.Loader, in_software: bool)
     if (!std.mem.eql(u8, first, again.pixels)) return error.FirstImageHasHoles;
 }
 
+/// A box that grows over all of the image, and has another color after a while.
+const Late = struct {
+    const Context = core.Context(Late);
+    const side = 8;
+
+    state: struct {
+        width: core.Transition(f32) = .at_rest(1),
+        is_red: bool = false,
+    } = .{},
+
+    pub fn go(late: *Late, context: *Context) void {
+        const ms = std.time.ns_per_ms;
+        late.state.width.go(side, context.now_ns(), 200 * ms);
+        _ = context.timers().after(context.on(.redden), 100 * ms) catch unreachable;
+        context.notify();
+    }
+
+    pub fn redden(late: *Late, context: *Context) void {
+        late.state.is_red = true;
+        context.notify();
+    }
+
+    pub fn describe(late: *const Late, context: *const Context, builder: *core.Builder) !void {
+        const now = context.now_ns();
+        if (late.state.width.is_moving(now)) context.next_frame();
+        try builder.leaf(.{
+            .style = .{
+                .width = .{ .points = late.state.width.value(now) },
+                .height = .{ .points = side },
+            },
+            .fill = if (late.state.is_red)
+                .{ .red = 255, .green = 0, .blue = 0 }
+            else
+                .{ .red = 0, .green = 0, .blue = 255 },
+        });
+    }
+};
+
+/// What moves is at its end in the image, a timer that comes meanwhile was heard, and the file says
+/// what its colors are.
+fn check_time_and_colors(
+    arena: std.mem.Allocator,
+    loader: gpu.Loader,
+    in_software: bool,
+    colors: stdx.Colors,
+) !void {
+    var ui: runtime.Ui = try .init(arena, .{
+        .entities = &.{.of(Late, 1)},
+        .fonts = null,
+        .colors = colors,
+    });
+    defer ui.deinit(arena);
+    const late = try ui.create(Late, .{});
+    ui.show(late);
+    var app: runtime.ImageApp = undefined;
+    try app.init(arena, .{
+        .size = .{ .width = Late.side, .height = Late.side },
+        .loader = loader,
+        .in_software = in_software,
+    }, ui.view());
+    defer app.deinit(arena);
+    _ = try app.draw(ui.view());
+    if (ui.inner.store.dispatch(late.on(.go)) != .ran) return error.NotStarted;
+    const image = try app.draw(ui.view());
+    const last = image.pixels[image.pixels.len - 4 ..][0..4];
+    if (last[3] != 255) return error.MovementNotFinished;
+    if (last[2] != 0) return error.TimerNotHeard;
+    if (image.colors != colors) return error.WrongColors;
+    const file = try image.to_png(arena);
+    // The piece of the file that says it, which is only there for the wide ones.
+    const says_so = std.mem.find(u8, file, "cICP") != null;
+    if (says_so != (colors == .display_p3)) return error.WrongColorsInFile;
+}
+
 /// A button at twice its size. Its letters arrive after the first frame.
 pub fn build(arena: std.mem.Allocator, loader: gpu.Loader, in_software: bool) !Painted {
     try check_photos(arena, loader, in_software);
+    for ([_]stdx.Colors{ .srgb, .display_p3 }) |colors| {
+        try check_time_and_colors(arena, loader, in_software, colors);
+    }
     var nothing: u8 = 0;
     var ui: runtime.Ui = try .init(arena, .{
         .entities = &.{.of(elements.Button, 1)},

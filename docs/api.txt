@@ -2170,6 +2170,7 @@ gpuzi.ImageApp.Image: struct
   width: u32
   height: u32
   pixels: []const u8
+  colors: Colors
   fn to_png(ImageApp.Image, mem.Allocator) error{NoRoom,OutOfMemory}![]u8
 
 gpuzi.Ui.Options: struct

@@ -353,6 +353,7 @@ pub const Ui = struct {
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
         if (ui.pasted_in == window) ui.pasted_in = .main;
         ui.desktop.forget_window(window);
+        if (ui.reader) |*reader| reader.forget_window(window);
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
         ui.is_news();
@@ -842,14 +843,20 @@ pub const Ui = struct {
             is_late = try ui.inspect(drawn, scale, target) or is_late;
         }
         ui.tell_left_out(window, capacity);
-        tell_full_atlas(window, drawn.glyphs);
-        tell_full_letters(window, drawn.glyphs);
-        tell_letter_left_out(window, drawn.glyphs);
+        ui.tell_limits(window, drawn.glyphs);
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
         // Soon, the letters that did not arrive will be there.
         return if (is_late) .incomplete else if (ui.wants_frame(frame)) .animate else .rest;
+    }
+
+    /// Each of them once.
+    fn tell_limits(ui: *const Ui, window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        tell_full_atlas(window, glyphs);
+        tell_full_letters(window, glyphs);
+        tell_letter_left_out(window, glyphs);
+        ui.tell_many_shapes(window);
     }
 
     fn wants_frame(ui: *const Ui, frame: *const core.Frame) bool {
@@ -879,6 +886,17 @@ pub const Ui = struct {
         const is_short = window.kept_ink.left_out_count > 0;
         defer window.now.leaves_out = is_short;
         if (is_short and !window.now.leaves_out) ui.tell_full(window, .primitives, capacity);
+    }
+
+    /// Everything is shown, and takes longer than it could.
+    fn tell_many_shapes(ui: *const Ui, window: *AppWindow) void {
+        if (window.now.was_shapes_full or !ui.drawings.has_too_many()) return;
+        window.now.was_shapes_full = true;
+        const format = "the drawings that are seen at once have more shapes than are " ++
+            "remembered, so some are worked out again for each image. `drawings` of " ++
+            "`Ui.Options` has room for {d}, `shapes_max`, and for {d} pieces of them, `strips_max`";
+        const kept = &ui.drawings.kept;
+        stdx.log.warn(format, .{ kept.shapes.len, kept.strips.len });
     }
 
     /// How much is seen of an image may be up to who uses the app, so this never stops it.
@@ -938,6 +956,9 @@ pub const Ui = struct {
         const kept = &window.kept_ink;
         kept.start(drawn.glyphs, items, scale);
         kept.has_only_boxes = ui.has_only_boxes(frame, items);
+        var shown_count: u32 = 0;
+        for (ui.windows) |*some| shown_count += @intFromBool(some.now.is_shown);
+        ui.drawings.start_image(shown_count);
         const refused_before = ui.drawings.too_large_count;
         defer window.now.draws_too_much = ui.drawings.too_large_count != refused_before;
         var is_late = false;
@@ -1394,7 +1415,8 @@ pub const Ui = struct {
         // A timer, as what comes from a channel, is of no window. What it asks of "the window" is
         // for the one where the person writes.
         ui.turn_to(answering.window_of_keys(ui));
-        while (!is_stopped_now) switch (ui.store.pass_time_until_asked(time_ns)) {
+        if (!is_stopped_now) ui.store.timers.advance(time_ns);
+        while (!is_stopped_now) switch (ui.store.run_due_until_asked()) {
             .nothing => break,
             .ran => {
                 has_run = true;

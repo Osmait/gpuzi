@@ -113,6 +113,11 @@ pub const Float = struct {
     /// Whether the pointer has something to do in it. If not, a popup that shows it lets the
     /// pointer through.
     takes_input: bool,
+
+    fn has(float: *const Float, x: f32, y: f32) bool {
+        const box = float.box;
+        return x >= box.x and x < box.x + box.width and y >= box.y and y < box.y + box.height;
+    }
 };
 
 /// Who heard last that the pointer is over it.
@@ -1082,13 +1087,17 @@ pub const Frame = struct {
     /// that float, and it is outside of all of them, the elements that float them.
     pub fn outside_floats(frame: *const Frame, x: f32, y: f32) Outside {
         const shot = frame.presented() orelse return .{};
-        for (shot.floats[0..shot.float_count]) |float| {
-            const box = float.box;
-            const inside = x >= box.x and x < box.x + box.width and
-                y >= box.y and y < box.y + box.height;
-            if (inside) return .{};
-        }
+        for (shot.floats[0..shot.float_count]) |float| if (float.has(x, y)) return .{};
         return frame.every_float();
+    }
+
+    /// Whether a press at this point, in what the user is looking at, is of a view that floats.
+    pub fn is_under_float(frame: *const Frame, x: f32, y: f32) bool {
+        const shot = frame.presented() orelse return false;
+        for (shot.floats[0..shot.float_count]) |float| {
+            if (float.takes_input and float.has(x, y)) return true;
+        }
+        return false;
     }
 
     /// Who is told that the focus left this element: those that float something from inside of it,

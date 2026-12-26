@@ -205,6 +205,8 @@ const Bench = struct {
     target: scene.Scene,
     staging: []u8,
     words: []u32,
+    /// How many windows take turns to be painted.
+    windows_count: u32 = 1,
     /// Something of the last frame has to wait for another one.
     waits: bool = false,
 
@@ -238,6 +240,7 @@ const Bench = struct {
 
     /// Slanted lines that start in each of these places. Returns how many strips there are.
     fn frame(bench: *Bench, starts: []const f32, is_full: bool) !u32 {
+        bench.drawings.start_image(bench.windows_count);
         bench.target.clear();
         bench.glyphs.start_frame(0, bench.staging);
         defer {
@@ -321,6 +324,59 @@ test "drawings: a thousand shapes that do not change are worked out once" {
         try expect_equal(false, bench.waits);
         try expect_equal(drawn_count, bench.drawings.drawn_count);
     }
+}
+
+test "drawings: with one shape more than are remembered, only that one is worked out again" {
+    var bench: Bench = try .init(.{}, .{ .shapes_max = 40 });
+    defer bench.deinit();
+    var starts: [41]f32 = undefined;
+    for (&starts, 0..) |*start, index| start.* = @floatFromInt(index * 4);
+    const strips = try bench.frame(&starts, false);
+    try expect_equal(false, bench.waits);
+    try expect_equal(41, bench.drawings.drawn_count);
+    try expect_equal(true, bench.drawings.has_too_many());
+    for (1..6) |turn| {
+        try expect_equal(strips, try bench.frame(&starts, false));
+        // The one that had no room, and the one that leaves for it.
+        try expect_equal(41 + 2 * turn, bench.drawings.drawn_count);
+    }
+    // One that is not seen any more gives its room to what comes.
+    for (0..2) |_| _ = try bench.frame(starts[1..], false);
+    const drawn_count = bench.drawings.drawn_count;
+    _ = try bench.frame(starts[1..], false);
+    try expect_equal(drawn_count, bench.drawings.drawn_count);
+    try expect_equal(false, bench.drawings.has_too_many());
+}
+
+test "drawings: with few strips for all of them, those that have room stay" {
+    var bench: Bench = try .init(.{}, .{
+        .strips_max = 256,
+        .raster = .{ .strips_max = 256 },
+    });
+    defer bench.deinit();
+    var starts: [40]f32 = undefined;
+    for (&starts, 0..) |*start, index| start.* = @floatFromInt(index * 4);
+    const strips = try bench.frame(&starts, false);
+    try std.testing.expect(strips > 256);
+    const first = bench.drawings.drawn_count;
+    try expect_equal(strips, try bench.frame(&starts, false));
+    const again = bench.drawings.drawn_count - first;
+    // As many as have no room, and not all.
+    try std.testing.expect(again > 0 and again < starts.len);
+}
+
+test "drawings: two windows that need more than are remembered do not send each other away" {
+    var bench: Bench = try .init(.{}, .{ .shapes_max = 40 });
+    defer bench.deinit();
+    bench.windows_count = 2;
+    var starts: [60]f32 = undefined;
+    for (&starts, 0..) |*start, index| start.* = @floatFromInt(index * 2);
+    for (0..3) |_| for ([_][]const f32{ starts[0..30], starts[30..] }) |window| {
+        _ = try bench.frame(window, false);
+    };
+    const drawn_count = bench.drawings.drawn_count;
+    _ = try bench.frame(starts[0..30], false);
+    try expect_equal(drawn_count, bench.drawings.drawn_count);
 }
 
 test "drawings: one that moves does not make the others be worked out again" {

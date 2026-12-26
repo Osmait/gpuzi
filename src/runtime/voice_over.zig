@@ -152,6 +152,19 @@ pub const VoiceOver = struct {
         return list;
     }
 
+    /// Its view goes with it, also when another window opens with the same number at once. Whoever
+    /// still holds an object of it gets no answer.
+    pub fn forget_window(over: *VoiceOver, window: WindowIndex) void {
+        if (over.views[window.index()] == null) return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        over.objects.sweep(window, null);
+        over.views[window.index()] = null;
+        if (over.at) |at| if (at.window == window) {
+            over.at = null;
+        };
+    }
+
     // What is told without being asked.
 
     /// Once in each turn in which something changed. Nobody is told before somebody asked.

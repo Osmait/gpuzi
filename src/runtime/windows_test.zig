@@ -337,7 +337,7 @@ const Bar = struct {
     const Context = core.Context(Bar);
     const height = 20;
 
-    state: struct { menu: core.Entity(Menu), is_open: bool = false },
+    state: struct { menu: core.Entity(Menu), menu_top: f32 = height, is_open: bool = false },
 
     pub fn open(bar: *Bar, context: *Context) void {
         bar.state.is_open = true;
@@ -353,7 +353,9 @@ const Bar = struct {
         if (bar.state.is_open) try builder.leaf(.{
             .view = bar.state.menu.view(),
             .floats = true,
-            .style = .{ .position = .absolute, .inset = .{ .top = .{ .points = height } } },
+            .style = .{ .position = .absolute, .inset = .{
+                .top = .{ .points = bar.state.menu_top },
+            } },
         });
         builder.close();
     }
@@ -409,6 +411,52 @@ test "windows: the menu of every bar is in a popup, and hears the mouse" {
         try expect_equal(1, target.popups[0].count);
         try expect_equal(gpu.Size{ .width = 60, .height = 80 }, target.popups[0].size);
         try expect_equal(1, ui.store.read(menus[index]).?.state.chosen);
+    }
+}
+
+test "windows: a menu over the edges that the app pulls is chosen from, and pulls nothing" {
+    const allocator = std.testing.allocator;
+    // Out of the window, and over its lowest units, where the edge is.
+    for ([_]f32{ 50, Bar.height - 2 }) |y| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{ .of(Bar, 1), .of(Menu, 1) },
+            .limits = .{ .nodes = 8, .keys = 4 },
+            .fonts = null,
+        });
+        defer ui.deinit(allocator);
+        const menu = try ui.store.create(Menu, .{});
+        ui.show(try ui.store.create(Bar, .{ .state = .{
+            .menu = menu,
+            .menu_top = @min(y - 1, Bar.height),
+        } }));
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 100, .height = Bar.height },
+            .primitives_max = 64,
+            .has_popups = true,
+            .has_title_bars = false,
+        });
+        defer app.deinit(allocator);
+        var script: [8]platform.Moment = undefined;
+        const inputs = [_]?platform.Input{
+            .{ .pointer_entered = .{ .x = 30, .y = 8 } },
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+            null,
+            .{ .pointer_moved = .{ .x = 30, .y = y } },
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+            null,
+        };
+        for (inputs, &script, 1..) |maybe, *moment, number| {
+            moment.* = .{ .time_ns = number * 1_000_000 };
+            if (maybe) |input| moment.event = .{ .input = input };
+        }
+        try app.run(ui.view(), &script);
+        try expect_equal(1, app.popups_opened);
+        try expect_equal(1, ui.store.read(menu).?.state.chosen);
+        // The pointer does not say that the window can be pulled from there.
+        const view = ui.view();
+        try expect_equal(.default, view.pointer_shape.?(view.context, .main));
     }
 }
 

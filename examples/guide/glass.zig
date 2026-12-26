@@ -35,6 +35,7 @@ const Page = struct {
             .width = picture.width,
             .height = picture.height,
             .pixels = pixels,
+            .colors = if (picture.is_display_p3) .display_p3 else .srgb,
         };
         const file = try image.to_png(page.data.gpa);
         defer page.data.gpa.free(file);

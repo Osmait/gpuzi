@@ -271,6 +271,36 @@ test "voice over: an object whose thing is gone answers nothing" {
     try expect_equal(null, send(Id, copies, "accessibilityParent", .{}));
 }
 
+test "voice over: a window that opens in the place of another one has nothing of it" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var desk: Desk = undefined;
+    try desk.init();
+    defer desk.deinit();
+    const over = &desk.over;
+    const copies = objc.retain(try desk.find("AXCheckBox", "Copies"));
+    defer objc.release(copies);
+    try desk.case.run(&.{key("tab")});
+    over.tell(.main);
+    try expect(over.at != null);
+    // Both in one turn, so nobody sees that there was no window. The first view is released.
+    over.forget_window(.main);
+    objc.release(desk.view);
+    desk.view = objc.new("NSObject");
+    try expect_equal(null, over.views[0]);
+    try expect_equal(null, over.at);
+    try expect_equal(0, over.objects.count_all());
+    over.tell(.main);
+    try expect_text("AXUnknown", text_in(copies, "accessibilityRole"));
+    try expect_equal(null, send(Id, copies, "accessibilityParent", .{}));
+    // Once somebody asks the new one, its objects are others and of its view.
+    const again = try desk.find("AXCheckBox", "Copies");
+    try expect(again != copies);
+    try expect_equal(desk.view, over.views[0]);
+    // Of one that nobody asked there is nothing to forget.
+    over.forget_window(.of(1));
+}
+
 /// Rows of short texts, each of them a thing of its own.
 const Cells = struct {
     state: struct {} = .{},

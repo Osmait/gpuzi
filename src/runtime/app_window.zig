@@ -53,6 +53,8 @@ pub const AppWindow = struct {
         leaves_out: bool = false,
         /// The same, for a shape of a drawing that has more pixels or strips than are worked out.
         draws_too_much: bool = false,
+        /// Whether some frame had more shapes in its drawings than are remembered. It is told once.
+        was_shapes_full: bool = false,
         /// Whether some frame had more pictures than the atlas holds. It is told once.
         was_atlas_full: bool = false,
         /// The same for letters.
@@ -174,6 +176,9 @@ pub const AppWindow = struct {
     pub fn edge_at(window: *const AppWindow, x: f32, y: f32) ?stdx.WindowEdge {
         if (!window.now.state.has_own_edges) return null;
         const size = window.frame.window;
+        // What floats may leave the window, where nothing is of its edges, and covers them inside.
+        if (x < 0 or y < 0 or x >= size.width or y >= size.height) return null;
+        if (window.frame.is_under_float(x, y)) return null;
         const thickness = 5;
         // Corners reach further along the edges, or nobody would hit one.
         const corner = 14;

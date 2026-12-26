@@ -1621,18 +1621,19 @@ pub const Store = struct {
     /// any other handler that was dropped. Says whether something ran.
     pub fn pass_time(store: *Store, time_ns: u64) bool {
         var ran = false;
-        while (true) switch (store.pass_time_until_asked(time_ns)) {
+        store.timers.advance(time_ns);
+        while (true) switch (store.run_due_until_asked()) {
             .nothing => return ran,
             .ran => return true,
             .asked => ran = true,
         };
     }
 
-    /// The same, and it stops with `asked` after a timer that asked something of the windows: they
-    /// do not know each other, and all of them together may ask more than there is room for. The
-    /// rest goes on when it is called again.
-    pub fn pass_time_until_asked(store: *Store, time_ns: u64) enum { nothing, ran, asked } {
-        store.timers.advance(time_ns);
+    /// Runs what is due since `timers.advance`, and stops with `asked` after a timer that asked
+    /// something of the windows: they do not know each other, and all of them together may ask more
+    /// than there is room for. The rest goes on when it is called again. The time advances once
+    /// before all of them, so what one of them starts waits for the next event.
+    pub fn run_due_until_asked(store: *Store) enum { nothing, ran, asked } {
         const count_before = store.window_wish_count;
         var ran = false;
         while (store.timers.take_due()) |due| {

@@ -65,6 +65,7 @@ pub const Dialog = struct {
         try builder.open(.{
             .style = .{
                 .grow = 1,
+                .min_height = .{ .points = 0 },
                 .padding = .all(16),
                 .align_items = .center,
                 .justify_content = .center,
@@ -76,6 +77,7 @@ pub const Dialog = struct {
             .style = .{
                 .width = .{ .points = dialog.data.width },
                 .max_width = .{ .percent = 100 },
+                .max_height = .{ .percent = 100 },
                 .padding = .all(16),
                 .gap = 12,
             },
@@ -102,7 +104,20 @@ pub const Dialog = struct {
         style.size *= 1.25;
         try builder.leaf(.{ .text = .{ .bytes = dialog.data.title, .style = style } });
         try builder.say(.{ .role = .heading, .level = 1 });
+        // In a window that is lower than the dialog the content scrolls, and its title stays. What
+        // scrolls is cut at its edges, so they are those of the panel: a ring around a control or
+        // a shadow has the same room as without it.
+        try builder.open(.{
+            .key = key + 1,
+            .style = .{
+                .min_height = .{ .points = 0 },
+                .margin = .{ .left = -16, .right = -16, .top = -8, .bottom = -16 },
+                .padding = .{ .left = 16, .right = 16, .top = 8, .bottom = 16 },
+            },
+            .scroll = &.{ .thumb = theme.border },
+        });
         try builder.leaf(.{ .view = dialog.data.content });
+        builder.close();
         builder.close();
         builder.close();
     }

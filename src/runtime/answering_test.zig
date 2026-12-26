@@ -143,3 +143,47 @@ test "answering: whoever runs is in the window that it is about, wherever the mo
         try expect_equal(expected, try play(how));
     }
 }
+
+/// A long work in pieces, which says in the title how far it is.
+const Work = struct {
+    const Context = core.Context(Work);
+
+    state: struct { done: u32 = 0, asks: bool },
+
+    pub fn step(work: *Work, context: *Context) void {
+        work.state.done += 1;
+        if (work.state.done == 100) return;
+        if (work.state.asks) context.ask_window(.{ .title = "working" });
+        _ = context.timers().after(context.on(.step), 0) catch unreachable;
+        context.notify();
+    }
+
+    pub fn describe(_: *const Work, context: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{ .key = 1, .style = .{ .grow = 1 }, .on_click = context.on(.step) });
+    }
+};
+
+test "answering: a work in pieces lets the app go on between them, also when it asks for a title" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ false, true }) |asks| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Work, 1)},
+            .limits = .{ .nodes = 8, .keys = 4 },
+            .fonts = null,
+        });
+        defer ui.deinit(allocator);
+        const work = try ui.store.create(Work, .{ .state = .{ .asks = asks } });
+        ui.show(work);
+        var app: HeadlessApp = try .init(allocator, .{});
+        defer app.deinit(allocator);
+        var script: [8]platform.Moment = undefined;
+        for (&script, 1..) |*moment, number| moment.* = .{ .time_ns = number * 1_000 };
+        script[1].event = .{ .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } } };
+        script[2].event = .{ .input = .{ .button_pressed = .left } };
+        script[3].event = .{ .input = .{ .button_released = .left } };
+        try app.run(ui.view(), &script);
+        try expect_equal(100, ui.store.read(work).?.state.done);
+        // The window is drawn meanwhile.
+        try std.testing.expect(app.frame_count >= 50);
+    }
+}

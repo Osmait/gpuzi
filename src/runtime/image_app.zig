@@ -22,7 +22,7 @@ pub const ImageApp = struct {
     content: scene.Scene,
     geometry: platform.Geometry,
     background: scene.Color,
-    /// The clock of the view, which only goes on with each frame.
+    /// The clock of the view, which only goes on with each frame. Its timers hear it too.
     now_ns: u64 = 0,
 
     pub const side_max = gpu.Offscreen.side_max;
@@ -49,16 +49,24 @@ pub const ImageApp = struct {
         height: u32,
         /// RGBA, row after row, with the colors multiplied by the alpha. Until the next one.
         pixels: []const u8,
+        /// What the numbers of the pixels are, as `Ui.Options.colors`.
+        colors: stdx.Colors = .srgb,
 
-        /// The file of the image, for whoever calls to free. A PNG keeps the colors without the
-        /// alpha in them, so where it is nearly clear they are rounded.
+        /// The file of the image, for whoever calls to free. It says which colors it has. A PNG
+        /// keeps them without the alpha in them, so where it is nearly clear they are rounded.
         pub fn to_png(image: Image, allocator: std.mem.Allocator) ![]u8 {
             const room_size = scene.png.encode_room_size(image.width, image.height);
             // What does not get smaller takes what it had and a little for each piece of it.
             const file_size_max = room_size + room_size / 1024 + 4096;
             const room = try allocator.alloc(u8, room_size + file_size_max);
             defer allocator.free(room);
-            const file = try scene.png.encode(image.pixels, image.width, image.height, room);
+            const file = try scene.png.encode_for(
+                image.pixels,
+                image.width,
+                image.height,
+                room,
+                image.colors,
+            );
             return allocator.dupe(u8, file);
         }
     };
@@ -115,6 +123,7 @@ pub const ImageApp = struct {
         for (0..frames_max) |index| {
             const slot = app.target.start();
             app.content.clear();
+            if (view.timers) |timers| _ = timers.pass(view.context, app.now_ns);
             const wish = try view.draw(view.context, .{
                 .time_ns = app.now_ns,
                 .geometry = app.geometry,
@@ -129,6 +138,7 @@ pub const ImageApp = struct {
                 .width = app.target.size.width,
                 .height = app.target.size.height,
                 .pixels = pixels,
+                .colors = view.colors,
             };
         }
         unreachable;
