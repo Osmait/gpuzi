@@ -103,6 +103,7 @@ pub const FileWatch = struct {
             if (list[0].revents == 0) continue;
             var room: [4_096]u8 align(8) = undefined;
             const size = std.c.read(watched, &room, room.len);
+            if (size < 0 and std.c.errno(size) == .INTR) continue;
             if (size <= 0) return;
             const news = read_news(room[0..@intCast(size)], wanted.name());
             if (news.moved) |which| _ = std.os.linux.inotify_rm_watch(watched, which);

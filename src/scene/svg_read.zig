@@ -486,6 +486,7 @@ const Reader = struct {
             if (style.own.clip != null or style.own.is_beyond) return error.Unsupported;
         }
         if (kinds.get(shape.name) != .shape) return error.Unsupported;
+        if (!style.is_visible) return;
         style.fill = .{ .color = style_zig.black };
         style.fill_opacity = 1;
         style.fill_rule = style.clip_rule;
@@ -861,6 +862,7 @@ const Reader = struct {
             const outer: Style = try .of(gradient, &.{}, &reader.sheet, reader.view);
             var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = gradient.end };
             var offset: f32 = 0;
+            var around_color: ?style_zig.Color = null;
             while (try reader.next_token(&tags)) |token| {
                 if (token == .close) break;
                 const tag = token.open;
@@ -869,7 +871,10 @@ const Reader = struct {
                 if (!std.mem.eql(u8, tag.name, "stop")) continue;
                 var style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
                 if (style.own.stop_color == .current) {
-                    const around: Style = .{ .color = try reader.color_around(gradient) };
+                    // It reads from the start of the file, so it is looked for once.
+                    const color = around_color orelse try reader.color_around(gradient);
+                    around_color = color;
+                    const around: Style = .{ .color = color };
                     const inner: Style = try .of(gradient, &around, &reader.sheet, reader.view);
                     style = try .of(tag, &inner, &reader.sheet, reader.view);
                 }

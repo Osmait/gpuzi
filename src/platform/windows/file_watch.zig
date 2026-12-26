@@ -22,7 +22,6 @@ extern "kernel32" fn WaitForMultipleObjects(
     i32,
     u32,
 ) callconv(.winapi) u32;
-extern "kernel32" fn SetEvent(win32.Handle) callconv(.winapi) i32;
 
 const path_max = 1_024;
 /// How long a file does not change once it is whole.
@@ -76,7 +75,7 @@ pub const FileWatch = struct {
 
     /// After closing the channel.
     pub fn deinit(watch: *FileWatch) void {
-        _ = SetEvent(watch.bell);
+        _ = win32.SetEvent(watch.bell);
         watch.thread.join();
         _ = win32.CloseHandle(watch.bell);
         watch.* = undefined;

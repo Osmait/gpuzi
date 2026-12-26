@@ -40,6 +40,8 @@ pub const Offscreen = struct {
         smoothing: stdx.Smoothing = .gray,
         /// Turns the numbers of Display P3 into those of sRGB, for a desktop that takes no others.
         narrows: bool = false,
+        /// Without it, `duration_ns` is always null.
+        times_frames: bool = false,
         /// As in a window.
         maker: ?*PipelineMaker = null,
     };
@@ -65,6 +67,7 @@ pub const Offscreen = struct {
             .glyphs = options.glyphs,
             .smoothing = options.smoothing,
             .narrows = options.narrows,
+            .times_frames = options.times_frames,
             .maker = options.maker,
         });
         for (&offscreen.pictures) |*picture| picture.* = try .init(device, size, format);

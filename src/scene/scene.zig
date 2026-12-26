@@ -593,8 +593,8 @@ pub const Scene = struct {
 
     fn current_clip(scene: *const Scene) Clip {
         if (scene.clip_count > 0) return scene.clips[scene.clip_count - 1];
-        const far = std.math.floatMax(f32);
-        return .{ .left = -far, .top = -far, .right = far, .bottom = far };
+        // Not the largest number there is, which would have no end once it is in pixels.
+        return .everywhere;
     }
 
     pub fn add_rectangle(scene: *Scene, rectangle: Rectangle) error{SceneFull}!void {
@@ -1235,6 +1235,13 @@ test "scene: a clip is the intersection of all the ones around it" {
     const outer: Clip = .{ .left = 10, .top = 10, .right = 110, .bottom = 110 };
     try std.testing.expectEqual(outer, scene.items()[1].clip);
     scene.pop_clip();
+    // Without any it still has an end once it is in the pixels of a dense screen.
+    try scene.add_rectangle(square(0, 0, 200));
+    const none = scene.items()[2].clip;
+    try std.testing.expectEqual(Clip.everywhere, none);
+    for ([_]f32{ none.left, none.top, none.right, none.bottom }) |edge| {
+        try std.testing.expect(std.math.isFinite(edge * 16));
+    }
 }
 
 test "scene: a dashed border is a shape apart, and what is inside is not hidden under it" {

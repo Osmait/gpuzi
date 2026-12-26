@@ -38,6 +38,8 @@ pub const Offscreen = struct {
         glyphs: Glyphs.Limits = .{},
         /// Always grays here, as in the rest of the system.
         smoothing: stdx.Smoothing = .gray,
+        /// The system always says it, so here there is nothing to ask for.
+        times_frames: bool = false,
         maker: ?*PipelineMaker = null,
     };
 

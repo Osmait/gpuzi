@@ -57,6 +57,8 @@ pub const Surface = struct {
     index: WindowIndex,
     handle: win32.Window,
     size_min: Size,
+    /// A dialog has the size that it opened with.
+    is_fixed: bool,
     title_bar: stdx.TitleBarBy,
     told: ?Geometry = null,
     is_full_screen: bool = false,
@@ -65,7 +67,10 @@ pub const Surface = struct {
     style_before: isize = 0,
     /// The buttons of the pointer that are held, which keep it for the window.
     held: u8 = 0,
+    /// Of the pointer, as the app was told. While a button is held it stays in.
     is_inside: bool = false,
+    /// The system will say when the pointer goes out, once.
+    is_tracked: bool = false,
     is_away: bool = false,
     /// Of what an input method wrote, whose letters may come in halves.
     written: keys.Letters = .{},
@@ -100,17 +105,19 @@ pub const Surface = struct {
             .index = index,
             .handle = undefined,
             .size_min = options.size_min,
+            .is_fixed = options.parent != null,
             .title_bar = options.title_bar,
         };
         var title: [256]u16 = undefined;
         const scale_120 = scale_of(win32.GetDpiForSystem());
         const extra: u32 = if (options.takes_input) 0 else win32.style.no_input_extra;
-        const outer = surface.outer_of(options.size, scale_120, win32.style.overlapped, extra);
+        const style = if (surface.is_fixed) win32.style.fixed else win32.style.overlapped;
+        const outer = surface.outer_of(options.size, scale_120, style, extra);
         surface.handle = win32.CreateWindowExW(
             extra,
             class_name,
             win32.wide(std.mem.span(options.title), &title),
-            win32.style.overlapped,
+            style,
             anywhere,
             anywhere,
             outer.right - outer.left,
@@ -184,6 +191,9 @@ pub const Surface = struct {
         var rect: win32.Rect = .{};
         _ = win32.GetClientRect(surface.handle, &rect);
         const is_own = surface.title_bar == .app;
+        const is_maximized = win32.IsZoomed(surface.handle) != 0;
+        // Nobody can pull from them.
+        const is_held = is_maximized or surface.is_full_screen or surface.is_fixed;
         return .{
             .size = .{
                 .width = @intCast(@max(0, rect.right)),
@@ -191,10 +201,10 @@ pub const Surface = struct {
             },
             .scale_120 = surface.scale(),
             .state = .{
-                .is_maximized = win32.IsZoomed(surface.handle) != 0,
+                .is_maximized = is_maximized,
                 .is_full_screen = surface.is_full_screen,
                 .has_title_bar = !is_own,
-                .has_own_edges = is_own,
+                .has_own_edges = is_own and !is_held,
                 .is_hidden = win32.IsIconic(surface.handle) != 0 or surface.is_away,
                 .display = surface.owner.display_of(surface.handle),
             },
@@ -303,11 +313,13 @@ pub const Surface = struct {
             .icon => |icon| surface.show_icon(icon),
             .display => |display| surface.move_to(display),
             .minimize => _ = win32.ShowWindow(window, 6),
-            .maximize => |yes| _ = win32.ShowWindow(window, if (yes) 3 else 9),
+            .maximize => |yes| if (!surface.is_fixed) {
+                _ = win32.ShowWindow(window, if (yes) 3 else 9);
+            },
             .full_screen => |yes| surface.take_screen(yes),
             .close => surface.push(.close_requested),
             .move => surface.pull(2),
-            .pull => |edge| surface.pull(place_of(edge)),
+            .pull => |edge| if (!surface.is_fixed) surface.pull(place_of(edge)),
             .show_menu => |at| {
                 // As `pull`: it does not return while the menu is open.
                 const place_said = surface.pixels_of(at);
@@ -524,9 +536,11 @@ pub const Surface = struct {
             },
             message.mouse_move => surface.hear_move(long_),
             message.mouse_leave => {
-                surface.is_inside = false;
+                surface.is_tracked = false;
                 // While a button is held it may be outside, and that is known.
-                if (surface.held == 0) surface.tell(.pointer_left);
+                if (surface.held != 0 or !surface.is_inside) return 0;
+                surface.is_inside = false;
+                surface.tell(.pointer_left);
             },
             message.left_down => surface.hold(.left, long_),
             message.right_down => surface.hold(.right, long_),
@@ -606,11 +620,18 @@ pub const Surface = struct {
 
     fn hear_move(surface: *Surface, long_: isize) void {
         const at = surface.point_of(long_);
+        // Of one that is out the system says at once that it left, and it would say so after
+        // each move while a button is held.
+        if (surface.held == 0) surface.track_leave();
         if (surface.is_inside) return surface.tell(.{ .pointer_moved = at });
         surface.is_inside = true;
-        var wanted: win32.TrackLeave = .{ .window = surface.handle };
-        _ = win32.TrackMouseEvent(&wanted);
         surface.tell(.{ .pointer_entered = at });
+    }
+
+    fn track_leave(surface: *Surface) void {
+        if (surface.is_tracked) return;
+        var wanted: win32.TrackLeave = .{ .window = surface.handle };
+        surface.is_tracked = win32.TrackMouseEvent(&wanted) != 0;
     }
 
     fn hold(surface: *Surface, button: Button, long_: isize) void {
@@ -624,7 +645,10 @@ pub const Surface = struct {
         surface.hear_move(long_);
         surface.tell(.{ .button_released = button });
         surface.held &= ~bit_of(button);
-        if (surface.held == 0) _ = win32.ReleaseCapture();
+        if (surface.held != 0) return;
+        _ = win32.ReleaseCapture();
+        // It may have been let go outside.
+        surface.track_leave();
     }
 
     /// Another window took the pointer, and it does not come back to say that the button went up.
@@ -646,6 +670,7 @@ pub const Surface = struct {
 
     fn limit(surface: *Surface, long_: isize) ?isize {
         const wanted = surface.size_min;
+        if (surface.is_fixed) return null;
         if (wanted.width == 0 and wanted.height == 0) return null;
         const limits: *win32.MinMax = @ptrFromInt(@as(usize, @bitCast(long_)));
         const style: u32 = @truncate(@as(usize, @bitCast(surface.long(long_style))));

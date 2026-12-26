@@ -132,6 +132,7 @@ fn read_text(units: []align(1) const u16, room: []u8) ClipboardAnswer.Result {
 fn copy_text(text: []const u8) Clipboard.WriteError!win32.Handle {
     const count = std.unicode.calcUtf16LeLen(text) catch return error.NotText;
     const copied = win32.GlobalAlloc(movable, (count + 1) * 2) orelse return error.OutOfMemory;
+    errdefer _ = win32.GlobalFree(copied);
     const bytes = win32.GlobalLock(copied) orelse return error.OutOfMemory;
     defer _ = win32.GlobalUnlock(copied);
     const units: [*]u16 = @ptrCast(@alignCast(bytes));
@@ -142,6 +143,7 @@ fn copy_text(text: []const u8) Clipboard.WriteError!win32.Handle {
 
 fn copy_bytes(whole: []const u8) Clipboard.WriteError!win32.Handle {
     const copied = win32.GlobalAlloc(movable, whole.len) orelse return error.OutOfMemory;
+    errdefer _ = win32.GlobalFree(copied);
     const bytes = win32.GlobalLock(copied) orelse return error.OutOfMemory;
     defer _ = win32.GlobalUnlock(copied);
     @memcpy(bytes[0..whole.len], whole);

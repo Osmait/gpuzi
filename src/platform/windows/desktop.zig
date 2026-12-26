@@ -10,6 +10,7 @@ const Books = @import("../desktop.zig").Desktop;
 const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
 const PollList = @import("../poll_list.zig").PollList;
+const SchemeWatch = @import("scheme_watch.zig").SchemeWatch;
 const WindowIndex = stdx.WindowIndex;
 const literal = std.unicode.utf8ToUtf16LeStringLiteral;
 
@@ -21,15 +22,6 @@ extern "shell32" fn ShellExecuteW(
     folder: ?win32.Text,
     show: i32,
 ) callconv(.winapi) isize;
-extern "advapi32" fn RegGetValueW(
-    usize,
-    ?win32.Text,
-    ?win32.Text,
-    flags: u32,
-    ?*u32,
-    *anyopaque,
-    *u32,
-) callconv(.winapi) i32;
 
 const path_units_max = 32 << 10;
 
@@ -38,6 +30,7 @@ pub const WinDesktop = struct {
     /// False with a script, and with a bus that a test brings. Then the books do everything.
     is_own: bool,
     is_scripted: bool,
+    scheme: SchemeWatch = .{},
 
     pub const Options = Books.Options;
 
@@ -52,10 +45,12 @@ pub const WinDesktop = struct {
             .books = try .init(allocator, asked),
             .is_own = is_own,
             .is_scripted = options.is_scripted,
+            .scheme = if (is_own) .start(SchemeWatch.of_person) else .{},
         };
     }
 
     pub fn deinit(desktop: *WinDesktop, allocator: std.mem.Allocator) void {
+        desktop.scheme.deinit();
         desktop.books.deinit(allocator);
         desktop.* = undefined;
     }
@@ -181,11 +176,7 @@ pub const WinDesktop = struct {
 
     /// A change of what the person prefers wakes every window up, so it is read again here.
     pub fn prepare_wait(desktop: *WinDesktop, list: *PollList) void {
-        if (desktop.is_own) {
-            if (reads_light()) |is_light| {
-                desktop.books.scheme.hear(if (is_light) .light else .dark);
-            }
-        }
+        if (desktop.scheme.news()) |scheme| desktop.books.scheme.hear(scheme);
         desktop.books.prepare_wait(list);
     }
 
@@ -209,20 +200,6 @@ pub const WinDesktop = struct {
         return desktop.books.is_choosing(window);
     }
 };
-
-/// Null before Windows 10, which has no such thing.
-fn reads_light() ?bool {
-    const of_person: usize = 0x80000001;
-    // HKEY_CURRENT_USER is a number whose sign goes up to the last bit.
-    const root = of_person | 0xffffffff00000000;
-    const only_number = 0x10;
-    var said: u32 = 0;
-    var size: u32 = @sizeOf(u32);
-    const place = literal("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    const name = literal("AppsUseLightTheme");
-    if (RegGetValueW(root, place, name, only_number, null, &said, &size) != 0) return null;
-    return said != 0;
-}
 
 fn open(parent: []const u8, what: []const u8, arguments: ?[]const u8) void {
     var room: [path_units_max]u16 = undefined;

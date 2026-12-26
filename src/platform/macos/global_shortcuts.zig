@@ -75,14 +75,37 @@ pub const Place = struct {
         return @as(u32, @intFromBool(held.super)) << 8 | @as(u32, @intFromBool(held.shift)) << 9 |
             @as(u32, @intFromBool(held.alt)) << 11 | @as(u32, @intFromBool(held.ctrl)) << 12;
     }
+
+    /// Whether this is what the list of the system says of the same key. For the ones that a small
+    /// keyboard only has with the key `fn`, the system says that it is held too.
+    fn is_held_as(place: Place, said: u32) bool {
+        const rest = if (is_with_fn(place.code)) said & ~held_fn else said;
+        return rest == place.bits();
+    }
 };
+
+/// `kEventKeyModifierFnMask`.
+const held_fn: u32 = 0x20000;
+
+/// F1 to F20, the arrows, and the ones that go to the start, to the end, and by pages.
+fn is_with_fn(code: u16) bool {
+    return switch (code) {
+        // F5, F6, F7, F3, F8, F9, F11, F13, F16, F14, F10, F12 and F15.
+        96, 97, 98, 99, 100, 101, 103, 105, 106, 107, 109, 111, 113 => true,
+        // Help, home, page up, the delete that goes forward, F4, end, F2, page down, F1, arrows.
+        114...126 => true,
+        // F17, F18, F19 and F20.
+        64, 79, 80, 90 => true,
+        else => false,
+    };
+}
 
 /// What the system is asked for. A test puts its own, so that no key is taken.
 pub const Calls = struct {
     /// Null when nobody can write it with this keyboard.
     find: *const fn (stdx.Stroke) ?Place = &find_place,
     /// Null when somebody else has it.
-    take: *const fn (Place, number: u32) ?Taken = &take_keys,
+    take: *const fn (Place, number: u32, of_system: ?cf.Ref) ?Taken = &take_keys,
     let_go: *const fn (Taken) void = &let_keys_go,
     listen: *const fn (hearer: Id) ?Listening = &listen_to_keys,
     stop: *const fn (Listening) void = &stop_listening,
@@ -126,8 +149,11 @@ pub const MacGlobalShortcuts = struct {
         shortcuts.round +%= 1;
         if (books.count == 0) return;
         if (!shortcuts.listen()) return books.answer_all(.missing);
+        // Asked once for all of them.
+        const of_system = list_of_system();
+        defer if (of_system) |list| cf.CFRelease(list);
         for (books.asked(), shortcuts.taken[0..books.count], 0..) |one, *slot, index| {
-            slot.* = shortcuts.take_one(one.stroke, shortcuts.number_of(index));
+            slot.* = shortcuts.take_one(one.stroke, shortcuts.number_of(index), of_system);
             if (slot.* == null) {
                 books.answer(index, .refused, "");
                 continue;
@@ -141,10 +167,15 @@ pub const MacGlobalShortcuts = struct {
         return @as(u32, shortcuts.round) << 8 | @as(u32, @intCast(index));
     }
 
-    fn take_one(shortcuts: *const MacGlobalShortcuts, stroke: stdx.Stroke, number: u32) ?Taken {
+    fn take_one(
+        shortcuts: *const MacGlobalShortcuts,
+        stroke: stdx.Stroke,
+        number: u32,
+        of_system: ?cf.Ref,
+    ) ?Taken {
         if (!leaves_writing(stroke)) return null;
         const place = shortcuts.calls.find(stroke) orelse return null;
-        return shortcuts.calls.take(place, number);
+        return shortcuts.calls.take(place, number, of_system);
     }
 
     fn listen(shortcuts: *MacGlobalShortcuts) bool {
@@ -235,9 +266,9 @@ fn stroke_at(code: u16, held: stdx.Modifiers) ?stdx.Stroke {
     return keys.stroke_of(code, own, shifted, held);
 }
 
-fn take_keys(place: Place, number: u32) ?Taken {
+fn take_keys(place: Place, number: u32, of_system: ?cf.Ref) ?Taken {
     // The system says yes to one of its own, and goes on hearing it alone.
-    if (is_of_system(place)) return null;
+    if (of_system) |list| if (is_in(list, place)) return null;
     var taken: ?Taken = null;
     const id: KeyId = .{ .signature = signature, .number = number };
     const target = GetEventDispatcherTarget();
@@ -245,12 +276,13 @@ fn take_keys(place: Place, number: u32) ?Taken {
     return if (failure == 0) taken else null;
 }
 
-/// Whether the person has these keys for something of the system, such as looking for files.
-fn is_of_system(place: Place) bool {
+/// The keys that the person has for things of the system, such as looking for files.
+fn list_of_system() ?cf.Ref {
     var all: ?cf.Ref = null;
-    if (CopySymbolicHotKeys(&all) != 0) return false;
-    const list = all orelse return false;
-    defer cf.CFRelease(list);
+    return if (CopySymbolicHotKeys(&all) == 0) all else null;
+}
+
+pub fn is_in(list: cf.Ref, place: Place) bool {
     // They are the same objects for the system, and this way there is one way to ask.
     const each: Id = @ptrCast(@constCast(list));
     for (0..send(usize, each, "count", .{})) |index| {
@@ -262,7 +294,7 @@ fn is_of_system(place: Place) bool {
         const held = send(Id, one, "objectForKey:", .{
             objc.string("kHISymbolicHotKeyModifiers"),
         });
-        if (send(c_uint, held, "unsignedIntValue", .{}) == place.bits()) return true;
+        if (place.is_held_as(send(c_uint, held, "unsignedIntValue", .{}))) return true;
     }
     return false;
 }

@@ -99,6 +99,8 @@ pub const Renderer = struct {
         smoothing: stdx.Smoothing = .gray,
         /// Turns the numbers of Display P3 into those of sRGB, for who cannot show them.
         narrows: bool = false,
+        /// Whether somebody asks `duration_ns`. Without it nothing is asked of the driver.
+        times_frames: bool = false,
         /// With one, `init` does not wait for the pipeline. It must not move.
         maker: ?*PipelineMaker = null,
     };
@@ -138,7 +140,7 @@ pub const Renderer = struct {
             .flags = .{ .reset_command_buffer = true },
             .queue_family_index = device.family,
         }, null);
-        if (device.timestamp_period_ns != null) {
+        if (options.times_frames and device.timestamp_period_ns != null) {
             renderer.queries = try handle.createQueryPool(&.{
                 .query_type = .timestamp,
                 .query_count = timestamps_per_frame * frames_in_flight,
@@ -465,7 +467,8 @@ pub const Renderer = struct {
 
     /// How long the GPU took to draw the last frame of a slot that finished.
     pub fn duration_ns(renderer: *const Renderer, slot: u32) !?u64 {
-        const period = renderer.device.timestamp_period_ns orelse return null;
+        if (renderer.queries == .null) return null;
+        const period = renderer.device.timestamp_period_ns.?;
         var ticks: [timestamps_per_frame]u64 = undefined;
         const result = try renderer.device.handle.getQueryPoolResults(
             renderer.queries,

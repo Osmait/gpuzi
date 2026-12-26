@@ -71,8 +71,7 @@ pub fn send(socket: Socket, bytes: []const u8, patience: Patience) ?usize {
     while (true) {
         const size = std.c.send(socket, bytes.ptr, bytes.len, std.c.MSG.NOSIGNAL | now);
         if (size >= 0) return @intCast(size);
-        if (patience == .give_up) return null;
-        if (!can_try_again(std.c.errno(size), socket, .write)) return null;
+        if (!can_try_again(std.c.errno(size), socket, .write, patience)) return null;
     }
 }
 
@@ -83,11 +82,8 @@ pub fn receive(socket: Socket, room: []u8, patience: Patience) Received {
         if (size > 0) return .{ .size = @intCast(size) };
         if (size == 0) return .finished;
         const failure = std.c.errno(size);
-        if (patience == .wait) {
-            if (can_try_again(failure, socket, .read)) continue;
-            return .broken;
-        }
-        return if (failure == .AGAIN or failure == .INTR) .nothing else .broken;
+        if (can_try_again(failure, socket, .read, patience)) continue;
+        return if (patience == .give_up and failure == .AGAIN) .nothing else .broken;
     }
 }
 
@@ -248,9 +244,15 @@ fn receive_once(socket: std.c.fd_t, room: []u8, files: *FilesCame) isize {
 /// the other side is behind.
 ///
 /// A Mac waits in `send` also when it is told not to, so there they never wait by themselves.
-fn can_try_again(failure: std.c.E, socket: std.c.fd_t, way: enum { read, write }) bool {
+fn can_try_again(
+    failure: std.c.E,
+    socket: std.c.fd_t,
+    way: enum { read, write },
+    patience: Patience,
+) bool {
+    // A signal came in the middle, and says nothing about the other side.
     if (failure == .INTR) return true;
-    if (!is_macos or failure != .AGAIN) return false;
+    if (!is_macos or failure != .AGAIN or patience == .give_up) return false;
     var waited = [_]std.c.pollfd{.{
         .fd = socket,
         .events = if (way == .read) std.c.POLL.IN else std.c.POLL.OUT,
@@ -363,4 +365,16 @@ pub fn forget(path: []const u8) void {
 pub fn accept_at(door: Socket) ?Socket {
     const socket = std.c.accept(door, null, null);
     return if (socket < 0) null else socket;
+}
+
+test "sockets: a signal in the middle is no failure, also for who does not wait" {
+    if (comptime builtin.os.tag == .windows) return;
+    const unused: Socket = -1;
+    for (std.enums.values(Patience)) |patience| {
+        try std.testing.expect(can_try_again(.INTR, unused, .write, patience));
+        try std.testing.expect(can_try_again(.INTR, unused, .read, patience));
+        try std.testing.expect(!can_try_again(.PIPE, unused, .write, patience));
+    }
+    try std.testing.expect(!can_try_again(.AGAIN, unused, .write, .give_up));
+    try std.testing.expect(!can_try_again(.AGAIN, unused, .read, .give_up));
 }

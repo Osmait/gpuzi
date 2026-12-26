@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const cf = @import("core_foundation.zig");
 const Calls = @import("global_shortcuts.zig").Calls;
 const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
@@ -13,6 +14,7 @@ const Place = @import("global_shortcuts.zig").Place;
 const Taken = @import("global_shortcuts.zig").Taken;
 const objc = stdx.objc;
 const send = objc.send;
+const is_in = @import("global_shortcuts.zig").is_in;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 const expect_text = std.testing.expectEqualStrings;
@@ -42,7 +44,7 @@ const Keyboard = struct {
         return .{ .code = @intCast(number + moved), .held = stroke.modifiers };
     }
 
-    fn take(place: Place, number: u32) ?Taken {
+    fn take(place: Place, number: u32, _: ?cf.Ref) ?Taken {
         if (elsewhere == place.code) return null;
         for (keys[0..count]) |key| stdx.assert(!key.is_held or key.code != place.code);
         keys[count] = .{ .code = place.code, .number = number };
@@ -232,4 +234,44 @@ test "mac global shortcuts: with another layout they are where the letters are n
     Keyboard.elsewhere = null;
     send(void, case.desktop.shortcuts.hearer, "layoutChanged:", .{@as(Id, null)});
     try case.expect_news(.ready, .show, "⌃⌥N");
+}
+
+test "global shortcuts: one of the system is known by its keys, with the key fn or without it" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const fn_bit = 0x20000;
+    const ctrl = 1 << 12;
+    const super = 1 << 8;
+    const up = 126;
+    const f5 = 96;
+    const list = send(Id, objc.class("NSMutableArray"), "array", .{});
+    const Said = struct { code: c_uint, held: c_uint, is_on: bool = true };
+    for ([_]Said{
+        .{ .code = up, .held = ctrl | fn_bit },
+        .{ .code = f5, .held = super },
+        // A letter with the key `fn` is another shortcut than the letter alone.
+        .{ .code = 0, .held = super | fn_bit },
+        .{ .code = 1, .held = super, .is_on = false },
+        .{ .code = 2, .held = super },
+    }) |said| {
+        const number = objc.class("NSNumber");
+        const one = send(Id, objc.class("NSMutableDictionary"), "dictionary", .{});
+        const is_on = objc.bool_of(said.is_on);
+        inline for (.{
+            .{ "kHISymbolicHotKeyEnabled", send(Id, number, "numberWithBool:", .{is_on}) },
+            .{ "kHISymbolicHotKeyCode", send(Id, number, "numberWithUnsignedInt:", .{said.code}) },
+            .{
+                "kHISymbolicHotKeyModifiers",
+                send(Id, number, "numberWithUnsignedInt:", .{said.held}),
+            },
+        }) |pair| send(void, one, "setObject:forKey:", .{ pair[1], objc.string(pair[0]) });
+        send(void, list, "addObject:", .{one});
+    }
+    const all: cf.Ref = @ptrCast(list.?);
+    try expect(is_in(all, .{ .code = up, .held = .{ .ctrl = true } }));
+    try expect(!is_in(all, .{ .code = up, .held = .{ .super = true } }));
+    try expect(is_in(all, .{ .code = f5, .held = .{ .super = true } }));
+    try expect(!is_in(all, .{ .code = 0, .held = .{ .super = true } }));
+    try expect(!is_in(all, .{ .code = 1, .held = .{ .super = true } }));
+    try expect(is_in(all, .{ .code = 2, .held = .{ .super = true } }));
 }

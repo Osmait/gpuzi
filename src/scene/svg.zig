@@ -42,7 +42,7 @@ pub fn is_likely(bytes: []const u8) bool {
 }
 
 fn pixel_of(bytes: []const u8) ![4]u8 {
-    var words_room: [256]u32 = undefined;
+    var words_room: [512]u32 = undefined;
     var words: Words = .{ .all = &words_room };
     _ = try read(bytes, &words);
     var room: [room_size(1)]u32 = undefined;
@@ -99,6 +99,35 @@ test "svg: the color of a stop is the one around its gradient, not around what u
                 "<linearGradient id='b'>" ++ stop ++ shape,
         },
     }) |case| try std.testing.expectEqual(case.wanted, try pixel_of(case.bytes));
+}
+
+test "svg: what is hidden cuts nothing, and what is seen inside of it does" {
+    const start = "<clipPath id='a'>";
+    const end = "</clipPath><path clip-path='url(#a)' d='M0 0h1v1H0z'/>";
+    const box = "<path d='M0 0h1v1H0z'/>";
+    try expect_alpha(255, start ++ box ++ end);
+    try expect_alpha(0, start ++ "<path visibility='hidden' d='M0 0h1v1H0z'/>" ++ end);
+    try expect_alpha(128, start ++ "<path visibility='hidden' d='M0 0h1v1H0z'/>" ++
+        "<path d='M0 0h.5v1H0z'/>" ++ end);
+    try expect_alpha(255, "<clipPath id='a' visibility='hidden'>" ++
+        "<path visibility='visible' d='M0 0h1v1H0z'/>" ++ end);
+}
+
+test "svg: the color around a gradient is looked for once, however many stops ask for it" {
+    const allocator = std.testing.allocator;
+    var file: std.ArrayList(u8) = .empty;
+    defer file.deinit(allocator);
+    const Piece = struct { []const u8, u32 };
+    for ([_]Piece{
+        .{ "<svg width='1' height='1' color='red'><defs>", 1 },
+        .{ "<g></g>", 2_000 },
+        .{ "<linearGradient id='a'>", 1 },
+        .{ "<stop stop-color='currentColor'/>", 200 },
+        .{ "</linearGradient></defs><path fill='url(#a)' d='M0 0h1v1H0z'/></svg>", 1 },
+    }) |piece| {
+        for (0..piece[1]) |_| try file.appendSlice(allocator, piece[0]);
+    }
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel_of(file.items));
 }
 
 test {

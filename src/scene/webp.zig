@@ -260,22 +260,18 @@ fn read_alpha(data: []const u8, size: Size, room: *Room) Error![]u8 {
     const width = size.width;
     const way = data[0] >> 2 & 3;
     if (way == 0) return plane;
-    for (plane, 0..) |*value, at| {
-        const x = at % width;
-        const left: u8 = if (x > 0) plane[at - 1] else 0;
-        const above: u8 = if (at >= width) plane[at - width] else 0;
-        const said = if (at == 0)
-            0
-        else if (at < width)
-            left
-        else if (x == 0)
-            above
-        else switch (way) {
-            1 => left,
-            2 => above,
-            else => followed(left, above, plane[at - width - 1]),
+    // The first row only has what is on its left, and the first of each row what is above it.
+    for (1..width) |x| plane[x] +%= plane[x - 1];
+    var start: usize = width;
+    while (start < plane.len) : (start += width) {
+        const above = plane[start - width ..][0..width];
+        const row = plane[start..][0..width];
+        row[0] +%= above[0];
+        for (row[1..], above[1..], 1..) |*value, over, x| value.* +%= switch (way) {
+            1 => row[x - 1],
+            2 => over,
+            else => followed(row[x - 1], over, above[x - 1]),
         };
-        value.* +%= said;
     }
     return plane;
 }

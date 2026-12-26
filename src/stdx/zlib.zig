@@ -30,7 +30,12 @@ pub fn inflate_into(
     var input: std.Io.Reader = .fixed(compressed);
     var decompress: flate.Decompress = .init(&input, .zlib, window[0..window_size]);
     const size = decompress.reader.readSliceShort(out) catch return error.Damaged;
-    if (size == out.len) return error.NoRoom;
+    if (size == out.len) {
+        // One that is exactly as large as the room has its end now.
+        var extra: [1]u8 = undefined;
+        const more = decompress.reader.readSliceShort(&extra) catch return error.Damaged;
+        if (more > 0) return error.NoRoom;
+    }
     return out[0..size];
 }
 
@@ -97,4 +102,10 @@ test "zlib: what is deflated inflates to the same, or to as much of it as is ask
     // And one without its end was cut.
     const cut = compressed[0 .. compressed.len - 1];
     try std.testing.expectError(error.Damaged, inflate(cut, window, &out));
+    // The same for one that does not say how large it is, with exactly the room that it needs.
+    try std.testing.expectEqualStrings(bytes, try inflate_into(compressed, window, &out));
+    try std.testing.expectError(error.Damaged, inflate_into(cut, window, &out));
+    try std.testing.expectEqualStrings(bytes, try inflate_into(compressed, window, &longer));
+    const less = out[0 .. out.len - 1];
+    try std.testing.expectError(error.NoRoom, inflate_into(compressed, window, less));
 }

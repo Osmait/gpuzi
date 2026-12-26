@@ -177,6 +177,9 @@ const Drawing = struct {
     }
 };
 
+/// Whether whoever draws without a window wants to know how long it took.
+pub var times_offscreen = true;
+
 /// An image drawn without a window.
 fn draw_offscreen(allocator: std.mem.Allocator) anyerror!void {
     var content: scene.Scene = try .init(allocator, 4);
@@ -188,6 +191,7 @@ fn draw_offscreen(allocator: std.mem.Allocator) anyerror!void {
         .size = .{ .width = 8, .height = 8 },
         .primitives_max = 4,
         .glyphs = glyph_limits,
+        .times_frames = times_offscreen,
     });
     defer offscreen.deinit(allocator);
     const slot = offscreen.start();
@@ -195,7 +199,8 @@ fn draw_offscreen(allocator: std.mem.Allocator) anyerror!void {
     try add_glyph(&offscreen.glyphs, &content, .letter, 1);
     try offscreen.submit(slot, white, content.items());
     _ = try offscreen.wait(slot);
-    _ = try offscreen.duration_ns(slot);
+    const duration_ns = try offscreen.duration_ns(slot);
+    if (!times_offscreen and duration_ns != null) return error.NobodyAskedForTheTime;
 }
 
 var descriptors_before: u32 = 0;
@@ -314,6 +319,17 @@ test "faults: an app goes on after a swapchain or a pipeline that could not be c
 
 test "faults: every call of an image without a window may fail" {
     try fail_each_call(&draw_offscreen, 30);
+}
+
+test "faults: the driver is not asked how long a frame took when nobody wants to know" {
+    defer times_offscreen = true;
+    for ([_]bool{ true, false }) |is_wanted| {
+        times_offscreen = is_wanted;
+        start_again();
+        try draw_offscreen(std.testing.allocator);
+        try expect_clean();
+        try std.testing.expectEqual(@intFromBool(is_wanted), fake_driver.driver.query_pools_count);
+    }
 }
 
 /// A window with a popup as tall as the largest image.

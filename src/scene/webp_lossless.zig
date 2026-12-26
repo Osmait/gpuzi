@@ -300,6 +300,9 @@ fn read_pixels(
     squares: *const Squares,
 ) Error!void {
     assert(pixels.len == @as(usize, size.width) * size.height);
+    // The codes are only of this picture, and one may bring four small ones with it.
+    const used = room.used;
+    defer room.used = used;
     var cache_store: [1 << cache_shift_max]u32 = @splat(0);
     const cache_size = if (cache_shift == 0) 0 else @as(usize, 1) << cache_shift;
     const cache = cache_store[0..cache_size];
@@ -529,15 +532,25 @@ const Transform = struct {
 
     fn undo_color(transform: *const Transform, pixels: []u32) void {
         const width = transform.width;
-        for (pixels, 0..) |*pixel, at| {
-            const x = at % width;
-            const y = at / width;
-            const place = (y >> transform.shift) * transform.columns + (x >> transform.shift);
-            const said = transform.data[place];
-            const green = pixel.* >> 8;
-            const red = (pixel.* >> 16) +% share(said, green);
-            const blue = pixel.* +% share(said >> 8, green) +% share(said >> 16, red);
-            pixel.* = (pixel.* & 0xff00_ff00) | (red & 0xff) << 16 | (blue & 0xff);
+        var start: usize = 0;
+        var y: u32 = 0;
+        while (start < pixels.len) : (start += width) {
+            const row = pixels[start..][0..width];
+            const squares = transform.data[(y >> transform.shift) * transform.columns ..];
+            var x: u32 = 0;
+            while (x < width) {
+                const square = x >> transform.shift;
+                const end = @min(width, (square + 1) << transform.shift);
+                const said = squares[square];
+                for (row[x..end]) |*pixel| {
+                    const green = pixel.* >> 8;
+                    const red = (pixel.* >> 16) +% share(said, green);
+                    const blue = pixel.* +% share(said >> 8, green) +% share(said >> 16, red);
+                    pixel.* = (pixel.* & 0xff00_ff00) | (red & 0xff) << 16 | (blue & 0xff);
+                }
+                x = end;
+            }
+            y += 1;
         }
     }
 
@@ -632,4 +645,19 @@ fn each_of(a: u32, b: u32, c: u32, comptime is_half: bool) u32 {
     const high: @Vector(4, i32) = @splat(255);
     const bytes: @Vector(4, u8) = @intCast(@min(high, @max(low, sum)));
     return @bitCast(bytes);
+}
+
+test "webp: the codes of a small picture leave their room to the one that uses it" {
+    var bytes: [4_096]u8 align(room_alignment) = undefined;
+    var room: Room = .{ .bytes = &bytes, .used = 24 };
+    // Five codes of one letter, which take no bits in the picture.
+    var bits: Bits = .{ .bytes = &.{ 0x11, 0x11, 0x11, 0, 0, 0, 0, 0 } };
+    var pixels: [6]u32 = undefined;
+    const size: Size = .{ .width = 3, .height = 2 };
+    try read_pixels(&bits, size, &pixels, &room, 0, &.{});
+    try std.testing.expectEqual(24, room.used);
+    // Also when they are wrong.
+    var short: Bits = .{ .bytes = &.{} };
+    try std.testing.expectError(error.Damaged, read_pixels(&short, size, &pixels, &room, 0, &.{}));
+    try std.testing.expectEqual(24, room.used);
 }

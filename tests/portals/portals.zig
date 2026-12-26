@@ -505,6 +505,10 @@ fn secrets(gpa: std.mem.Allocator) !void {
     // The session is open. The item of another account goes when the new one is there.
     try case.click(.keep_secret);
     try case.expect_call(search);
+    // Nobody is asked now, whoever says that the last question ended.
+    desk.end_prompt(prompt, true);
+    try case.hear();
+    try std.testing.expectEqual(1, case.stage.state().secret_count);
     desk.find_items("7", "");
     try case.hear();
     desk.unlock("");

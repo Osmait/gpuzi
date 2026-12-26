@@ -224,6 +224,7 @@ pub fn main(init: std.process.Init) !void {
     var offscreen: gpu.Offscreen = try .init(arena, &device, .{
         .size = size,
         .primitives_max = glyphs_count,
+        .times_frames = true,
     });
     defer offscreen.deinit(arena);
     for (std.enums.values(Load)) |load| try measure_drawing(arena, &offscreen, load);

@@ -145,6 +145,8 @@ pub const Driver = struct {
     present_count: u32 = 0,
     /// The same: how many different images got something from a buffer.
     copied_count: u32 = 0,
+    /// Of any time that it was asked for.
+    query_pools_count: u32 = 0,
 
     fn may_fail(name: []const u8) vk.Result {
         if (fails(name)) return .error_out_of_host_memory;
@@ -445,6 +447,7 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 if (is_first and driver.first_memory_is_full) return .error_out_of_device_memory;
             }
             out.* = Driver.create(Handle, owner_number(owner));
+            if (Handle == vk.QueryPool) driver.query_pools_count += 1;
             if (Handle == vk.SurfaceKHR) {
                 const has_number = @hasField(@TypeOf(info.*), "window");
                 const surface = &driver.surfaces[to_number(out.*)];

@@ -183,8 +183,11 @@ pub const Window = struct {
     /// Null when there is nothing to do yet. Otherwise `finish` must follow.
     pub fn start(window: *Window) Renderer.Error!?Started {
         if (window.schedule.window.is_empty()) return null;
-        try window.need_open();
-        if (!window.schedule.lost) _ = try window.check();
+        // A lost one is opened again below, or given up.
+        if (!window.schedule.lost) {
+            try window.need_open();
+            _ = try window.check();
+        }
         for (0..steps_max) |_| switch (window.schedule.next()) {
             .wait => return null,
             .recover => try window.recover(),

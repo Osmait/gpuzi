@@ -308,3 +308,84 @@ test "windows window: an icon of any size is shown, and a wrong one changes noth
         try expect_equal(shown, fixture.say(get_icon, 1, 0));
     }
 }
+
+/// Where a message says that the pointer is.
+fn spot(x: i16, y: i16) isize {
+    const low: u16 = @bitCast(x);
+    const high: u16 = @bitCast(y);
+    return @as(i32, @bitCast(@as(u32, high) << 16 | low));
+}
+
+test "windows window: one that is dragged out of it leaves once, when the button goes up" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const surface = &fixture.window.surfaces[0].?;
+    const Counts = struct { entered: u32 = 0, moved: u32 = 0, left: u32 = 0 };
+    const heard = struct {
+        fn heard(asked: *Fixture) Counts {
+            var counts: Counts = .{};
+            while (asked.queue.pop()) |entry| {
+                if (entry.event != .input) continue;
+                switch (entry.event.input) {
+                    .pointer_entered => counts.entered += 1,
+                    .pointer_moved => counts.moved += 1,
+                    .pointer_left => counts.left += 1,
+                    else => {},
+                }
+            }
+            return counts;
+        }
+    }.heard;
+    _ = fixture.say(message.mouse_move, 0, spot(20, 20));
+    _ = fixture.say(message.left_down, 1, spot(20, 20));
+    try expect_equal(1, heard(&fixture).entered);
+    // As the system does while a button is held out of the window.
+    for (0..3) |step| {
+        _ = fixture.say(message.mouse_leave, 0, 0);
+        _ = fixture.say(message.mouse_move, 1, spot(-50, @intCast(step)));
+        try expect(!surface.is_tracked);
+    }
+    // The queue keeps the last one of the moves.
+    try expect_equal(Counts{ .moved = 1 }, heard(&fixture));
+    _ = fixture.say(message.left_up, 0, spot(-50, 3));
+    _ = fixture.say(message.mouse_leave, 0, 0);
+    _ = fixture.say(message.mouse_leave, 0, 0);
+    const after = heard(&fixture);
+    try expect_equal(0, after.entered);
+    try expect_equal(1, after.left);
+}
+
+test "windows window: nobody pulls from the edges of one with a fixed size, or that fills all" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const size: @import("../event.zig").Size = .{ .width = 300, .height = 200 };
+    try fixture.window.open(.of(1), .{
+        .title = "a dialog",
+        .app_id = "gpuzi.test",
+        .size = size,
+        .title_bar = .app,
+        .dialog = true,
+    });
+    try fixture.window.open(.of(2), .{
+        .title = "another",
+        .app_id = "gpuzi.test",
+        .size = size,
+        .title_bar = .app,
+    });
+    const dialog = &fixture.window.surfaces[1].?;
+    const other = &fixture.window.surfaces[2].?;
+    const edges_and_maximize = 0x00050000;
+    try expect_equal(0, win32.GetWindowLongPtrW(dialog.handle, -16) & edges_and_maximize);
+    try expect(win32.GetWindowLongPtrW(other.handle, -16) & edges_and_maximize != 0);
+    try expect(!dialog.geometry().state.has_own_edges);
+    try expect(other.geometry().state.has_own_edges);
+    dialog.control(.{ .maximize = true });
+    other.control(.{ .maximize = true });
+    try expect(!dialog.geometry().state.is_maximized);
+    try expect(other.geometry().state.is_maximized);
+    try expect(!other.geometry().state.has_own_edges);
+    other.control(.{ .maximize = false });
+    try expect(other.geometry().state.has_own_edges);
+}

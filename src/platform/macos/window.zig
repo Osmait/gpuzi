@@ -158,6 +158,8 @@ pub const MacWindow = struct {
 
     pub fn close_window(window: *MacWindow, which: WindowIndex) void {
         assert(which != .main);
+        const pool: objc.Pool = .start();
+        defer pool.end();
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
     }

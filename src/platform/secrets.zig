@@ -270,6 +270,7 @@ pub const Secrets = struct {
         secrets.answer = answer;
         secrets.state = .answered;
         secrets.serial = null;
+        secrets.asking.size = 0;
     }
 
     /// The app heard it.
@@ -307,8 +308,11 @@ pub const Secrets = struct {
             }
         } else {
             if (!message.is_signal(prompt, "Completed")) return false;
+            if (secrets.asking.size == 0) return false;
             if (!std.mem.eql(u8, head.path, secrets.asking.slice())) return false;
             if (!secrets.owner.said(head)) return true;
+            // It says so once. The next question may have the same path.
+            secrets.asking.size = 0;
         }
         secrets.advance(bus, message) catch secrets.end(.failed);
         return true;

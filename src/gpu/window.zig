@@ -255,6 +255,7 @@ pub const Window = struct {
             .smoothing = window.options.smoothing,
             .narrows = window.options.colors == .display_p3 and
                 window.format.color_space == .srgb_nonlinear_khr,
+            .times_frames = window.options.times_frames,
             .maker = &device.maker,
         });
         for (&window.acquired) |*semaphore| {

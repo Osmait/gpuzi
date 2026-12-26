@@ -138,6 +138,8 @@ pub const message = struct {
 
 pub const style = struct {
     pub const overlapped: u32 = 0x00cf0000;
+    /// The same without an edge to pull from, nor the buttons that change its size.
+    pub const fixed: u32 = 0x00c80000;
     pub const popup: u32 = 0x80000000;
     pub const no_input_extra: u32 = 0x00000020 | 0x00080000;
 };
@@ -277,6 +279,8 @@ pub extern "kernel32" fn CloseHandle(Handle) callconv(.winapi) i32;
 pub extern "kernel32" fn GetFileTime(Handle, ?*u64, ?*u64, ?*u64) callconv(.winapi) i32;
 pub extern "kernel32" fn VirtualAlloc(?*anyopaque, usize, u32, u32) callconv(.winapi) ?*anyopaque;
 
+pub extern "kernel32" fn SetEvent(Handle) callconv(.winapi) i32;
+pub extern "kernel32" fn WaitForSingleObject(Handle, ms: u32) callconv(.winapi) u32;
 pub extern "kernel32" fn CreateEventW(?*anyopaque, i32, i32, ?Text) callconv(.winapi) Handle;
 pub extern "kernel32" fn CreateWaitableTimerExW(
     ?*anyopaque,
