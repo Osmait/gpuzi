@@ -2015,7 +2015,7 @@
         .find = "if (broke_words != breaks_words) texts.measure_again(slot) else texts.add_up_widths(slot);",
         .replace = "_ = broke_words;\n        texts.add_up_widths(slot);",
         .system = "sections",
-        .failure = "error: PaintsAnotherCount",
+        .failure = "error: AnswersSomethingElse",
     },
     .{
         .name = "element_brought_only_when_it_has_rows",
@@ -2906,7 +2906,7 @@
         .find = "if (section.measured.limit == limit) return",
         .replace = "if (section.measured.limit > 0) return",
         .system = "sections",
-        .failure = "error: PaintsAnotherCount",
+        .failure = "error: AnswersSomethingElse",
     },
     .{
         .name = "stop_after_the_line_of_a_letter",

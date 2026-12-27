@@ -263,7 +263,7 @@
             .id = "F1",
             .verification = .{ .automatic = .{
                 "test.plan.plan: an error that was fixed names what would notice it",
-                "test.plan.plan: a commit that names an issue says how it was fixed",
+                "test.plan.plan: a commit that fixes an issue has its entry",
             } },
         },
         .{
