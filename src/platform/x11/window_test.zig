@@ -65,13 +65,25 @@ pub const Fixture = struct {
 
     /// The mouse did something over the window, at this pixel of it and of the screen.
     pub fn point(fixture: *Fixture, kind: u16, button: u32, x: u32, y: u32) !void {
+        try fixture.point_in(fixture.id(), kind, button, x, y);
+    }
+
+    /// The same over any window.
+    pub fn point_in(
+        fixture: *Fixture,
+        window: u32,
+        kind: u16,
+        button: u32,
+        x: u32,
+        y: u32,
+    ) !void {
         var event: [80]u8 align(4) = @splat(0);
         event[0] = long;
         event[1] = pretended.first_major;
         event[4..8].* = @bitCast(@as(u32, (event.len - 32) / 4));
         event[8..10].* = @bitCast(kind);
         for ([_]struct { u8, u32 }{
-            .{ 12, 100 },     .{ 16, button },  .{ 24, fixture.id() }, .{ 32, x << 16 },
+            .{ 12, 100 },     .{ 16, button },  .{ 24, window },  .{ 32, x << 16 },
             .{ 36, y << 16 }, .{ 40, x << 16 }, .{ 44, y << 16 },
         }) |each| event[each[0]..][0..4].* = @bitCast(each[1]);
         pretended.say(&event);

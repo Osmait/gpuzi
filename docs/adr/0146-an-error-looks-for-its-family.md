@@ -7,8 +7,8 @@ Closes: nothing.
 ## Decision
 
 **A fixed error says which general check looks for others like it.** Its entry in `tests/bugs.zon` has
-`.general`, with the name of a check that is not a unit test, or the reason why there can be none. The verifier
-asks for it in every entry after the first 139, which were there before.
+`.general`, with the name of a check that goes at random, and not of a test with its examples. When there can be
+none, it has the reason. The verifier asks for it in every entry after the first 139, which were there before.
 
 These are the new general checks. They run in `zig build ci`:
 
@@ -21,7 +21,9 @@ These are the new general checks. They run in `zig build ci`:
   the select, the slider and the menus.
 - **Hardly any room.** The four apps of `tests/whole_app` are used again by the same person with limits near what
   they took, or below. Until something is refused both show the same. After that the app goes on and rests.
-
+- **One script for every system.** `src/platform/window_script.zig` opens, closes, hides and resizes three
+  windows, with the focus, the mouse and a button. Each system says it in its own way, also late, and the app has
+  to hear the same.
 - **Drawings as others draw them.** `tests/svg_cases.zon` has 780 small SVG files, and how at least two of Firefox,
   resvg and librsvg draw each one. gpuzi has to draw the same, or be written there as refusing it.
 
@@ -31,7 +33,8 @@ Of 410 issues, some 70 were about time that grew with the content, 60 about text
 system that did not do as the others, 85 about limits and several windows, and 25 about images and SVG. Each one
 got its own test, and the next one was found again by a person, because its test only knew that one case.
 
-Their first run found many errors that nobody had seen. The drawings found fourteen, such as a transform with a
+Their first run found many errors that nobody had seen. The script found four, such as a window that closed
+with a button held and left it held for the next one. The drawings found fourteen, such as a transform with a
 mistake that made the whole file be refused. The others found five: an arrow in a long paragraph read all of it,
 an accent after every letter made a line be read from its start, copying forgot the column of the cursor, a menu
 that was opened again kept the deeper ones open, and an app drew for ever when a piece of a photo was larger

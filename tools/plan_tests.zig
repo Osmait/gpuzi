@@ -150,6 +150,12 @@ test "plan: an error that was fixed names what would notice it" {
     bug.general = .{ .check = "test.stdx.a" };
     input.bugs = &.{bug};
     try expect(input, .{ .problem = "#7: `test.stdx.a` is a unit test" });
+    // This one is a test too, and goes at random.
+    bug.general = .{ .check = "test.platform.x11: the script of every system" };
+    input.bugs = &.{bug};
+    try expect(input, .{
+        .problem = "#7: `test.platform.x11: the script of every system` did not run",
+    });
     bug.general = .{ .check = "misuse.all" };
     input.bugs = &.{bug};
     try expect(input, .{ .problem = "#7: `misuse.all` did not run" });

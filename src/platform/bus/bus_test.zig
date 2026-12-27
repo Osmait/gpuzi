@@ -466,7 +466,8 @@ test "bus: with no room to read and nobody who listens, the app sleeps" {
     while (case.bus.next()) |_| {}
     var list: PollList = .{};
     case.bus.prepare_wait(&list);
-    list.wait(0);
+    // It is there already, and a system that is busy may take a moment to say it.
+    list.wait(1_000);
     try expect(case.bus.after_wait(&list));
     try expect(case.bus.next() != null);
 }

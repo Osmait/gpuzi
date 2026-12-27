@@ -222,6 +222,23 @@ test "everywhere: an app closes its last window, stays in the tray and opens it 
     try expect(case.app.hidden_windows[0]);
 }
 
+test "everywhere: who asks for the state of its window hears that the desktop hid it" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    var geometry = case.app.geometry;
+    geometry.state.is_hidden = true;
+    try case.app.run(case.ui.view(), &.{
+        .{ .time_ns = 1 },
+        .{ .time_ns = 2, .event = .{ .geometry = geometry } },
+        .{ .time_ns = 3 },
+        .{ .time_ns = 4, .event = .{ .geometry = case.app.geometry } },
+        .{ .time_ns = 5 },
+    });
+    const seen = case.hidden.seen[0..case.hidden.count];
+    try std.testing.expectEqualSlices(bool, &.{ false, true, false }, seen);
+}
+
 test "everywhere: a window that is put away is not read, and the app knows it at once" {
     var case: Case = undefined;
     try case.init();

@@ -489,6 +489,7 @@ pub const App = struct {
     fn hide_window(context: *anyopaque, which: WindowIndex) void {
         const app: *App = @ptrCast(@alignCast(context));
         if (comptime @hasDecl(platform.Window, "hide_window")) app.window.hide_window(which);
+        app.queue.leave_window(which);
     }
 
     const has_title_bars = @hasDecl(platform.Window, "press_title_bar_twice");

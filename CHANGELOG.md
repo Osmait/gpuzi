@@ -72,6 +72,9 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - SVG: the first tag is moved and hidden as any other, a tone may be in turns, radians or gradians, a paint may
   fall back to `currentColor`, and what a style turns off is not a reason to refuse a file.
 - PAM and PBM files with a blank or a comment in a rare place are read as other programs read them.
+- A window that closes or is hidden with a button held, with the pointer or with the focus lets go of them, so the
+  next one hears its first click. What waited about it is not of the next one.
+- A window that nobody can see any more is not drawn for it.
 
 **Changed**
 

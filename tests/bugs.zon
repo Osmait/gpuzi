@@ -1376,5 +1376,50 @@
             .elsewhere = "The same marks inside of CDATA, where they hide nothing",
             .general = .{ .check = "images.drawings" },
         },
+        .{
+            .what = "A window that closed or was hidden while it had the focus, the pointer or a button held left them held, so the next window with its number lost its first click",
+            .class = .platform,
+            .checks = .{
+                "test.platform.event queue: nobody is in a window that closed, and what waited of it is not of the next",
+                "test.platform.x11: the script of every system",
+                "test.faults.faults: the script of every system",
+            },
+            .elsewhere = "The four systems: X11, Windows and a Mac never said it, and Wayland said it of no surface, which counted as the first window",
+            .general = .{ .check = "test.platform.x11: the script of every system" },
+        },
+        .{
+            .what = "What waited about a window that the app closed, as a request to close it, was heard by the next window with its number",
+            .class = .platform,
+            .checks = .{
+                "test.platform.event queue: nobody is in a window that closed, and what waited of it is not of the next",
+                "test.faults.faults: the script of every system",
+            },
+            .elsewhere = "Everything that waits once for each window: its size, its frames, its popups and the request to close it",
+            .general = .{ .check = "test.faults.faults: the script of every system" },
+        },
+        .{
+            .what = "X11: when a window said late that the pointer left it, the pointer left the window that it was in",
+            .class = .platform,
+            .checks = .{"test.platform.x11: the script of every system"},
+            .elsewhere = "The focus in X11, which looked at the window already, and both in the other systems",
+            .general = .{ .check = "test.platform.x11: the script of every system" },
+        },
+        .{
+            .what = "Windows: after a window was hidden with the pointer over it, the app did not hear that the pointer entered it again",
+            .class = .platform,
+            .checks = .{"windows_test.windows window: the script of every system"},
+            .elsewhere = "The other systems, which ask the queue where the pointer is and keep no copy of it, as Windows does now",
+            .general = .{ .check = "test.platform.x11: the script of every system" },
+        },
+        .{
+            .what = "A window was drawn once when nobody could see it any more",
+            .class = .speed,
+            .checks = .{
+                "test.runtime.loop: a window that nobody sees any more is not drawn for it",
+                "test.runtime.everywhere: who asks for the state of its window hears that the desktop hid it",
+            },
+            .elsewhere = "The other parts of the state of a window: each one may change what its title bar or its edges look like",
+            .general = .{ .none = "a frame too many looks right, and only the comparison with other libraries counted the frames of an app at rest" },
+        },
     },
 }

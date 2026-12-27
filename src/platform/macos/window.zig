@@ -674,6 +674,7 @@ test {
     _ = @import("input_method_test.zig");
     _ = @import("popups.zig");
     _ = @import("popups_test.zig");
+    _ = @import("script_test.zig");
     _ = @import("surface.zig");
 }
 

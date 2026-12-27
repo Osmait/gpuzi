@@ -218,6 +218,7 @@ test {
         _ = @import("windows/win32.zig");
         _ = @import("windows/window.zig");
         _ = @import("windows/window_test.zig");
+        _ = @import("windows/script_test.zig");
     } else {
         _ = @import("file_watch.zig");
         _ = @import("font_finder.zig");
@@ -231,6 +232,7 @@ test {
         _ = @import("outputs.zig");
         _ = @import("wayland.zig");
         _ = @import("x11/window_test.zig");
+        _ = @import("x11/script_test.zig");
         _ = @import("x11/window_more_test.zig");
         _ = @import("wayland_clipboard.zig");
         _ = @import("window_icon.zig");

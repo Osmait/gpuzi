@@ -77,6 +77,9 @@ pub const View = struct {
     sources: ?*platform.Sources = null,
     /// Called for what other programs say.
     message: ?*const fn (*anyopaque, platform.Message) Reaction = null,
+    /// Called when nobody can see that window any more, and nothing else of it changed. Then it is
+    /// not drawn, unless this says that something changed. Null for an app that is drawn anyway.
+    hidden: ?*const fn (*anyopaque, WindowIndex) Reaction = null,
     /// Called when the minute changes, with the seconds since 1970 where the user is.
     time_of_day: ?*const fn (*anyopaque, u64) Reaction = null,
     /// Called for what the desktop says to an app that asked for it.
@@ -404,6 +407,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             assert(loop.parts[window.index()] != null);
             loop.parts[window.index()] = null;
             loop.closed_counts[window.index()] +%= 1;
+            // Not every system says it, and the next window with this number counts on it.
+            loop.queue.forget_window(window);
             if (loop.closer) |closer| closer.close(closer.context, window);
         }
 
@@ -576,15 +581,27 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return result;
         }
 
+        fn handle_geometry(
+            loop: *Self,
+            view: View,
+            window: WindowIndex,
+            geometry: platform.Geometry,
+        ) void {
+            const part = loop.part_of(window) orelse return;
+            const is_only_hidden = part.geometry.is_only_hidden_in(geometry);
+            part.geometry = geometry;
+            if (is_only_hidden) if (view.hidden) |hear| {
+                _ = loop.react(view, hear(view.context, window));
+                return;
+            };
+            part.target.resize(to_pixels(geometry));
+            part.ask_now();
+        }
+
         fn handle(loop: *Self, view: View, entry: platform.Entry) void {
             const window = entry.window;
             switch (entry.event) {
-                .geometry => |geometry| {
-                    const part = loop.part_of(window) orelse return;
-                    part.geometry = geometry;
-                    part.target.resize(to_pixels(geometry));
-                    part.ask_now();
-                },
+                .geometry => |geometry| loop.handle_geometry(view, window, geometry),
                 .frame_taken => {
                     const part = loop.part_of(window) orelse return;
                     // Nobody asked, so it is not about a frame of ours.
@@ -966,6 +983,8 @@ const Harness = struct {
     seen: [8]u32 = @splat(0),
     pace: Pace = .{},
     late_ns: u64 = 0,
+    /// What the app says when nobody sees its window. Null for one that does not hear it.
+    when_hidden: ?Reaction = null,
     /// When each of the first frames was drawn, in milliseconds.
     drawn_ms: [256]u64 = @splat(0),
 
@@ -1005,6 +1024,7 @@ const Harness = struct {
             .drop = &hear_drop,
             .composed = &hear_composed,
             .asked = &hear_asked,
+            .hidden = if (harness.when_hidden != null) &hear_hidden else null,
         };
         try loop.run(view);
         const heard = harness.taken_count + harness.lost_count;
@@ -1073,6 +1093,11 @@ const Harness = struct {
     fn hear_asked(_: *anyopaque, _: platform.Asked) Reaction {
         return .changed;
     }
+
+    fn hear_hidden(context: *anyopaque, _: WindowIndex) Reaction {
+        const harness: *Harness = @ptrCast(@alignCast(context));
+        return harness.when_hidden.?;
+    }
 };
 
 fn wide(width: u32) platform.Geometry {
@@ -1090,6 +1115,35 @@ test "loop: a still app draws once for each change and not more" {
     try std.testing.expectEqual(9, harness.last.?.time_ns);
     try std.testing.expectEqual(2, harness.draw_count);
     try std.testing.expectEqual(2, harness.window.commit_count);
+}
+
+test "loop: a window that nobody sees any more is not drawn for it" {
+    var hidden = wide(10);
+    hidden.state.is_hidden = true;
+    var smaller = hidden;
+    smaller.size.width = 8;
+    for ([_]struct { ?Reaction, platform.Geometry, u32 }{
+        .{ .same, hidden, 1 },
+        // An app that shows it somewhere, one that cannot say it, and a new size.
+        .{ .changed, hidden, 2 },
+        .{ null, hidden, 2 },
+        .{ .same, smaller, 2 },
+    }) |case| {
+        const when_hidden, const geometry, const drawn = case;
+        var harness: Harness = .{ .when_hidden = when_hidden };
+        const quiet: [9]platform.Moment = @splat(.{ .time_ns = 5 });
+        const away = quiet ++ [_]platform.Moment{
+            .{ .time_ns = 6, .event = .{ .geometry = geometry } },
+        } ++ quiet;
+        try harness.run(&away);
+        try std.testing.expectEqual(drawn, harness.draw_count);
+        // It is drawn when it is back: not every system keeps what it had.
+        harness = .{ .when_hidden = when_hidden };
+        try harness.run(&(away ++ [_]platform.Moment{
+            .{ .time_ns = 7, .event = .{ .geometry = wide(10) } },
+        } ++ quiet));
+        try std.testing.expectEqual(drawn + 1, harness.draw_count);
+    }
 }
 
 test "loop: an animation draws one frame for each one the screen takes" {

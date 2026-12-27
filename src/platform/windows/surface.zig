@@ -67,8 +67,6 @@ pub const Surface = struct {
     style_before: isize = 0,
     /// The buttons of the pointer that are held, which keep it for the window.
     held: u8 = 0,
-    /// Of the pointer, as the app was told. While a button is held it stays in.
-    is_inside: bool = false,
     /// The system will say when the pointer goes out, once.
     is_tracked: bool = false,
     is_away: bool = false,
@@ -350,7 +348,6 @@ pub const Surface = struct {
         surface.held = 0;
         // Nobody will tell that the button went up.
         surface.tell(.pointer_left);
-        surface.is_inside = false;
         _ = win32.ReleaseCapture();
         // Not now: it does not return until the person lets it go, and the app is in its turn.
         _ = win32.PostMessageW(surface.handle, press_in_frame, where, 0);
@@ -538,8 +535,7 @@ pub const Surface = struct {
             message.mouse_leave => {
                 surface.is_tracked = false;
                 // While a button is held it may be outside, and that is known.
-                if (surface.held != 0 or !surface.is_inside) return 0;
-                surface.is_inside = false;
+                if (surface.held != 0 or !surface.is_inside()) return 0;
                 surface.tell(.pointer_left);
             },
             message.left_down => surface.hold(.left, long_),
@@ -618,13 +614,19 @@ pub const Surface = struct {
         while (pieces.next()) |piece| surface.tell(.{ .text_written = piece });
     }
 
+    /// The pointer, as the app was told. Nobody is in a window that was put away meanwhile. While a
+    /// button is held it stays in.
+    fn is_inside(surface: *const Surface) bool {
+        const state = &surface.owner.queue.state;
+        return state.pointer != null and state.pointer_window == surface.index;
+    }
+
     fn hear_move(surface: *Surface, long_: isize) void {
         const at = surface.point_of(long_);
         // Of one that is out the system says at once that it left, and it would say so after
         // each move while a button is held.
         if (surface.held == 0) surface.track_leave();
-        if (surface.is_inside) return surface.tell(.{ .pointer_moved = at });
-        surface.is_inside = true;
+        if (surface.is_inside()) return surface.tell(.{ .pointer_moved = at });
         surface.tell(.{ .pointer_entered = at });
     }
 
@@ -655,7 +657,6 @@ pub const Surface = struct {
     fn lose_capture(surface: *Surface) void {
         if (surface.held == 0) return;
         surface.held = 0;
-        surface.is_inside = false;
         surface.tell(.pointer_left);
     }
 

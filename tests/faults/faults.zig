@@ -1112,4 +1112,5 @@ fn ignored_on_purpose() bool {
 
 test {
     _ = @import("faults_windows.zig");
+    _ = @import("script.zig");
 }

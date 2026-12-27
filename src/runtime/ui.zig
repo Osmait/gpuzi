@@ -444,6 +444,7 @@ pub const Ui = struct {
             .input = &ui_input.receive,
             .sources = &ui.sources,
             .message = &hear_message,
+            .hidden = &hear_hidden,
             .time_of_day = &tell_time,
             .desktop = &hear_desktop,
             .runs = &runs,
@@ -660,6 +661,18 @@ pub const Ui = struct {
         const opener = ui.opener orelse return;
         opener.raise(opener.context, window, word);
         ui.note_away(window, false);
+    }
+
+    /// The desktop says that nobody sees it. Only who asked for its state is described again.
+    fn hear_hidden(context: *anyopaque, window: WindowIndex) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const now = &ui.window_at(window).now;
+        if (now.state.is_hidden) return .same;
+        now.state.is_hidden = true;
+        if (ui.at == window) ui.store.window_state = now.state;
+        ui.store.wake_window_readers();
+        ui.is_news();
+        return ui.look();
     }
 
     /// A window is not drawn while it is away, so nothing else would say it.

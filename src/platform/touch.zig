@@ -43,6 +43,8 @@ pub const Touch = struct {
         switch (event) {
             .down => |down| {
                 touch.serial.* = down.serial;
+                // The app closed it while this was on its way.
+                if (down.surface == null and touch.shows != null) return;
                 if (touch.followed != null) return;
                 touch.followed = down.id;
                 touch.held.* = down.serial;

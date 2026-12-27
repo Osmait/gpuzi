@@ -207,7 +207,7 @@ fn check_general(judge: *Judge, id: []const u8, general: ?registry.Bug.General) 
             try judge.problem("{s}: say why no general check can look for others like it", .{id});
         },
         .check => |name| {
-            if (std.mem.startsWith(u8, name, "test.")) {
+            if (std.mem.startsWith(u8, name, "test.") and !is_random_test(name)) {
                 try judge.problem("{s}: `{s}` is a unit test, which tries its examples", .{
                     id, name,
                 });
@@ -216,6 +216,11 @@ fn check_general(judge: *Judge, id: []const u8, general: ?registry.Bug.General) 
             }
         },
     }
+}
+
+/// These go at random too, and are tests because they need what the platform has inside.
+fn is_random_test(name: []const u8) bool {
+    return std.mem.endsWith(u8, name, ": the script of every system");
 }
 
 fn is_away(away: []const []const u8, name: []const u8) bool {

@@ -33,6 +33,14 @@ pub const Geometry = struct {
     /// How many parts of a scale are a whole one.
     const scale_unit = 120;
 
+    /// Whether `next` is the same window in the same place, except that nobody sees it any more.
+    pub fn is_only_hidden_in(geometry: Geometry, next: Geometry) bool {
+        if (geometry.state.is_hidden or !next.state.is_hidden) return false;
+        var hidden = geometry;
+        hidden.state.is_hidden = true;
+        return std.meta.eql(hidden, next);
+    }
+
     /// How many pixels some units of the app take, to the closest one, for a window and for what
     /// floats over it. In whole numbers: 180 units at 1.2 are 216, and as a float somewhat more.
     /// Others choose both numbers, so their product may not fit in 32 bits.
@@ -313,6 +321,53 @@ pub const EventQueue = struct {
         queue.first = (queue.first + 1) % queue.capacity();
         queue.count -= 1;
         return entry;
+    }
+
+    /// The window is not on the screen any more, so neither the pointer nor the focus is in it. A
+    /// system may say so too, or never. What it says later of that window is late.
+    pub fn leave_window(queue: *EventQueue, window: WindowIndex) void {
+        const state = &queue.state;
+        if (window.index() >= queue.wanted.windows) return;
+        // The focus first: without it no key is held, for whoever hears the rest.
+        queue.push_offered(window, .focus_lost);
+        queue.push_offered(window, .pointer_left);
+        if (state.finger_window == window) queue.push_offered(window, .finger_cancelled);
+        assert(queue.count + queue.room_reserved() <= queue.entries.len);
+    }
+
+    /// The window closed. What waits here about it is not about the next one with its number. Only
+    /// its input stays, because what comes after it counts on it.
+    pub fn forget_window(queue: *EventQueue, window: WindowIndex) void {
+        assert(window != .main);
+        queue.leave_window(window);
+        const singles = &queue.window_singles[window.index()];
+        for (&singles.values) |*single| {
+            const index = single.* orelse continue;
+            single.* = null;
+            queue.remove(index);
+        }
+    }
+
+    /// What came after it moves one place, wherever it is written down.
+    fn remove(queue: *EventQueue, index: u32) void {
+        const capacity_now = queue.capacity();
+        const removed = (index + capacity_now - queue.first) % capacity_now;
+        assert(removed < queue.count);
+        for (removed + 1..queue.count) |offset| {
+            const from = queue.index_of(@intCast(offset));
+            queue.entries[queue.index_of(@intCast(offset - 1))] = queue.entries[from];
+        }
+        queue.count -= 1;
+        for (&queue.singles.values) |*single| queue.follow(single, removed);
+        for (&queue.window_singles) |*singles| {
+            for (&singles.values) |*single| queue.follow(single, removed);
+        }
+    }
+
+    fn follow(queue: *const EventQueue, single: *?u32, removed: u32) void {
+        const index = single.* orelse return;
+        const offset = (index + queue.capacity() - queue.first) % queue.capacity();
+        if (offset > removed) single.* = queue.index_of(offset - 1);
     }
 
     /// Whether a text from the clipboard is in here. Until the app takes it, it must not change.
@@ -879,4 +934,44 @@ test "event queue: moves that merge stay in their window" {
     const moved = queue.pop().?;
     try std.testing.expectEqual(WindowIndex.of(1), moved.window);
     try std.testing.expectEqual(2, moved.event.input.pointer_moved.x);
+}
+
+test "event queue: nobody is in a window that closed, and what waited of it is not of the next" {
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, EventQueue.events_min_for(3) + 8);
+    defer queue.deinit(allocator);
+    queue.want(.{ .windows = 3 });
+    const second: WindowIndex = .of(1);
+    // So that the places go around the end of the memory.
+    for (0..queue.entries.len - 2) |_| {
+        queue.push(0, .frame_taken);
+        _ = queue.pop();
+    }
+    queue.push_in(0, second, .{ .input = .focus_gained });
+    queue.push_in(0, second, .{ .input = .{ .pointer_entered = .{ .x = 1, .y = 1 } } });
+    queue.push_in(0, second, geometry_of(10));
+    queue.push_in(0, second, .{ .input = .{ .button_pressed = .left } });
+    queue.push_in(0, second, .close_requested);
+    queue.push_in(0, .of(2), geometry_of(20));
+    queue.push_in(0, .main, .close_requested);
+    queue.forget_window(second);
+    try std.testing.expectEqual(0, queue.state.held_count);
+    // The next one with its number is told everything again.
+    queue.push_in(0, second, .{ .input = .focus_gained });
+    queue.push_in(0, .of(2), geometry_of(30));
+    const Tag = std.meta.Tag(Event);
+    const Heard = struct { u32, Tag };
+    var heard: [16]Heard = undefined;
+    var count: usize = 0;
+    while (queue.pop()) |entry| : (count += 1) {
+        heard[count] = .{ @intCast(entry.window.index()), entry.event };
+        if (entry.event == .geometry) {
+            try std.testing.expectEqual(30, entry.event.geometry.size.width);
+        }
+    }
+    try std.testing.expectEqualSlices(Heard, &.{
+        .{ 1, .input },           .{ 1, .input }, .{ 1, .input }, .{ 2, .geometry },
+        .{ 0, .close_requested }, .{ 1, .input }, .{ 1, .input }, .{ 1, .input },
+    }, heard[0..count]);
+    try std.testing.expect(queue.state.focused and queue.state.pointer == null);
 }

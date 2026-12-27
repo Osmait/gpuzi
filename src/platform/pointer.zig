@@ -84,6 +84,8 @@ pub const Pointer = struct {
     fn on_pointer(_: *wl.Pointer, event: wl.Pointer.Event, pointer: *Pointer) void {
         switch (event) {
             .enter => |enter| {
+                // The app closed it while this was on its way.
+                if (enter.surface == null and pointer.shows != null) return;
                 // Otherwise the shape over the window would be whatever was there.
                 pointer.entered = enter.serial;
                 const chosen = wayland_shape(pointer.chosen);

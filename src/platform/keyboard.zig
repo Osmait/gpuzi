@@ -81,6 +81,8 @@ pub const Keyboard = struct {
             // What is already held was for another window, so it is not told, and never repeats.
             .enter => |enter| {
                 keyboard.serial.* = enter.serial;
+                // The app closed it while this was on its way.
+                if (enter.surface == null and keyboard.shows != null) return;
                 const window = Over.of(keyboard.shows, enter.surface).window;
                 keyboard.queue.push_in(now_ns(), window, .{ .input = .focus_gained });
             },

@@ -76,6 +76,8 @@ pub const Voice = @import("voice.zig").Voice;
 /// The one of the system that this is compiled for.
 pub const Window = system.Window;
 pub const Writing = @import("writing.zig").Writing;
+/// What every kind of window is tested with, for the one of Wayland, whose test is not here.
+pub const window_script = @import("window_script.zig");
 pub const channels_max = @import("message.zig").channels_max;
 pub const coordinate_max = @import("input.zig").coordinate_max;
 pub const notices_max = @import("desktop.zig").notices_max;

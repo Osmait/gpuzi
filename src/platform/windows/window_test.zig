@@ -10,13 +10,13 @@ const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 const message = win32.message;
 
-const Fixture = struct {
+pub const Fixture = struct {
     queue: EventQueue,
     window: WinWindow,
     turns: u32 = 0,
     hears_close: bool = false,
 
-    fn init(fixture: *Fixture) !void {
+    pub fn init(fixture: *Fixture) !void {
         fixture.* = .{ .queue = try .init(std.testing.allocator, 64), .window = undefined };
         errdefer fixture.queue.deinit(std.testing.allocator);
         try fixture.window.init(&fixture.queue, .{
@@ -30,7 +30,7 @@ const Fixture = struct {
         fixture.forget();
     }
 
-    fn deinit(fixture: *Fixture) void {
+    pub fn deinit(fixture: *Fixture) void {
         fixture.window.deinit();
         fixture.queue.deinit(std.testing.allocator);
     }
@@ -45,7 +45,7 @@ const Fixture = struct {
         return fixture.hears_close;
     }
 
-    fn hear(fixture: *Fixture) !void {
+    pub fn hear(fixture: *Fixture) !void {
         try fixture.window.wait(.{ .timeout_ms = 0 });
     }
 

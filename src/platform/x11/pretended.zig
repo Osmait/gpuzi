@@ -121,6 +121,14 @@ pub fn say_numbers(kind: u8, numbers: []const struct { u8, u32 }) void {
     say(&bytes);
 }
 
+/// What it was asked and what it said until now, so that a long test has room.
+pub fn forget() void {
+    assert(events_taken == event_count);
+    request_count = 0;
+    event_count = 0;
+    events_taken = 0;
+}
+
 pub fn end() void {
     is_gone = true;
 }

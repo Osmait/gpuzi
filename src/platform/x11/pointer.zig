@@ -153,9 +153,9 @@ pub const X11Pointer = struct {
                 pointer.push(window, .{ .pointer_entered = at });
             },
             // While a button is held it goes on telling where it is. When the button goes up
-            // outside, this comes again.
-            .leave => if (pointer.held == null) {
-                pointer.push(pointer.queue.state.pointer_window, .pointer_left);
+            // outside, this comes again. A window that it left before says it late.
+            .leave => if (pointer.held == null and pointer.queue.state.pointer_window == window) {
+                pointer.push(window, .pointer_left);
             },
             .motion => pointer.move(event, window, at),
             .button_press, .button_release => pointer.click(event, window, at, kind),
