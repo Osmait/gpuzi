@@ -1307,7 +1307,9 @@ pub const Harness = struct {
         const basket = b.path("examples/basket_view.zig");
         harness.add_test(step, "basket", harness.create_module(basket, .safe, &.{gpuzi}));
         const book = b.path("examples/notes_book.zig");
-        harness.add_test(step, "notes_book", harness.create_module(book, .safe, &.{}));
+        for ([_]Optimize{ .debug, .safe }) |optimize| {
+            harness.add_test(step, "notes_book", harness.create_module(book, optimize, &.{}));
+        }
     }
 
     /// Uses each program of the guide without a desktop, and looks for the code that the documents
@@ -1323,13 +1325,19 @@ pub const Harness = struct {
         step.dependOn(&documents.step);
         harness.examples.dependOn(&documents.step);
         // As an app is while somebody writes it, with what only a debug build looks at.
+        harness.add_guide_programs(step, .debug);
+        const help = "The programs of docs/guide as an app is when others use it";
+        harness.add_guide_programs(b.step("check-guide-safe", help), .safe);
+    }
+
+    fn add_guide_programs(harness: *Harness, step: *Step, optimize: Optimize) void {
         const gpuzi: Module.Import = .{
             .name = "gpuzi",
-            .module = harness.create_public(.debug, harness.create_layers(.debug, null)),
+            .module = harness.create_public(optimize, harness.create_layers(optimize, null)),
         };
         for (examples.guide_examples) |each| {
-            const module = harness.create_module(b.path(each.root), .debug, &.{gpuzi});
-            harness.add_test(step, each.name, module);
+            const root = harness.b.path(each.root);
+            harness.add_test(step, each.name, harness.create_module(root, optimize, &.{gpuzi}));
         }
     }
 
