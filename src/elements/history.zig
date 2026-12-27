@@ -13,6 +13,11 @@ pub const Step = struct {
     /// Where the cursor was before it, and the other end of what was selected.
     cursor: u32,
     anchor: u32,
+    /// The same after it, when it is not the end of what was inserted.
+    cursor_after: u32 = none,
+    anchor_after: u32 = none,
+
+    pub const none = std.math.maxInt(u32);
 };
 
 pub const History = struct {
@@ -71,6 +76,17 @@ pub const History = struct {
         last.removed_size += size;
         history.byte_count += size;
         history.done_bytes = history.byte_count;
+    }
+
+    /// After a change that leaves something selected, or the cursor inside of it, for when it is
+    /// done again.
+    pub fn keep_selection(history: *History, cursor: u32, anchor: u32) void {
+        assert(!history.is_open);
+        // For a text that nobody wants to undo.
+        if (history.done_count == 0) return;
+        const last = &history.steps[history.done_count - 1];
+        last.cursor_after = cursor;
+        last.anchor_after = anchor;
     }
 
     /// Before the text changes. Returns the room for the bytes that are inserted, which are copied

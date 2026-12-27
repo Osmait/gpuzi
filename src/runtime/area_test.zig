@@ -533,3 +533,48 @@ test "area: a double press on the last line, which is empty, selects nothing" {
     try expect_text("", case.editor().selected());
     try expect_equal(3, case.editor().cursor);
 }
+
+test "area: doing a mark again leaves the cursor and what was selected as the mark did" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const again = [_]platform.Input{ key("primary+z"), key("primary+shift+z") };
+    try case.surround("`");
+    try case.run(&again);
+    try expect_text("``", case.editor().bytes());
+    try case.type_text("x");
+    try expect_text("`x`", case.editor().bytes());
+    // Around a word, and away from it.
+    try case.run(&.{key("shift+left")});
+    for ([_][]const u8{ "`**x**`", "`x`" }) |expected| {
+        try case.surround("**");
+        for (0..2) |_| {
+            try expect_text(expected, case.editor().bytes());
+            try expect_text("x", case.editor().selected());
+            try case.run(&again);
+        }
+    }
+}
+
+test "area: another text starts another column, also when it is the same one" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("abcd\nab");
+    const to_end = [_]platform.Input{ text_start, key("end"), key("down") };
+    for ([_]struct { given: []const u8, up: u32 }{
+        .{ .given = "abcd\nab", .up = 2 },
+        // What does not fit changes nothing.
+        .{ .given = comptime repeated(300), .up = 4 },
+    }) |each| {
+        try case.run(&to_end);
+        try expect_equal(7, case.editor().cursor);
+        {
+            var lease = case.ui.store.lease(case.area).?;
+            defer lease.release();
+            const is_long = each.given.len > 255;
+            const result = lease.value.set_text(&lease.context, each.given);
+            if (is_long) try std.testing.expectError(error.TooLong, result) else try result;
+        }
+        try case.run(&.{key("up")});
+        try expect_equal(each.up, case.editor().cursor);
+    }
+}

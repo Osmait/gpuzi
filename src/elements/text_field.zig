@@ -318,6 +318,7 @@ fn Writable(comptime has_lines: bool) type {
                 return failure;
             };
             editor.history.clear();
+            field.data.column = .none;
             context.notify();
         }
 
@@ -383,6 +384,7 @@ fn Writable(comptime has_lines: bool) type {
             }
             editor.press(start, false);
             editor.press(start + size, true);
+            editor.history.keep_selection(editor.cursor, editor.anchor);
             field.changed(context);
         }
 

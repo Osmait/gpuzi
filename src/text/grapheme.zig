@@ -3,9 +3,11 @@
 
 const std = @import("std");
 const properties = @import("properties.zig");
+const stdx = @import("stdx");
 const unicode = @import("unicode.zig");
 const Utf8 = @import("utf8.zig").Utf8;
 
+const assert = stdx.assert;
 const Class = properties.GraphemeClass;
 
 pub const Grapheme = struct {
@@ -102,6 +104,33 @@ pub const Graphemes = struct {
     }
 };
 
+/// A place before `offset` where a grapheme starts whatever comes before, to read a long text from
+/// there instead of from its start. It is the nearest one that two characters are enough to know.
+pub fn start_before(bytes: []const u8, offset: u32) u32 {
+    assert(offset > 0 and offset <= bytes.len);
+    var at = offset - 1;
+    while (at > 0) : (at -= 1) if (is_start(bytes, at)) return at;
+    return 0;
+}
+
+fn is_start(bytes: []const u8, at: u32) bool {
+    const left = bytes[at - 1];
+    const right = bytes[at];
+    // Nothing of ASCII joins what is next to it, but for the two that end a line.
+    if (left < 0x80 and right < 0x80) return left != '\r' or right != '\n';
+    // Inside of a character.
+    if (right & 0xc0 == 0x80) return false;
+    var start = at - 1;
+    while (start > 0 and at - start < 4 and bytes[start] & 0xc0 == 0x80) start -= 1;
+    var before: Utf8 = .init(bytes[start..at]);
+    const first = before.next().?;
+    // It is not UTF-8, and where its characters start depends on what is before.
+    if (first.size != at - start) return false;
+    var after: Utf8 = .init(bytes[at..]);
+    return unicode.lookup(first.code).grapheme == .other and
+        unicode.lookup(after.next().?.code).grapheme == .other;
+}
+
 fn expect_sizes(expected: []const u32, bytes: []const u8) !void {
     var graphemes: Graphemes = .init(bytes);
     var offset: u32 = 0;
@@ -129,6 +158,54 @@ test "grapheme: a linker joins the consonant after it, whatever is before" {
     try expect_sizes(&.{7}, "a\u{94d}\u{915}");
     try expect_sizes(&.{6}, "\u{94d}\u{915}");
     try expect_sizes(&.{ 6, 3 }, "\u{915}\u{93f}\u{915}");
+}
+
+test "grapheme: a long text is read from near the place, and it finds the same" {
+    const parts = [_][]const u8{
+        "a",        "9",       " ",       "\r",      "\n",   "\r\n",
+        "é",
+        "e\u{301}",
+        "👍🏽",
+        "👩‍👧",
+        "🇩🇴",
+        "漢",
+        "한",
+        "ᄒ",
+        "ᅡ",
+        "\u{200d}", "\u{600}", "\u{94d}", "\u{915}", "\xff", "\xe2",
+        "\x80",
+    };
+    for (0..2_000) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var room: [128]u8 = undefined;
+        var size: u32 = 0;
+        for (0..12) |_| {
+            const part = parts[prng.below(parts.len)];
+            @memcpy(room[size..][0..part.len], part);
+            size += @intCast(part.len);
+        }
+        const bytes = room[0..size];
+        for (1..size + 1) |place| {
+            const start = start_before(bytes, @intCast(place));
+            try std.testing.expect(start < place);
+            var whole: Graphemes = .init(bytes);
+            var each = whole.next().?;
+            while (each.offset < start) each = whole.next().?;
+            var near: Graphemes = .init(bytes[start..]);
+            while (near.next()) |found| : (each = whole.next() orelse break) {
+                try std.testing.expectEqual(each.offset, start + found.offset);
+                try std.testing.expectEqual(each.size, found.size);
+            }
+        }
+    }
+    // However long it is, only what is next to the place is looked at.
+    for ([_][]const u8{ "a", "ñ", "漢", "م", "👍" }) |letter| {
+        var room: [4_096]u8 = undefined;
+        const count: u32 = @intCast(room.len / letter.len);
+        for (0..count) |index| @memcpy(room[index * letter.len ..][0..letter.len], letter);
+        const size: u32 = @intCast(count * letter.len);
+        try std.testing.expectEqual(size - letter.len, start_before(room[0..size], size));
+    }
 }
 
 test "grapheme: what goes on with a conjunct never starts a grapheme" {

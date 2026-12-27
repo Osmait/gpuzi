@@ -21,6 +21,7 @@ pub const Glyph = @import("glyph_store.zig").Glyph;
 pub const GlyphStore = @import("glyph_store.zig").GlyphStore;
 pub const Grapheme = @import("grapheme.zig").Grapheme;
 pub const Graphemes = @import("grapheme.zig").Graphemes;
+pub const grapheme_start_before = @import("grapheme.zig").start_before;
 pub const Level = @import("bidi.zig").Level;
 pub const LineBreak = @import("line_break.zig").LineBreak;
 pub const LineBreaks = @import("line_break.zig").LineBreaks;

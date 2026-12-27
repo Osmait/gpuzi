@@ -9,6 +9,7 @@ const stdx = @import("stdx");
 const text = @import("text");
 const places = @import("places.zig");
 const History = @import("history.zig").History;
+const Step = @import("history.zig").Step;
 const assert = stdx.assert;
 
 pub const Motion = enum { left, right, word_left, word_right, start, end, line_start, line_end };
@@ -187,7 +188,10 @@ pub const Editor = struct {
         const step = change.step;
         const range: Range = .{ .start = step.start, .end = step.start + step.removed_size };
         @memcpy(editor.make_room(range, step.inserted_size), change.inserted);
-        editor.put_cursor(editor.boundary_from(step.start + step.inserted_size), false);
+        if (step.cursor_after != Step.none) {
+            editor.cursor = step.cursor_after;
+            editor.anchor = step.anchor_after;
+        } else editor.put_cursor(editor.boundary_from(step.start + step.inserted_size), false);
         return true;
     }
 
@@ -298,10 +302,6 @@ pub const Editor = struct {
         if (!extends) editor.anchor = offset;
     }
 
-    fn line_before(editor: *const Editor, offset: u32) u32 {
-        return places.line_before(editor.bytes(), offset);
-    }
-
     fn boundary_from(editor: *const Editor, offset: u32) u32 {
         return places.boundary_from(editor.bytes(), offset);
     }
@@ -311,22 +311,15 @@ pub const Editor = struct {
     }
 
     fn boundary_before(editor: *const Editor, offset: u32) u32 {
-        const line = editor.line_before(offset);
-        var before = line;
-        var graphemes: text.Graphemes = .init(editor.bytes()[line..]);
-        while (graphemes.next()) |grapheme| {
-            if (line + grapheme.offset >= offset) break;
-            before = line + grapheme.offset;
-        }
-        return before;
+        return if (offset == 0) 0 else places.boundary_to(editor.bytes(), offset - 1);
     }
 
     /// The end of the next word, past spaces and signs.
     fn word_after(editor: *const Editor, offset: u32) u32 {
-        const line = editor.line_before(offset);
-        var words: text.Words = .init(editor.bytes()[line..]);
+        const from = places.word_start_before(editor.bytes(), offset);
+        var words: text.Words = .init(editor.bytes()[from..]);
         while (words.next()) |word| {
-            const start = line + word.offset;
+            const start = from + word.offset;
             const end = start + word.size;
             // Inside of a character, it is the end of that one.
             if (end > offset and is_word(editor.room[start..end])) {
@@ -343,7 +336,7 @@ pub const Editor = struct {
     }
 };
 
-/// Looks for the word before a place, one line after the other towards the start.
+/// Looks for the word before a place, from one place where a word starts to the one before.
 const SearchBefore = struct {
     bytes: []const u8,
     /// What starts from here on is not looked for.
@@ -352,23 +345,23 @@ const SearchBefore = struct {
     looked_count: u32 = 0,
 
     fn find(search: *SearchBefore) u32 {
-        var line = places.line_before(search.bytes, search.end);
+        var from = places.word_start_before(search.bytes, search.end);
         while (true) {
-            if (search.last_of(line)) |found| return places.boundary_to(search.bytes, found);
-            if (line == 0) return 0;
+            if (search.last_of(from)) |found| return places.boundary_to(search.bytes, found);
+            if (from == 0) return 0;
             // Only spaces and signs from here on, so they are not read again.
-            search.end = line;
-            line = places.line_before(search.bytes, line);
+            search.end = from;
+            from = places.word_start_before(search.bytes, from);
         }
     }
 
-    /// The start of the last word between the start of a line and the end.
-    fn last_of(search: *SearchBefore, line: u32) ?u32 {
+    /// The start of the last word between that place and the end.
+    fn last_of(search: *SearchBefore, from: u32) ?u32 {
         var last: ?u32 = null;
-        var words: text.Words = .init(search.bytes[line..]);
+        var words: text.Words = .init(search.bytes[from..]);
         while (words.next()) |word| {
             search.looked_count += 1;
-            const start = line + word.offset;
+            const start = from + word.offset;
             if (start >= search.end) break;
             if (is_word(search.bytes[start..][0..word.size])) last = start;
         }
@@ -610,16 +603,22 @@ test "editor: whatever is done, the text is good and the cursor is between two c
     }
 }
 
-test "editor: starting at a line finds the same as starting at the start" {
+test "editor: starting near a place finds the same as starting at the start" {
     const parts = [_][]const u8{
         "a",        " ",       "\n",   "\n\n",
         "👍🏽",
         "🇩🇴",
         "\u{200d}", "\u{301}", "word", ", ",
         "漢",
-        "\t",
+        "\t",       "9",
+        "é",
+        ".",        "'",       "_",    "-",
+        "(",        "\u{600}",
+        "ทำ",
+
+        "カ",
     };
-    for (0..200) |seed| {
+    for (0..1_000) |seed| {
         var prng: stdx.Prng = .init(seed);
         var room: [64]u8 = undefined;
         var editor: Editor = .{ .room = &room, .has_lines = true };
@@ -641,8 +640,10 @@ test "editor: starting at a line finds the same as starting at the start" {
             while (words.next()) |word| {
                 const end = word.offset + word.size;
                 if (!is_word(editor.room[word.offset..end])) continue;
-                if (word.offset < offset) word_back = word.offset;
-                if (end > offset) word_from = @min(word_from, end);
+                // Neither is inside of a character.
+                const start = places.boundary_to(editor.bytes(), word.offset);
+                if (word.offset < offset) word_back = start;
+                if (end > offset) word_from = @min(word_from, editor.boundary_from(end));
             }
             try testing.expectEqual(word_from, editor.word_after(offset));
             try testing.expectEqual(word_back, editor.word_before(offset));
@@ -706,6 +707,27 @@ test "editor: looking for the word before reads nothing again, however many line
         // Each line sees where the one after it starts.
         try testing.expect(search.looked_count <= count * (each.pieces + 1) + 1);
     };
+}
+
+test "editor: in a long line, a letter, a word and a press read only what is near" {
+    const size = 1 << 20;
+    const room = try testing.allocator.alloc(u8, size);
+    defer testing.allocator.free(room);
+    for ([_][]const u8{ "a", "word (", "ñ " }) |piece| {
+        const count: u32 = @intCast(size / piece.len);
+        for (0..count) |index| @memcpy(room[index * piece.len ..][0..piece.len], piece);
+        const end: u32 = @intCast(count * piece.len);
+        const written = room[0..end];
+        try testing.expect(end - text.grapheme_start_before(written, end) <= 4);
+        if (piece.len > 3) try testing.expect(end - places.word_start_before(written, end) <= 16);
+        // A thousand million letters if each one read the line.
+        var editor: Editor = .{ .room = room, .size = end, .cursor = end, .anchor = end };
+        for (0..1_000) |_| {
+            try testing.expect(editor.delete(.left));
+            editor.press(editor.size - 2, false);
+            editor.press(editor.size, false);
+        }
+    }
 }
 
 test "editor: undoing goes word by word, and redoing too" {
@@ -861,7 +883,7 @@ test "editor: when there is no more room, only the oldest steps are forgotten" {
     for ([_]struct { steps: u32, bytes: u32 }{
         .{ .steps = 5, .bytes = 64 }, .{ .steps = 64, .bytes = 10 },
     }) |limits| {
-        var steps: [64]@import("history.zig").Step = undefined;
+        var steps: [64]Step = undefined;
         var bytes: [64]u8 = undefined;
         var editor: Editor = .{ .room = &room, .history = .{
             .steps = steps[0..limits.steps],
@@ -890,7 +912,7 @@ test "editor: whatever is done can be undone, also when it is full" {
     for (0..200) |seed| {
         var prng: stdx.Prng = .init(seed);
         var room: [40]u8 = undefined;
-        var steps: [64]@import("history.zig").Step = undefined;
+        var steps: [64]Step = undefined;
         var bytes: [80]u8 = undefined;
         var editor: Editor = .{
             .room = &room,

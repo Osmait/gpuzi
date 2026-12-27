@@ -1,5 +1,6 @@
 //! Where the characters and the words of a text start, for what is written and for what is only
-//! read. Each question reads the text from the start of a line, as both always end at a line break.
+//! read. A line may be very long, so each question reads the text from the nearest place before
+//! where one starts for certain.
 
 const std = @import("std");
 const text = @import("text");
@@ -33,21 +34,32 @@ pub const Hold = struct {
     }
 };
 
-/// The last line that starts before `offset`, or the first one.
-pub fn line_before(bytes: []const u8, offset: u32) u32 {
-    if (offset == 0) return 0;
-    const found = std.mem.findScalarLast(u8, bytes[0 .. offset - 1], '\n');
-    return if (found) |place| @intCast(place + 1) else 0;
+/// A place before `offset` where a word starts for certain, or the start of the text. A letter
+/// after a space or a sign is one, unless it is a sign that joins two parts of a word or a number.
+pub fn word_start_before(bytes: []const u8, offset: u32) u32 {
+    var at = offset -| 1;
+    while (at > 0) : (at -= 1) {
+        const left = bytes[at - 1];
+        if (left == '\n') return at;
+        if (left >= 0x80 or !std.ascii.isAlphanumeric(bytes[at])) continue;
+        const joins = std.mem.findScalar(u8, "_.,:;'", left) != null;
+        if (!joins and !std.ascii.isAlphanumeric(left)) return at;
+    }
+    return 0;
+}
+
+/// A character starts there for certain, not after `offset` and before the end.
+fn character_start(bytes: []const u8, offset: u32) u32 {
+    return if (offset == 0) 0 else text.grapheme_start_before(bytes, offset + 1);
 }
 
 /// The first place between two characters that is not before `offset`.
 pub fn boundary_from(bytes: []const u8, offset: u32) u32 {
-    // Where most letters are written, and a line may be very long.
     if (offset >= bytes.len) return @intCast(bytes.len);
-    const line = line_before(bytes, offset);
-    var graphemes: text.Graphemes = .init(bytes[line..]);
+    const from = character_start(bytes, offset);
+    var graphemes: text.Graphemes = .init(bytes[from..]);
     while (graphemes.next()) |grapheme| {
-        if (line + grapheme.offset >= offset) return line + grapheme.offset;
+        if (from + grapheme.offset >= offset) return from + grapheme.offset;
     }
     return @intCast(bytes.len);
 }
@@ -55,12 +67,12 @@ pub fn boundary_from(bytes: []const u8, offset: u32) u32 {
 /// The last place between two characters that is not after `offset`.
 pub fn boundary_to(bytes: []const u8, offset: u32) u32 {
     if (offset >= bytes.len) return @intCast(bytes.len);
-    const line = line_before(bytes, offset);
-    var before = line;
-    var graphemes: text.Graphemes = .init(bytes[line..]);
+    const from = character_start(bytes, offset);
+    var before = from;
+    var graphemes: text.Graphemes = .init(bytes[from..]);
     while (graphemes.next()) |grapheme| {
-        if (line + grapheme.offset > offset) break;
-        before = line + grapheme.offset;
+        if (from + grapheme.offset > offset) break;
+        before = from + grapheme.offset;
     }
     return before;
 }
@@ -76,10 +88,10 @@ pub fn word_at(bytes: []const u8, offset: u32) Range {
     if (offset >= bytes.len and (offset == 0 or bytes[bytes.len - 1] == '\n')) {
         return .{ .start = offset, .end = offset };
     }
-    const line = line_before(bytes, offset);
-    var words: text.Words = .init(bytes[line..]);
+    const from = word_start_before(bytes, offset);
+    var words: text.Words = .init(bytes[from..]);
     while (words.next()) |word| {
-        const start = line + word.offset;
+        const start = from + word.offset;
         const end = start + word.size;
         if (end > offset or end >= bytes.len) return .{
             .start = boundary_to(bytes, start),
