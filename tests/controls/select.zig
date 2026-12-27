@@ -30,7 +30,12 @@ fn numbered(comptime count: u32, comptime first: u32) [count][]const u8 {
 const Page = struct {
     const Context = gpuzi.Context(Page);
 
-    state: struct { select: gpuzi.Entity(gpuzi.Select), told: u32 = 0, last: u32 = 0 },
+    state: struct {
+        select: gpuzi.Entity(gpuzi.Select),
+        shows: bool = true,
+        told: u32 = 0,
+        last: u32 = 0,
+    },
 
     pub fn hear(page: *Page, _: *Context, chosen: u32) void {
         page.state.told += 1;
@@ -39,7 +44,7 @@ const Page = struct {
 
     pub fn describe(page: *const Page, _: *const Context, builder: *gpuzi.Builder) !void {
         try builder.open(.{ .style = .{ .align_items = .start } });
-        try builder.leaf(.{ .view = page.state.select.view() });
+        if (page.state.shows) try builder.leaf(.{ .view = page.state.select.view() });
         builder.close();
     }
 };
@@ -141,7 +146,8 @@ pub fn run(gpa: std.mem.Allocator, prng: std.Random) !void {
             11...13 => try click_option(&case, prng),
             14...15 => try click(&case),
             16 => try click_outside(&case),
-            17...18 => try change(&case, prng),
+            17 => try change(&case, prng),
+            18 => try leave(&case),
             else => try enable(&case),
         }
         if (prng.uintLessThan(u32, 4) == 0) try case.person.does(&.{.pointer_left});
@@ -240,6 +246,22 @@ fn change(case: *Case, prng: std.Random) !void {
     }
     try case.person.does(&.{});
     case.model.set(options, chosen);
+}
+
+/// The page shows something else and comes back, and then the list is not open.
+fn leave(case: *Case) !void {
+    for ([_]bool{ false, true }) |shows| {
+        {
+            var lease = case.ui.lease(case.page).?;
+            defer lease.release();
+            lease.value.state.shows = shows;
+            lease.context.notify();
+        }
+        try case.person.does(&.{});
+        case.model.is_open = false;
+        try check(case);
+    }
+    case.ui.ask_focus(case.select, gpuzi.controls_key);
 }
 
 fn enable(case: *Case) !void {

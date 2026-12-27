@@ -322,8 +322,7 @@ pub const Reading = struct {
         const part = reading.seen_part(named.node) orelse return null;
         const point: [2]f32 = .{ part.x + part.width / 2, part.y + part.height / 2 };
         const area = reading.frame.area_at(point[0], point[1]) orelse return point;
-        const own = reading.click(named) orelse return point;
-        if (std.meta.eql(area.handler, own)) return point;
+        if (reading.click(named)) |own| if (std.meta.eql(area.handler, own)) return point;
         // A button inside of a row is in its middle for who clicks there too.
         const top = reading.thing_at(point[0], point[1]) orelse return null;
         const is_inside = reading.frame.tree.is_inside(top.node, named.node);

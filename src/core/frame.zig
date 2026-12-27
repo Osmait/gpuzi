@@ -117,6 +117,8 @@ pub const Float = struct {
     takes_input: bool,
     /// Who floats it says that it has to go.
     is_dismissed: bool,
+    /// What is modal is in it, so it is not behind that.
+    holds_modal: bool,
 
     fn has(float: *const Float, x: f32, y: f32) bool {
         const box = float.box;
@@ -127,6 +129,8 @@ pub const Float = struct {
     /// has to go.
     fn is_cut_off(float: *const Float, shot: *const Shot) bool {
         if (float.is_dismissed) return true;
+        // Only what is leaving around it counts then.
+        if (float.holds_modal) return float.stop != none and shot.stops[float.stop].is_gone;
         return if (float.stop == none) shot.modal != none else shot.stops[float.stop].is_behind;
     }
 };
@@ -201,7 +205,7 @@ pub const GrabbedThumb = struct {
 
 /// The views that floated in a frame that a press fell outside of.
 pub const Outside = struct {
-    handlers: [paint.Painter.floats_max]Handler = undefined,
+    handlers: [2 * paint.Painter.floats_max]Handler = undefined,
     count: u32 = 0,
 };
 
@@ -1009,7 +1013,7 @@ pub const Frame = struct {
     pub fn present(frame: *Frame, number: Number) bool {
         const shown = frame.find_shot(number) orelse return false;
         if (shown.state == .presented) return false;
-        frame.cut_off = cut_off_since(shown, frame.presented());
+        frame.cut_off = frame.cut_off_since(shown, frame.presented());
         for (&frame.shots) |*shot| {
             if (shot.number < number) shot.state = .free;
         }
@@ -1024,9 +1028,9 @@ pub const Frame = struct {
         return true;
     }
 
-    /// Who floats something that a dialog now covers, or that is leaving, and is told as of a press
-    /// outside. Not those that were so already.
-    fn cut_off_since(shown: *const Shot, before: ?*const Shot) Outside {
+    /// Who floats something that a dialog now covers, or that is leaving, or is not described any
+    /// more, and is told as of a press outside. Not those that were so already.
+    fn cut_off_since(frame: *const Frame, shown: *const Shot, before: ?*const Shot) Outside {
         var outside: Outside = .{};
         for (shown.floats[0..shown.float_count]) |*float| {
             const handler = float.on_outside orelse continue;
@@ -1035,6 +1039,18 @@ pub const Frame = struct {
                 if (std.meta.eql(old.on_outside, float.on_outside)) break old.is_cut_off(shot);
             } else false else false;
             if (was) continue;
+            outside.handlers[outside.count] = handler;
+            outside.count += 1;
+        }
+        const last = before orelse return outside;
+        for (last.floats[0..last.float_count]) |*old| {
+            const handler = old.on_outside orelse continue;
+            // It was told already, or it closed what it floats by itself.
+            if (old.is_cut_off(last) or frame.tree.find_shown(handler.entity) != null) continue;
+            const is_there = for (shown.floats[0..shown.float_count]) |*float| {
+                if (std.meta.eql(float.on_outside, old.on_outside)) break true;
+            } else false;
+            if (is_there) continue;
             outside.handlers[outside.count] = handler;
             outside.count += 1;
         }
@@ -1173,6 +1189,7 @@ pub const Frame = struct {
 
     fn place_floats(frame: *Frame) void {
         const tree = &frame.tree;
+        const modal = if (frame.float_count > 0) frame.modal_node() else none;
         for (frame.floats[0..frame.float_count], 0..) |slot, index| {
             const view = &tree.views[slot];
             assert(view.mount != none);
@@ -1194,6 +1211,7 @@ pub const Frame = struct {
                 .stop = paint.index_of(tree, view.place.keyed),
                 .takes_input = frame.takes_input(slot),
                 .is_dismissed = tree.nodes.items(.look)[view.mount].is_dismissed,
+                .holds_modal = tree.is_inside(modal, view.mount),
             };
         }
     }
@@ -1256,7 +1274,8 @@ pub const Frame = struct {
     /// one. Two elements may have the same handler.
     pub fn is_same_click(frame: *const Frame, first: *const Clicked, second: *const Clicked) bool {
         if (!std.meta.eql(first.handler, second.handler)) return false;
-        if (first.node == none) return true;
+        // One that is gone in the frame that comes cannot be told from another one.
+        if (first.node == none or second.node == none) return true;
         if (first.node == second.node and first.made == second.made) return true;
         if (first.id.key != 0) return std.meta.eql(first.id, second.id);
         // One without a key that was made again meanwhile cannot be told from another one.

@@ -1604,3 +1604,29 @@ test "ui: an icon arrives whole although the function that made it ended" {
     _ = view.input.?(view.context, still);
     try expect_equal(2, wardrobe.count);
 }
+
+test "ui: an app that ended with a frame on its way can be painted into an image" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Lamp, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    ui.show(lamp);
+    const view = ui.view();
+    view.start.?(view.context, app.clipboard());
+    view.runs.?(view.context, true);
+    try draw_as(&ui, &app, .main, .{});
+    // It closes, and nobody says what became of that frame.
+    view.runs.?(view.context, false);
+    ui.store.notify(lamp);
+    try std.testing.expect(!view.is_in_window.?(view.context));
+    try draw_as(&ui, &app, .main, .{});
+    _ = view.outcome.?(view.context, .main, .taken);
+    try expect_equal(null, ui.window_at(.main).now.on_its_way);
+    try std.testing.expect(ui.opener == null);
+}

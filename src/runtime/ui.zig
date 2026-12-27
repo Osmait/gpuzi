@@ -449,7 +449,7 @@ pub const Ui = struct {
             .desktop = &hear_desktop,
             .runs = &runs,
             .is_in_window = &is_in_window,
-            .timers = .{ .deadline = &deadline, .pass = &pass_time },
+            .timers = .{ .deadline = &deadline, .pass = &pass_time, .now = &time_known },
             .clipboard = &hear_clipboard,
             .drop = &ui_input.hear_drop,
             .start = &start,
@@ -494,6 +494,11 @@ pub const Ui = struct {
     fn runs(context: *anyopaque, is_running: bool) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.is_running = is_running;
+        if (is_running) return;
+        // Its windows are gone. Nobody says what became of their last frames, and what is painted
+        // into an image from now on asks nothing of them.
+        ui.opener = null;
+        for (ui.windows) |*window| window.forget_frame();
     }
 
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
@@ -1486,6 +1491,11 @@ pub const Ui = struct {
             first = @min(first orelse due_ns, due_ns);
         }
         return first;
+    }
+
+    fn time_known(context: *anyopaque) u64 {
+        const ui: *const Ui = @ptrCast(@alignCast(context));
+        return ui.store.timers.now_ns;
     }
 
     fn pass_time(context: *anyopaque, time_ns: u64) Reaction {

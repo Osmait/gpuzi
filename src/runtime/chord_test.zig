@@ -346,3 +346,22 @@ test "chords: holding the second key does not run what it does alone" {
     });
     try expect_equal([4]u32{ 0, 0, 1, 2 }, case.ui.store.read(case.page).?.state.ran);
 }
+
+test "chords: a first key that the mouse forgot does nothing while it is still held" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const ms = std.time.ns_per_ms;
+    const first = key("ctrl+k").key_pressed;
+    const over: platform.Input = .{ .pointer_entered = .{ .x = 5, .y = 5 } };
+    try case.app.run(case.ui.view(), &.{
+        .{ .time_ns = 10 * ms, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 20 * ms, .event = .{ .input = key("tab") } },
+        .{ .time_ns = 30 * ms, .event = .{ .input = .{ .key_released = first.key } } },
+        .{ .time_ns = 100 * ms, .event = .{ .input = .{ .key_pressed = first } } },
+        .{ .time_ns = 200 * ms, .event = .{ .input = over } },
+        .{ .time_ns = 300 * ms, .event = .{ .input = .{ .button_pressed = .left } } },
+        .{ .time_ns = 600 * ms, .event = .{ .input = .{ .key_repeated = first } } },
+        .{ .time_ns = 640 * ms, .event = .{ .input = .{ .key_repeated = first } } },
+    });
+    try case.expect(.{ 0, 0, 0 }, 0);
+}

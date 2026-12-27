@@ -89,6 +89,9 @@ const Late = struct {
     pub fn describe(late: *const Late, context: *const Context, builder: *core.Builder) !void {
         const now = context.now_ns();
         if (late.state.width.is_moving(now)) context.next_frame();
+        // The root always has the size of the window, so what grows is in it.
+        try builder.open(.{ .style = .{ .direction = .row } });
+        defer builder.close();
         try builder.leaf(.{
             .style = .{
                 .width = .{ .points = late.state.width.value(now) },
@@ -138,12 +141,40 @@ fn check_time_and_colors(
     if (says_so != (colors == .display_p3)) return error.WrongColorsInFile;
 }
 
+/// As the `paint` of the guide, which makes one for each image.
+fn check_many_images(arena: std.mem.Allocator, loader: gpu.Loader, in_software: bool) !void {
+    var ui: runtime.Ui = try .init(arena, .{ .entities = &.{.of(Late, 1)}, .fonts = null });
+    defer ui.deinit(arena);
+    const late = try ui.create(Late, .{});
+    ui.show(late);
+    for (0..12) |index| {
+        var lease = ui.lease(late).?;
+        lease.value.state.width = .at_rest(1);
+        lease.release();
+        if (ui.inner.store.dispatch(late.on(.go)) != .ran) return error.NotStarted;
+        var app: runtime.ImageApp = undefined;
+        try app.init(arena, .{
+            .size = .{ .width = Late.side, .height = Late.side },
+            .loader = loader,
+            .in_software = in_software,
+        }, ui.view());
+        defer app.deinit(arena);
+        const image = try app.draw(ui.view());
+        const last = image.pixels[image.pixels.len - 4 ..][0..4];
+        if (last[3] != 255) {
+            std.log.err("image {d} is not finished", .{index + 1});
+            return error.MovementNotFinished;
+        }
+    }
+}
+
 /// A button at twice its size. Its letters arrive after the first frame.
 pub fn build(arena: std.mem.Allocator, loader: gpu.Loader, in_software: bool) !Painted {
     try check_photos(arena, loader, in_software);
     for ([_]stdx.Colors{ .srgb, .display_p3 }) |colors| {
         try check_time_and_colors(arena, loader, in_software, colors);
     }
+    try check_many_images(arena, loader, in_software);
     var nothing: u8 = 0;
     var ui: runtime.Ui = try .init(arena, .{
         .entities = &.{.of(elements.Button, 1)},

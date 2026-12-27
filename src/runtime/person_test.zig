@@ -330,3 +330,55 @@ test "person: a thing is found by its whole name, however long, and by no part o
     };
     for (others) |name| try std.testing.expect(!person.sees(name));
 }
+
+/// A text, and a button over it.
+const Under = struct {
+    const Context = core.Context(Under);
+
+    state: struct { is_covered: bool, is_pressed: bool = false },
+
+    pub fn press(under: *Under, _: *Context) void {
+        under.state.is_pressed = true;
+    }
+
+    pub fn describe(under: *const Under, context: *const Context, builder: *core.Builder) !void {
+        const width = 100;
+        const height = 20;
+        try builder.open(.{ .style = .{ .direction = .column, .align_items = .start } });
+        try builder.leaf(.{ .style = .{
+            .width = .{ .points = width },
+            .height = .{ .points = height },
+        } });
+        try builder.say(.{ .role = .label, .name = "Total" });
+        if (under.state.is_covered) {
+            try builder.leaf(.{
+                .style = .{
+                    .position = .absolute,
+                    .inset = .{ .left = .{ .points = 0 }, .top = .{ .points = 0 } },
+                    .width = .{ .points = width },
+                    .height = .{ .points = height },
+                },
+                .on_click = context.on(.press),
+            });
+            try builder.say(.{ .role = .button, .name = "Delete" });
+        }
+        builder.close();
+    }
+};
+
+test "person: what does not hear clicks is not clicked either when something covers it" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ false, true }) |is_covered| {
+        var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Under, 1)}, .fonts = null });
+        defer ui.deinit(allocator);
+        const under = try ui.create(Under, .{ .state = .{ .is_covered = is_covered } });
+        ui.show(under);
+        var person: Person = try .init(allocator, &ui);
+        defer person.deinit();
+        try person.waits(1);
+        if (is_covered) {
+            try std.testing.expectError(error.NotSeen, person.clicks("Total"));
+        } else try person.clicks("Total");
+        try std.testing.expect(!ui.read(under).?.state.is_pressed);
+    }
+}

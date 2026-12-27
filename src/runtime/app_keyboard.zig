@@ -139,7 +139,9 @@ pub const AppKeyboard = struct {
     pub fn forget_chord(ui: *Ui) void {
         const chord = ui.chord orelse return;
         ui.chord = null;
-        _ = write(ui, chord.window, chord.press.text.slice(), .key);
+        const is_written = write(ui, chord.window, chord.press.text.slice(), .key);
+        // It is still held, and what it repeats does nothing either.
+        if (!is_written) ui.keyboard.spent = chord.press.key;
     }
 
     /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).

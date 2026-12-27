@@ -232,6 +232,9 @@ pub const Timers = struct {
     /// Called with the time of each event, before the event itself. So what happens first runs
     /// first, also when the app was busy.
     pass: *const fn (*anyopaque, u64) Reaction,
+    /// The time that the views know. A clock of one's own goes on from it, because theirs never
+    /// goes back. Null for views that do not keep it.
+    now: ?*const fn (*anyopaque) u64 = null,
 };
 
 pub const Times = struct { cpu_ns: u64, gpu_ns: ?u64 };

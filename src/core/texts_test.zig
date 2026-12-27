@@ -787,3 +787,16 @@ test "texts: a point is looked for only in the line where it is" {
     }
     try expect(before > 4_000);
 }
+
+test "texts: a field that is new starts where its text does, whatever was there before" {
+    var window: Window = .{};
+    try window.init(40);
+    defer window.deinit();
+    const long = "0123456789abcdef";
+    try expect_equal(null, window.build(&.{field(long, &caret_at(16))}));
+    try expect_equal(38, box_of(&window, blue).?[0]);
+    var other = field(long, &caret_at(5));
+    other.key = 2;
+    try expect_equal(null, window.build(&.{other}));
+    try expect_equal(25, box_of(&window, blue).?[0]);
+}

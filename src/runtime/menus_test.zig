@@ -56,6 +56,8 @@ const Page = struct {
         asks: bool = false,
         /// What has the button of the menu is on its way out.
         leaves: bool = false,
+        /// Another page is seen, without the button of the menu.
+        hides: bool = false,
     },
 
     /// What may be done depends on what was pressed.
@@ -83,7 +85,7 @@ const Page = struct {
     pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
         try builder.open(.{ .style = .{ .align_items = .start } });
         try builder.open(.{ .key = 1, .keys = &.{ .is_leaving = page.state.leaves } });
-        try builder.leaf(.{ .view = page.state.file.view() });
+        if (!page.state.hides) try builder.leaf(.{ .view = page.state.file.view() });
         builder.close();
         try builder.leaf(.{ .view = page.state.around.view() });
         try builder.leaf(.{ .style = .{ .height = .{ .points = page.state.lower } } });
@@ -660,4 +662,18 @@ test "menus: one whose button cannot be used any more closes, and does not come 
         try case.expect(0, .none, 0);
         try expect_equal(null, case.ui.store.read(file).?.state.opened);
     }
+}
+
+test "menus: one whose button is not shown any more closes, and does not come back" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const file = case.ui.store.read(case.page).?.state.file;
+    try case.run(&.{ key("tab"), key("enter") }, 0);
+    try case.expect(1, .none, 0);
+    try change(&case, "hides", true);
+    try case.expect(0, .none, 0);
+    try expect_equal(null, case.ui.store.read(file).?.state.opened);
+    try expect_equal(0, count_of(&case.ui.store, elements.Menu));
+    try change(&case, "hides", false);
+    try case.expect(0, .none, 0);
 }

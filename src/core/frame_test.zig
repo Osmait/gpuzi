@@ -1594,3 +1594,59 @@ test "frame: who left a view that floated is told nothing in the name of what to
         try testing.expectEqual(0, frame.left_floats(before).count);
     }
 }
+
+test "frame: what floats and is modal itself is not told that something modal covers it" {
+    var limits = small;
+    limits.keys = 4;
+    var popup: Element = .{ .view = view_of(1), .floats = true, .on_click = answer(5) };
+    popup.style.position = .absolute;
+    var asks = box(20, 20, blue);
+    asks.key = 1;
+    asks.keys = &.{ .is_modal = true };
+    const button: Element = .{ .key = 2, .keys = &.{ .takes_focus = true } };
+    const Case = struct { page: []const Element, popup: []const Element, told: u32 };
+    for ([_]Case{
+        .{ .page = &.{ .{}, button, popup }, .popup = &.{asks}, .told = 0 },
+        // Something modal that is deeper in it.
+        .{ .page = &.{ .{}, button, popup }, .popup = &.{ .{}, box(5, 5, red), asks }, .told = 0 },
+        // What #298 asks for: it is beside what is modal.
+        .{ .page = &.{ .{}, button, popup, asks }, .popup = &.{box(5, 5, red)}, .told = 1 },
+    }) |case| {
+        var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+        defer frame.deinit(testing.allocator);
+        var content: Content = .{};
+        content.views[0] = &.{ .{}, button };
+        content.views[1] = case.popup;
+        frame.set_root(view_of(0));
+        try show(&frame, &content);
+        content.views[0] = case.page;
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(case.told, frame.cut_off.count);
+    }
+}
+
+test "frame: a click ends on its button also when the frame that comes made it again" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var button = box(10, 10, red);
+    button.key = 1;
+    button.on_click = answer(7);
+    var content: Content = .{};
+    // With another key, what is around it is another element, and all that is in it is new.
+    content.views[0] = &.{ .{ .key = 5 }, button };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const pressed = frame.clicked_at(5, 5).?;
+    content.views[0] = &.{ .{ .key = 6 }, button };
+    frame.mark(view_of(0));
+    const number = frame.build(content.source()).prepared;
+    frame.submit(number);
+    // Nobody has seen it yet.
+    var released = frame.clicked_at(5, 5).?;
+    try testing.expectEqual(pressed.handler, released.handler);
+    try testing.expect(frame.is_same_click(&pressed, &released));
+    try testing.expect(frame.present(number));
+    released = frame.clicked_at(5, 5).?;
+    try testing.expect(frame.is_same_click(&pressed, &released));
+}

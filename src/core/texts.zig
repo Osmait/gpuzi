@@ -422,6 +422,7 @@ pub const Texts = struct {
         texts.entries[slot].sections = .{};
         texts.entries[slot].gap = none;
         texts.entries[slot].marks = marks_of(new.written);
+        texts.entries[slot].shift = 0;
         texts.fill(slot, new);
         return slot;
     }

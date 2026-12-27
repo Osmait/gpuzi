@@ -120,6 +120,10 @@ pub const ImageApp = struct {
     /// it is `error.InWindow`.
     pub fn draw(app: *ImageApp, view: View) !Image {
         if (view.is_in_window) |is_in_window| if (is_in_window(view.context)) return error.InWindow;
+        // It may have been in a window, or painted by another one of these.
+        if (view.timers) |timers| if (timers.now) |now| {
+            app.now_ns = @max(app.now_ns, now(view.context));
+        };
         for (0..frames_max) |index| {
             const slot = app.target.start();
             app.content.clear();

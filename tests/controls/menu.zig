@@ -18,7 +18,12 @@ const open_max = 4;
 const Page = struct {
     const Context = gpuzi.Context(Page);
 
-    state: struct { button: gpuzi.Entity(gpuzi.MenuButton), told: u32 = 0, last: u32 = 0 },
+    state: struct {
+        button: gpuzi.Entity(gpuzi.MenuButton),
+        shows: bool = true,
+        told: u32 = 0,
+        last: u32 = 0,
+    },
 
     pub fn hear(page: *Page, _: *Context, choice: u32) void {
         page.state.told += 1;
@@ -27,7 +32,7 @@ const Page = struct {
 
     pub fn describe(page: *const Page, _: *const Context, builder: *gpuzi.Builder) !void {
         try builder.open(.{ .style = .{ .align_items = .start } });
-        try builder.leaf(.{ .view = page.state.button.view() });
+        if (page.state.shows) try builder.leaf(.{ .view = page.state.button.view() });
         builder.close();
     }
 };
@@ -190,6 +195,7 @@ pub fn run(gpa: std.mem.Allocator, prng: std.Random) !void {
         switch (prng.uintLessThan(u32, 24)) {
             0...17 => try strike(&case, prng),
             18...21 => try click(&case, prng),
+            22 => try leave(&case),
             else => {
                 try case.person.does(&.{
                     .{ .pointer_entered = .{ .x = 880, .y = 590 } },
@@ -251,6 +257,22 @@ fn strike(case: *Case, prng: std.Random) !void {
             model.depth -|= 1;
         },
     }
+}
+
+/// The page shows something else and comes back, and then nothing of it is open.
+fn leave(case: *Case) !void {
+    for ([_]bool{ false, true }) |shows| {
+        {
+            var lease = case.ui.lease(case.page).?;
+            defer lease.release();
+            lease.value.state.shows = shows;
+            lease.context.notify();
+        }
+        try case.person.does(&.{});
+        case.model.depth = 0;
+        try check(case);
+    }
+    case.ui.ask_focus(case.button, gpuzi.controls_key);
 }
 
 /// On an entry of any menu that is open, and the pointer goes away.
