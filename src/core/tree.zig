@@ -143,12 +143,16 @@ pub const Look = struct {
 
     /// What only groups others, without being seen or used, takes no shape.
     pub fn needs_shape(look: Look, use: Use) bool {
-        if (use.has_handler or use.has_view or use.has_text or use.has_keys) return true;
-        if (use.has_drawing) return true;
-        if (look.clips or look.hears_mouse()) return true;
-        const has_shadow = look.shadow.is_seen() or look.marks.has_shadows;
-        const is_filled = look.paints_box() or look.marks.has_pattern;
-        return is_filled or has_shadow or look.image != .none;
+        // The most common first, and one after another: each node is asked in each frame that lays
+        // them out again. Joined in one value, the compiler packs them in a vector and waits for
+        // it, which took a fifth of a frame with thousands of elements.
+        if (use.has_text or use.has_handler or use.has_view or use.has_keys) return true;
+        if (look.paints_box()) return true;
+        if (look.clips or use.has_drawing) return true;
+        if (look.hears_mouse()) return true;
+        if (look.marks.has_shadows or look.marks.has_pattern) return true;
+        if (look.shadow.is_seen()) return true;
+        return look.image != .none;
     }
 };
 
