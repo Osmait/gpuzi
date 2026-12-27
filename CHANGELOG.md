@@ -5,7 +5,7 @@ What each version brought, the newest first. What an app has to change is in
 
 Until 1.0, a new middle number may break an app and a new last number never does.
 
-## Not in a version yet
+## 0.9.0, 2026-12-27
 
 **Fixed**
 

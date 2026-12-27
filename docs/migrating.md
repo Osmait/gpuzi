@@ -2,7 +2,7 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
-## Not in a version yet
+## From 0.8.0 to 0.9.0
 
 Nothing has another name. What an app has to change:
 

@@ -9,7 +9,7 @@ state lives in entities, the views are written in code, and only what changed is
 
 ## Status
 
-**0.8.0, before 1.0.** The features are there, and it is young: few apps use it, and nearly all of them are by
+**0.9.0, before 1.0.** The features are there, and it is young: few apps use it, and nearly all of them are by
 its author. A new version may break something, and [docs/migrating.md](docs/migrating.md) then says what to
 change.
 
