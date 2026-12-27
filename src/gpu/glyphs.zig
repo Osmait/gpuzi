@@ -96,6 +96,8 @@ pub const Glyphs = struct {
     lacks_room: std.EnumArray(Kind, bool) = .initFill(false),
     /// The size of the last picture that had no room in this frame.
     refused: ?[2]u32 = null,
+    /// The size of a picture that no frame may bring, which was left out of this one.
+    too_large: ?[2]u32 = null,
     /// How tall the lowest letter was that had no room in this frame, for each width, both in
     /// tiles. The last one is for all that are wider.
     refused_letters: [refused_columns]u16 = @splat(nobody_refused),
@@ -254,8 +256,13 @@ pub const Glyphs = struct {
     }
 
     /// Whether one that was not larger had no room already in this frame. Until the next one there
-    /// is only less, so this one does not have to be drawn to know it.
-    pub fn refuses_picture(glyphs: *const Glyphs, width: u32, height: u32) bool {
+    /// is only less, so this one does not have to be drawn to know it. Also one that no frame may
+    /// bring: it takes no share, or those after it would wait for their turn for ever.
+    pub fn refuses_picture(glyphs: *Glyphs, width: u32, height: u32) bool {
+        if (!glyphs.may_hold(.picture, width, height)) {
+            glyphs.too_large = .{ width, height };
+            return true;
+        }
         const refused = glyphs.refused orelse return false;
         return width >= refused[0] and height >= refused[1];
     }
@@ -347,6 +354,7 @@ pub const Glyphs = struct {
         glyphs.images_used = 0;
         glyphs.share_last = 0;
         glyphs.refused = null;
+        glyphs.too_large = null;
         glyphs.refused_letters = @splat(nobody_refused);
         glyphs.videos = null;
         glyphs.videos_named = .empty;

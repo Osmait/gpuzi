@@ -405,7 +405,8 @@ fn Writable(comptime has_lines: bool) type {
 
         pub fn act(field: *Self, context: *Context, action: TextAction) void {
             const editor = &field.data.editor;
-            field.data.column = .none;
+            // To copy moves nothing.
+            if (action != .copy) field.data.column = .none;
             switch (action) {
                 .left => editor.move(.left, false),
                 .right => editor.move(.right, false),

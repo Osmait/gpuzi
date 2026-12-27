@@ -895,6 +895,7 @@ pub const Ui = struct {
         tell_full_atlas(window, glyphs);
         tell_full_letters(window, glyphs);
         tell_letter_left_out(window, glyphs);
+        tell_picture_left_out(window, glyphs);
         ui.tell_many_shapes(window);
     }
 
@@ -966,6 +967,16 @@ pub const Ui = struct {
         const format = "a letter of {d} by {d} pixels is missing. It is larger than what a " ++
             "frame brings, which is {d} bytes and is `upload_bytes`, and its outline has more " ++
             "than the limits of `drawings`";
+        stdx.log.warn(format, .{ size[0], size[1], glyphs.limits.upload_bytes });
+    }
+
+    fn tell_picture_left_out(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        const size = glyphs.too_large orelse return;
+        if (window.now.was_picture_left_out) return;
+        window.now.was_picture_left_out = true;
+        const format = "a piece of {d} by {d} pixels of an image is missing. Each pixel takes 4 " ++
+            "bytes, and it is more than what a frame brings, which is {d} and is " ++
+            "`upload_bytes`, or than its atlas, which is `pictures_side`";
         stdx.log.warn(format, .{ size[0], size[1], glyphs.limits.upload_bytes });
     }
 

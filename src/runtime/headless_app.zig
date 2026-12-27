@@ -79,6 +79,9 @@ pub const HeadlessApp = struct {
         /// The app never has more than its own `Ui.Options.limits.primitives`. One that asks for
         /// more than this says it here too.
         primitives_max: u32 = 32_768,
+        /// The letters and the pictures that are kept drawn, as in `App.Options.limits.glyphs`.
+        /// Each window has its own.
+        glyphs: gpu.Glyphs.Limits = .{},
         /// The longest text that can be copied or pasted.
         clipboard_bytes_max: u32 = 1 << 20,
         clipboard_picture_bytes_max: u32 = 0,
@@ -107,12 +110,13 @@ pub const HeadlessApp = struct {
             allocator: std.mem.Allocator,
             geometry: platform.Geometry,
             primitives_max: u32,
+            glyphs: gpu.Glyphs.Limits,
         ) !Other {
             var content: scene.Scene = try .init(allocator, primitives_max);
             errdefer content.deinit(allocator);
             return .{
                 .content = content,
-                .target = try .init(allocator, to_pixels(geometry), primitives_max, .{}),
+                .target = try .init(allocator, to_pixels(geometry), primitives_max, glyphs),
                 .geometry = geometry,
             };
         }
@@ -312,7 +316,8 @@ pub const HeadlessApp = struct {
         errdefer clipboard_memory.deinit(allocator);
         queue.want(.{ .windows = options.windows });
         const size = to_pixels(geometry);
-        var target: gpu.Recorder = try .init(allocator, size, options.primitives_max, .{});
+        const primitives_max = options.primitives_max;
+        var target: gpu.Recorder = try .init(allocator, size, primitives_max, options.glyphs);
         errdefer target.deinit(allocator);
         var others: [windows_max - 1]?Other = @splat(null);
         errdefer for (&others) |*other| if (other.*) |*some| some.deinit(allocator);
@@ -323,7 +328,7 @@ pub const HeadlessApp = struct {
                 .size = options.other_size,
                 .scale_120 = options.scale_120,
                 .state = geometry.state,
-            }, options.primitives_max);
+            }, options.primitives_max, options.glyphs);
             other.*.?.is_open = index < open_count;
         }
         return .{

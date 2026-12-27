@@ -127,8 +127,13 @@ fn is_start(bytes: []const u8, at: u32) bool {
     // It is not UTF-8, and where its characters start depends on what is before.
     if (first.size != at - start) return false;
     var after: Utf8 = .init(bytes[at..]);
-    return unicode.lookup(first.code).grapheme == .other and
-        unicode.lookup(after.next().?.code).grapheme == .other;
+    const last = unicode.lookup(first.code);
+    const next = unicode.lookup(after.next().?.code);
+    if (next.grapheme != .other or last.grapheme == .prepend) return false;
+    if (last.grapheme == .other) return true;
+    // A linker joins consonants and a joiner pictures, but only with some of what is before them.
+    if (next.conjunct == .consonant and last.conjunct != .none) return false;
+    return !(next.pictograph and last.grapheme == .zwj);
 }
 
 fn expect_sizes(expected: []const u32, bytes: []const u8) !void {
@@ -199,7 +204,7 @@ test "grapheme: a long text is read from near the place, and it finds the same" 
         }
     }
     // However long it is, only what is next to the place is looked at.
-    for ([_][]const u8{ "a", "ñ", "漢", "م", "👍" }) |letter| {
+    for ([_][]const u8{ "a", "ñ", "漢", "م", "👍", "e\u{301}", "क\u{93f}" }) |letter| {
         var room: [4_096]u8 = undefined;
         const count: u32 = @intCast(room.len / letter.len);
         for (0..count) |index| @memcpy(room[index * letter.len ..][0..letter.len], letter);

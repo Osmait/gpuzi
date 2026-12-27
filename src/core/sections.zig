@@ -12,6 +12,10 @@ const text = @import("text");
 const assert = stdx.assert;
 const none = layout.none;
 
+/// In glyphs. A paragraph is one section, however long it is, and nobody goes through more of one
+/// than this to find a line of it.
+pub const stop_distance_default = 1_024;
+
 /// Every section of a text has as many bytes as this, unless it is the only one. The last block of
 /// glyphs of each one has some room that nobody uses, so with fewer bytes they would take more.
 pub const size_min_default = 256;
@@ -30,6 +34,22 @@ pub const Section = struct {
     /// The first part of the text that ends after the section starts.
     part: u32 = none,
     measured: Measured = .{},
+    /// Of its lines, if it is long. They are right when `measured` is.
+    stop_first: u32 = none,
+};
+
+/// A line of a long section, from which its lines may be read. There is one for each so many
+/// glyphs: the last line that starts there or before.
+pub const Stop = struct {
+    /// Where it is in the glyphs.
+    block: u32,
+    index: u32,
+    left: u32,
+    /// What the section has before it: bytes, lines, and times the height of a usual line.
+    offset: u32,
+    lines: u32,
+    height: f32,
+    after: u32,
 };
 
 /// How tall a section was when somebody asked the last time.
@@ -67,14 +87,37 @@ pub const Kept = struct {
 pub const SectionStore = struct {
     items: []Section,
     free: stdx.FreeList(Section, "after") = .{},
+    stops: []Stop = &.{},
+    stops_free: stdx.FreeList(Stop, "after") = .{},
+    stop_distance: u32 = stop_distance_default,
 
     /// Each section has some glyph, so as many as there are blocks are always enough.
     pub fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!SectionStore {
         assert(count > 0 and count < none);
-        return .{ .items = try allocator.alloc(Section, count) };
+        var store: SectionStore = .{ .items = try allocator.alloc(Section, count) };
+        errdefer allocator.free(store.items);
+        try store.stop_each(allocator, stop_distance_default);
+        return store;
+    }
+
+    /// Before there is any section. As many glyphs as there may be never need more stops.
+    pub fn stop_each(
+        store: *SectionStore,
+        allocator: std.mem.Allocator,
+        distance: u32,
+    ) std.mem.Allocator.Error!void {
+        assert(distance > 0);
+        assert(store.free.used == 0);
+        const glyphs = store.items.len * text.glyphs_per_block;
+        const stops = try allocator.alloc(Stop, glyphs / distance);
+        allocator.free(store.stops);
+        store.stops = stops;
+        store.stops_free = .{};
+        store.stop_distance = distance;
     }
 
     pub fn deinit(store: *SectionStore, allocator: std.mem.Allocator) void {
+        allocator.free(store.stops);
         allocator.free(store.items);
         store.* = undefined;
     }
@@ -86,6 +129,8 @@ pub const SectionStore = struct {
         store.items[index] = section;
         store.items[index].before = before;
         store.items[index].after = after;
+        const count = (section.chain.count - 1) / store.stop_distance;
+        store.items[index].stop_first = store.take_stops(count);
         if (before == none) of.first = index else store.items[before].after = index;
         if (after == none) of.last = index else store.items[after].before = index;
         of.blocks += text.blocks_for(section.chain.count);
@@ -102,6 +147,23 @@ pub const SectionStore = struct {
         } else store.items[section.after].before = section.before;
         of.blocks -= text.blocks_for(section.chain.count);
         store.free.give_back(store.items, index);
+        var stop = section.stop_first;
+        while (stop != none) {
+            const next = store.stops[stop].after;
+            store.stops_free.give_back(store.stops, stop);
+            stop = next;
+        }
+    }
+
+    /// The first of them, linked. What they say comes when the section is measured.
+    fn take_stops(store: *SectionStore, count: u32) u32 {
+        var first: u32 = none;
+        for (0..count) |_| {
+            const stop = store.stops_free.take(store.stops);
+            store.stops[stop].after = first;
+            first = stop;
+        }
+        return first;
     }
 
     /// Compares from both ends. What somebody writes is in one place, so what is left between them

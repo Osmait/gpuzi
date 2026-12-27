@@ -13,7 +13,8 @@ pub const Limits = struct {
     entities: u32 = 16_384,
     /// Elements described in one frame. Enough for all the nodes at once.
     descriptions: u32 = 16_384,
-    /// Bytes of the texts described in one frame, all together.
+    /// Bytes of the texts described in one frame, all together. A screen reader reads all of the
+    /// window at once, so with less than all of it, or of the elements above, it reads a part.
     text_size: u32 = 1 << 20,
     /// Texts kept between frames, and the glyphs of all of them.
     texts: u32 = 8_192,

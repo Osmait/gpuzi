@@ -26,5 +26,8 @@ Closes: nothing.
 ## Consequences
 
 - One paragraph is one section, however long it is. A letter in one of 60 KB shapes all of it.
+- Inside of a long paragraph there are stops: for each 1,024 glyphs, the last line that starts there or before, with how
+  many lines and how much height there are before it. Painting, clicking and moving the cursor begin at the last stop
+  before what they need, so an arrow in a paragraph of 56 KB takes 1.3 million instructions and not 72 (ADR 0146).
 - The app still says how the parts of the whole text look after each letter, and all of it is compared.
 - The simulator draws each text twice, in small sections and in a single one, and both have to be the same.

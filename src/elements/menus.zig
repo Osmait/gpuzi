@@ -288,7 +288,16 @@ pub const Menu = struct {
             menu.state.child = .{ .menu = child, .at = index };
             context.notify();
         }
-        if (takes_focus) focus_first(context, menu.state.child.?.menu);
+        if (!takes_focus) return;
+        const child = menu.state.child.?.menu;
+        // It starts again, so the menus that were open inside of it are closed.
+        if (context.lease(child)) |leased| {
+            var lease = leased;
+            defer lease.release();
+            lease.value.stop_waiting(&lease.context);
+            lease.value.close_child(&lease.context);
+        }
+        focus_first(context, child);
     }
 
     /// The menu that an entry has open.

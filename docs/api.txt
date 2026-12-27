@@ -2679,6 +2679,7 @@ gpuzi.testing.HeadlessApp.Options: struct
   size: Size
   scale_120: u32
   primitives_max: u32
+  glyphs: GlyphLimits
   clipboard_bytes_max: u32
   clipboard_picture_bytes_max: u32
   drop_bytes_max: u32

@@ -14,6 +14,7 @@ const Measured = sections_zig.Measured;
 const Section = sections_zig.Section;
 const Sections = sections_zig.Sections;
 const SectionStore = sections_zig.SectionStore;
+const Stop = sections_zig.Stop;
 const assert = stdx.assert;
 const none = layout.none;
 
@@ -696,6 +697,7 @@ pub const Texts = struct {
             index += @intCast(section.measured.lines);
             rows.pass(section);
         }
+        index += @intCast(rows.start_late(.{ .y = y }));
         while (rows.next()) |_| : (index += 1) {
             if (y < rows.top) break;
         }
@@ -709,6 +711,7 @@ pub const Texts = struct {
             index += lines;
             rows.pass(section);
         }
+        index += @intCast(rows.start_late(.{ .lines = @intCast(wanted - index) }));
         while (rows.next()) |row| : (index += 1) {
             if (index == wanted) return row.top + row.height / 2;
         }
@@ -879,6 +882,7 @@ pub const Texts = struct {
             if (section.is_last or !(section.bottom <= y)) break;
             rows.pass(section);
         }
+        _ = rows.start_late(.{ .y = y });
         while (rows.next()) |row| {
             // It is in a later one. Below them all it is in the last one.
             if (y >= rows.top and rows.is_followed()) continue;
@@ -994,9 +998,49 @@ const Rows = struct {
     /// The sections that end at a byte or before it, but never the last one.
     fn pass_before(rows: *Rows, offset: u32) void {
         while (rows.ahead()) |section| {
-            if (section.is_last or section.end > offset) return;
+            if (section.is_last or section.end > offset) break;
             rows.pass(section);
         }
+        _ = rows.start_late(.{ .offset = offset });
+    }
+
+    /// What may be passed over: any of these is enough.
+    const Unwanted = struct {
+        /// The lines before the one with this byte.
+        offset: u32 = 0,
+        /// Those that end here or higher.
+        y: f32 = -std.math.inf(f32),
+        /// How far below its line a letter may be seen.
+        reach: f32 = 0,
+        /// The first ones of the section.
+        lines: u32 = 0,
+    };
+
+    /// Opens the next section at the last of its stops with nothing before it that is wanted. How
+    /// many lines were passed over.
+    fn start_late(rows: *Rows, unwanted: Unwanted) u32 {
+        const section = (rows.ahead() orelse return 0).section;
+        const stops = rows.texts.sections.stops;
+        var last: ?*const Stop = null;
+        var index = section.stop_first;
+        while (index != none) : (index = stops[index].after) {
+            const stop = &stops[index];
+            const is_before = rows.lines.offset + stop.offset <= unwanted.offset;
+            const top = rows.top_at(rows.above + stop.height);
+            const is_above = top + unwanted.reach <= unwanted.y;
+            if (!is_before and !is_above and stop.lines > unwanted.lines) break;
+            last = stop;
+        }
+        const stop = last orelse return 0;
+        if (!rows.open()) unreachable;
+        rows.lines.cursor.block = stop.block;
+        rows.lines.cursor.index = stop.index;
+        rows.lines.cursor.left = stop.left;
+        rows.lines.offset += stop.offset;
+        rows.lines_left -= stop.lines;
+        rows.inside = stop.height;
+        rows.top = rows.top_at(rows.above + rows.inside);
+        return stop.lines;
     }
 
     fn top_at(rows: *const Rows, height: f32) f32 {
@@ -1010,16 +1054,39 @@ const Rows = struct {
         var measured: Measured = .{ .limit = limit };
         var lines = rows.lines;
         lines.cursor = rows.texts.glyphs.cursor(section.chain);
-        if (!rows.entry.has_scales) {
+        const has_scales = rows.entry.has_scales;
+        if (!has_scales and section.stop_first == none) {
             const has_room = section.widths.have_room(limit);
             measured.lines = if (has_room) section.widths.lines else text.count(lines);
             measured.height = @floatFromInt(measured.lines);
         } else {
             var parts = rows.parts;
+            const stops = rows.texts.sections.stops;
+            const distance = rows.texts.sections.stop_distance;
+            var index = section.stop_first;
+            var place = distance;
             while (lines.next()) |line| {
+                while (index != none and place < section.chain.count - lines.cursor.left) {
+                    const stop = &stops[index];
+                    stop.* = .{
+                        .block = line.start.block,
+                        .index = line.start.index,
+                        .left = line.start.left,
+                        .offset = line.offset - rows.lines.offset,
+                        .lines = measured.lines,
+                        .height = measured.height,
+                        .after = stop.after,
+                    };
+                    index = stop.after;
+                    place += distance;
+                }
                 measured.lines += 1;
-                measured.height += parts.scale_in(line.offset, lines.offset);
+                measured.height += if (has_scales)
+                    parts.scale_in(line.offset, lines.offset)
+                else
+                    1;
             }
+            assert(index == none);
         }
         section.measured = measured;
         return measured;
@@ -1167,6 +1234,11 @@ pub const Pieces = struct {
                     if (section.end > range.start and !is_above) break;
                     pieces.rows.pass(section);
                 }
+                _ = pieces.rows.start_late(.{
+                    .offset = range.start,
+                    .y = pieces.clip.top,
+                    .reach = reach,
+                });
                 pieces.row = pieces.rows.next() orelse return null;
                 pieces.texts.rows_searched_count += 1;
                 pieces.row_letters = &.{};
@@ -1331,6 +1403,7 @@ pub const Seen = struct {
             seen.rows.pass(section);
             seen.parts = seen.rows.parts;
         }
+        _ = seen.rows.start_late(.{ .y = seen.clip.top, .reach = reach });
         if (seen.rows.top - reach >= seen.clip.bottom) return false;
         const row = seen.rows.next() orelse return false;
         seen.row = row;

@@ -82,7 +82,7 @@ pub const SectionsSystem = struct {
         select: [2]u32,
         ask: struct { offset: u32, x: u32, y: u32, count: i32 },
     };
-    pub const Options = struct { size_min: u32, width: u32 };
+    pub const Options = struct { size_min: u32, width: u32, stop_distance: u32 };
     pub const Situation = enum {
         one_section,
         many_sections,
@@ -92,6 +92,7 @@ pub const SectionsSystem = struct {
         composed_nothing,
         several_sizes,
         scrolled_past_a_section,
+        scrolled_past_a_stop,
         asked_in_a_late_section,
         selection_seen,
         selection_seen_late,
@@ -109,7 +110,12 @@ pub const SectionsSystem = struct {
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
-        return .{ .size_min = prng.between(1, 24), .width = prng.between(20, 120) };
+        return .{
+            // Sometimes nearly all of it is one, as with a long paragraph.
+            .size_min = if (prng.below(4) == 0) bytes_max / 2 else prng.between(1, 24),
+            .width = prng.between(20, 120),
+            .stop_distance = prng.between(1, 24),
+        };
     }
 
     pub fn init(
@@ -147,6 +153,9 @@ pub const SectionsSystem = struct {
         }
         system.frames[0].tree.texts.section_size_min = options.size_min;
         system.frames[1].tree.texts.section_size_min = bytes_max + 1;
+        for (&system.frames, [_]u32{ options.stop_distance, bytes_max * 16 }) |*frame, distance| {
+            try frame.tree.texts.sections.stop_each(arena, distance);
+        }
         return system;
     }
 
@@ -440,6 +449,7 @@ pub const SectionsSystem = struct {
         var count: u32 = 0;
         var blocks: u32 = 0;
         var before: u32 = none;
+        var stops: u32 = 0;
         var index = entry.sections.first;
         while (index != none) : (index = items[index].after) {
             const section = &items[index];
@@ -450,11 +460,14 @@ pub const SectionsSystem = struct {
             count += 1;
             blocks += (section.chain.count + 15) / 16;
             before = index;
+            var stop = section.stop_first;
+            while (stop != none) : (stop = texts.sections.stops[stop].after) stops += 1;
         }
         if (entry.sections.last != before) return error.WrongLink;
         if (size != system.content.size) return error.SectionsAreNotTheText;
         if (blocks != entry.sections.blocks) return error.WrongBlocks;
         if (blocks != texts.blocks_used()) return error.GlyphsForgotten;
+        if (stops != texts.sections.stops_free.used) return error.StopsForgotten;
         if (count == 0) system.note(.without_text);
         if (count == 1) system.note(.one_section);
         if (count > 3) system.note(.many_sections);
@@ -464,6 +477,12 @@ pub const SectionsSystem = struct {
             const height = first.height * system.style.size * system.style.line_height;
             const top = system.place_in(0).box.y;
             if (top + height * 3 < 0) system.note(.scrolled_past_a_section);
+            const stop = items[entry.sections.first].stop_first;
+            if (stop != none) {
+                const passed = texts.sections.stops[stop];
+                const down = passed.height * system.style.size * system.style.line_height;
+                if (passed.lines > 0 and top + down * 3 < 0) system.note(.scrolled_past_a_stop);
+            }
         }
     }
 

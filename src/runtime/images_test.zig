@@ -1184,6 +1184,31 @@ test "images: one that has more pieces than the atlas is told once, and one that
     }
 }
 
+test "images: one whose pieces are more than a frame brings is told, and the app rests" {
+    const allocator = std.testing.allocator;
+    for ([_]u32{ 128 * 128 * 4, 128 * 128 * 4 - 4 }, [_]bool{ false, true }) |bytes, is_told| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Wall, 1)},
+            .fonts = null,
+            .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1_024 },
+        });
+        defer ui.deinit(allocator);
+        const image = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
+        const state: @FieldType(Wall, "state") = .{ .image = image, .width = 256, .height = 256 };
+        ui.show(try ui.store.create(Wall, .{ .state = state }));
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 256, .height = 256 },
+            .glyphs = .{ .upload_bytes = bytes },
+        });
+        defer app.deinit(allocator);
+        var moments: [40]platform.Moment = undefined;
+        for (&moments, 1..) |*moment, time_ns| moment.* = .{ .time_ns = time_ns };
+        try app.run(ui.view(), &moments);
+        try expect_equal(is_told, ui.windows[0].now.was_picture_left_out);
+        try std.testing.expect(app.frame_count < 10);
+    }
+}
+
 test "images: a name is never of another image, however many there were" {
     const allocator = std.testing.allocator;
     const red = [_]u8{ 255, 0, 0, 255 };
