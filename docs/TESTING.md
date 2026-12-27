@@ -131,6 +131,16 @@ that keeps something has a model of its own in `tests/controls`.
 are instructions and bytes, and not times, so they are the same on a busy computer. What they cannot tell,
 such as the graphics card and waiting for memory, is measured by hand before a version (`docs/BENCHMARKS.md`).
 
+## Mistakes that nobody notices
+
+`zig build mutants -- layout --since origin/main` puts one small mistake at a time in a copy of the lines that
+changed, such as `<` for `<=`, and says which ones the tests of that module do not notice. Without `--since` it is any
+line of it. It stops after five minutes, or after `--seconds`.
+
+It is for whoever writes a change, and no check depends on it: some mistakes change nothing that anybody could see,
+and others are noticed by the simulator or by the whole apps, which it does not run. Look at each one, and write the
+test that is missing or take away the code that does nothing.
+
 ## A new system for the simulator
 
 To simulate something new, write a system like `src/simulator/pool_system.zig` and add it to

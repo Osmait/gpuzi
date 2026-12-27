@@ -246,6 +246,11 @@ pub const Harness = struct {
         harness.record(run.addOutputFileArg("tidy"));
         const step = b.step("tidy", "Check the style rules");
         step.dependOn(&run.step);
+        const mutants = modules.run_here(b, harness.create_tool("mutants"));
+        mutants.has_side_effects = true;
+        mutants.addPassthruArgs();
+        b.step("mutants", "Look for mistakes that no test notices: -- MODULE --since REF")
+            .dependOn(&mutants.step);
         const comments = harness.create_tool("comments");
         for ([_][]const u8{ "tidy", "comments" }) |name| {
             const compare = modules.run_here(b, comments);
@@ -272,6 +277,7 @@ pub const Harness = struct {
             for ([_][]const u8{
                 "tidy",        "comments", "plan",    "mutate",            "guide",
                 "taffy_cases", "bundle",   "allowed", "counted_allocator", "instructions",
+                "mutants",
             }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
