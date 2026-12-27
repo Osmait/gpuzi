@@ -141,6 +141,17 @@ test "svg: a clip as deep as a file may have is read" {
     }
 }
 
+test "svg: a tag that is closed with the name of another one is refused" {
+    const box = "<path d='M0 0h1v1H0z'/>";
+    const start = "<svg width='1' height='1'>";
+    try std.testing.expectEqual(255, (try pixel_of(start ++ "<g>" ++ box ++ "</g></svg>"))[3]);
+    for ([_][]const u8{ "</a></svg>", "</svg></g>", "</gg></svg>" }) |end| {
+        var room: [128]u8 = undefined;
+        const file = try std.fmt.bufPrint(&room, "{s}<g>{s}{s}", .{ start, box, end });
+        try std.testing.expectError(error.Damaged, pixel_of(file));
+    }
+}
+
 test "svg: what is hidden cuts nothing, and what is seen inside of it does" {
     const start = "<clipPath id='a'>";
     const end = "</clipPath><path clip-path='url(#a)' d='M0 0h1v1H0z'/>";

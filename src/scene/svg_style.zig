@@ -1282,6 +1282,8 @@ test "svg_style: comments, what is important, and the states of a tag" {
         .{ ".a:root{fill:red}.a{fill:lime}", "<svg class='a'/>" },
         .{ "rect{fill:red}:root{fill:lime}.a:root{fill:lime}", tag },
         .{ ".a{fill:red}.a:hover,.a:Focus,.a::before,.a:root:active{fill:lime}", tag },
+        // The tag that a state of its own would be for, as `:root` is.
+        .{ "svg{fill:red}svg:visited,svg:focus-within,svg:focus-visible{fill:lime}", "<svg/>" },
     }) |case| {
         const style = try test_style(case[0], case[1]);
         errdefer std.debug.print("{s}\n", .{case[0]});

@@ -821,6 +821,8 @@ test "tiff: a tile takes no more than what is seen of it, whatever it measures" 
             .{ .{ 1, 1_025 }, .{ side_max, side_max }, 1, null },
             .{ .{ 1, 1_024 }, .{ side_max, side_max }, samples_max, null },
             .{ .{ 1, side_max }, .{ side_max, side_max }, samples_max, null },
+            .{ .{ 1, 1 }, .{ side_max + 1, 1 }, 1, null },
+            .{ .{ 1, 1 }, .{ 1, side_max + 1 }, 1, null },
         }) |case| {
             const picture, const tile, const count, const row_size = case;
             const file = test_file(&.{

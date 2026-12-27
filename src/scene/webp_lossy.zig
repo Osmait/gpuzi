@@ -1235,3 +1235,18 @@ test "webp_lossy: an edge that is made smooth at once is what each of its lines 
     }
     for (both_count) |counts| for (counts) |count| try std.testing.expect(count > 100);
 }
+
+test "webp_lossy: a part may take all that is left, and no more" {
+    // Two parts, and how large the first one is before them.
+    for ([_]struct { u8, ?usize }{ .{ 0, 4 }, .{ 3, 1 }, .{ 4, 0 }, .{ 5, null } }) |case| {
+        const bytes = [_]u8{ case[0], 0, 0, 1, 2, 3, 4 };
+        var parts: [2]Bits = undefined;
+        const left = case[1] orelse {
+            try std.testing.expectError(error.Damaged, Decoder.split(&bytes, &parts));
+            continue;
+        };
+        try Decoder.split(&bytes, &parts);
+        try std.testing.expectEqual(case[0], parts[0].bytes.len);
+        try std.testing.expectEqual(left, parts[1].bytes.len);
+    }
+}

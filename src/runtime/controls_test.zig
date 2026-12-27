@@ -802,6 +802,18 @@ test "controls: a slider whose first value is out of its ends starts at the clos
     }
 }
 
+test "controls: from the last choice of a group the one before is next to it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const group = case.page_state().radio;
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab, key("end") });
+    for ([_]u32{ 1, 0, 2, 1 }) |wanted| {
+        try case.run(&.{key("up")});
+        try expect_equal(wanted, case.ui.store.read(group).?.state.chosen);
+    }
+}
+
 test "controls: space and enter keep what a group has chosen" {
     var case: Case = try .init();
     defer case.deinit();

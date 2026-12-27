@@ -327,7 +327,10 @@ test "area: a mark goes around what is selected, and away when it is there" {
     try case.type_text(comptime repeated(63));
     try case.type_text(comptime repeated(50));
     try expect_equal(255, case.editor().size);
-    try std.testing.expectError(error.TooLong, case.surround("`"));
+    // Nor what is longer than any text of the area.
+    for ([_][]const u8{ "`", comptime repeated(1_000) }) |mark| {
+        try std.testing.expectError(error.TooLong, case.surround(mark));
+    }
     try expect_equal(255, case.editor().size);
 }
 

@@ -416,6 +416,18 @@ test "gif: a side longer than what a PNG takes is refused, as in every other kin
     }
 }
 
+test "gif: colors may be the last bytes that there are, and not more" {
+    const bytes: [8]u8 = @splat(7);
+    // Two colors of three bytes.
+    for ([_]struct { u64, bool }{ .{ 0, true }, .{ 2, true }, .{ 3, false } }) |case| {
+        var at = case[0];
+        if (case[1]) {
+            try std.testing.expectEqual(6, (try take_colors(&bytes, &at, 0x80)).len);
+            try std.testing.expectEqual(case[0] + 6, at);
+        } else try std.testing.expectError(error.Damaged, take_colors(&bytes, &at, 0x80));
+    }
+}
+
 test "gif: a canvas without a size is as large as its first frame needs" {
     for ([_]struct { [2]u16, [2]u16, [2]u16, ?[2]u32 }{
         // What the file says, where its first frame starts, its size, and what it is read as.

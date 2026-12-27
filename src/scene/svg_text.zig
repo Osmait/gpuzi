@@ -434,6 +434,14 @@ test "svg_text: a name that the file made up is told apart" {
     try std.testing.expect(!(try tags.next()).?.open.has_own_reference());
 }
 
+test "svg_text: a name goes on through every letter that is not of ASCII" {
+    // The bytes of these go from the lowest one to the highest one that a letter has.
+    for ([_][]const u8{ "a\u{100}b", "\u{f0000}", "\u{7ff}" }) |name| {
+        for (name) |byte| try std.testing.expect(is_of_name(byte));
+    }
+    for ("<>/='\" \n&;") |byte| try std.testing.expect(!is_of_name(byte));
+}
+
 test "svg_text: a tag that is not right is refused" {
     const wrong = [_][]const u8{
         "<",   "<a",     "<a b>", "<a b=>", "<a b=1>", "<a b=\"1>", "<a <b>", "<!-- ",

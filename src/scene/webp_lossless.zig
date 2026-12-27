@@ -719,3 +719,13 @@ test "webp: a small picture may have hundreds of groups of codes, as libwebp wri
     // A large picture is counted in a type that holds its pixels.
     try std.testing.expect(room_size(.{ .width = 1_024, .height = 1_024 }) > 9 << 20);
 }
+
+test "webp_lossless: a room is taken to its last byte and no further" {
+    var bytes: [16]u8 align(room_alignment) = undefined;
+    var room: Room = .{ .bytes = &bytes };
+    try std.testing.expectEqual(1, (try room.take(u8, 1)).len);
+    // It starts where a number of that size may be.
+    try std.testing.expectEqual(3, (try room.take(u32, 3)).len);
+    try std.testing.expectError(error.NoRoom, room.take(u8, 1));
+    try std.testing.expectEqual(0, (try room.take(u8, 0)).len);
+}
