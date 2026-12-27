@@ -43,6 +43,9 @@ pub const Look = struct {
     turn: f32,
     floats: bool,
     is_dismissed: bool,
+    /// What it has inside starts away from its edges. Said here too because its style is far, and
+    /// most of the texts of a window have no padding.
+    is_padded: bool,
     marks: Marks,
 
     /// Together, so that a node stays in its budget.
@@ -96,6 +99,7 @@ pub const Look = struct {
             .turn = element.turn,
             .floats = element.floats and element.view != null,
             .is_dismissed = element.is_dismissed,
+            .is_padded = !std.meta.eql(element.style.padding, .{}),
             .marks = .from(element),
         };
     }

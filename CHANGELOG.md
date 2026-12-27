@@ -95,6 +95,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Changed**
 
+- A new size of a window takes less time and less CPU, most of all with a lot of text
+  ([figures](docs/BENCHMARKS.md)).
 - `FileKind.is_own` says that a kind of file is of the app, and only then a package for Linux names it for the whole
   desktop.
 - A font family that the computer does not have is named once in the log, with the one that is used. On a Mac

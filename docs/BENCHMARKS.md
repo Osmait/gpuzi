@@ -245,10 +245,23 @@ of the tables above, and the one with both changes (`701f68f`). The app, 3,000 r
 | At rest, CPU ms per second | **0.05** | 0.18 | 0.12 |
 
 - **A new size** took more because, with one more yes or no in the look of a node, the compiler read several of them
-  together and waited: 26 % more cycles in the same instructions. That is corrected. It still takes 0.24 ms more than on
-  23 December, and why is not known yet.
+  together and waited: 26 % more cycles in the same instructions. That is corrected. The rest of the difference is in
+  the next table.
 - **At rest** a window that nobody can see any more was drawn once for it, and is not now. What is left is the frame
   of when it is seen again, which is there on purpose: what is on the screen then has to be of that moment.
+
+On 27 December the rest of the new size was looked for, by counting instructions. The layout and the painting opened
+whole styles where they needed one field, and worked out some things twice. Again only gpuzi, four short rounds in
+turns with everything else stopped, medians in milliseconds:
+
+| Step | `982c13d` | `701f68f` | After it |
+| --- | ---: | ---: | ---: |
+| New size | **2.20** | 2.37 | 2.24 |
+| New size, CPU per frame | 3.70 | 3.77 | **3.44** |
+| New size, on the messages | **3.49** | 4.16 | 3.66 |
+| New size, on the messages, CPU per frame | 5.00 | 5.48 | **4.84** |
+
+What is left on the messages, 0.17 ms, is not explained yet.
 
 ## An app that people use
 

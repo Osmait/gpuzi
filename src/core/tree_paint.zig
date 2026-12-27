@@ -87,7 +87,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
         const outer = levels[depth - 1];
         const rect = rects[node];
         const corner: Point = .{ .x = outer.inside.x + rect.x, .y = outer.inside.y + rect.y };
-        const look = nodes.items(.look)[node];
+        const look = &nodes.items(.look)[node];
         const use = use_of(tree, node);
         levels[depth] = .{
             .inside = scrolled(tree, node, corner),
@@ -103,7 +103,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
             const clips = levels[depth].clips;
-            note_reach(tree, view, cursor, reach_of(tree, node, corner.y, rect).within(clips));
+            note_reach(tree, view, cursor, clips, reach_of(tree, node, use, corner.y, rect));
             if (look.clips) levels[depth].clip = cursor;
             if (use.has_view) note_mount(tree, node, cursor.place(), clips);
             cursor.advance(tree);
@@ -148,7 +148,8 @@ fn note_mount(tree: *Tree, node: u32, shape: u32, clips: u32) void {
     inner.mount_clips = clips;
 }
 
-fn note_reach(tree: *Tree, view: *View, at: Cursor, reach: Reach) void {
+fn note_reach(tree: *Tree, view: *View, at: Cursor, clips: u32, inner: Reach) void {
+    const reach = inner.within(clips);
     if (at.index % shapes_per_block == 0) {
         tree.block_reach[at.block] = .nowhere;
         tree.block_open[at.block] = none;
@@ -189,10 +190,9 @@ fn box_at(corner: Point, rect: layout.Rect) layout.Rect {
 }
 
 /// Where `Painter.add` would paint for a node. The rules for what is far are the same ones.
-fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
+fn reach_of(tree: *const Tree, node: u32, use: Look.Use, top: f32, rect: layout.Rect) Reach {
     const nodes = tree.nodes;
-    const look = nodes.items(.look)[node];
-    const use = use_of(tree, node);
+    const look = &nodes.items(.look)[node];
     // It leaves every clip around it.
     if (look.floats) return .everywhere;
     var highest = top;
@@ -243,7 +243,7 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     const marks = entry.marks;
     const is_marked = marks.caret != null or marks.selection != null or marks.underline != null;
     if (is_marked) return .everywhere;
-    const padding = nodes.items(.style)[node].padding;
+    const padding: layout.Edges = if (look.is_padded) nodes.items(.style)[node].padding else .{};
     const width = @max(0, rect.width - padding.left - padding.right);
     const above = top + padding.top - entry.reach();
     const height = tree.texts.height(slot, width);
