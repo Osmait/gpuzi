@@ -19,6 +19,8 @@ pub const Book = struct {
         errdefer allocator.free(room);
         const sizes = try allocator.alloc(u32, notes_max);
         errdefer allocator.free(sizes);
+        // A free place says nothing, so that the same notes are always the same bytes.
+        @memset(sizes, 0);
         const order = try allocator.alloc(u32, notes_max);
         for (order, 0..) |*place, index| place.* = @intCast(index);
         return .{ .room = room, .sizes = sizes, .order = order, .bytes_max = bytes_max };
@@ -109,7 +111,28 @@ pub const Book = struct {
         const after = book.order[book.chosen..book.count];
         std.mem.copyForwards(u32, after[0 .. after.len - 1], after[1..]);
         after[after.len - 1] = place;
+        book.sizes[place] = 0;
         book.count -= 1;
         book.chosen = @min(book.chosen, book.count -| 1);
     }
 };
+
+test "notes_book: the same notes are the same bytes, whatever was written before" {
+    const gpa = std.testing.allocator;
+    var book: Book = try .init(gpa, 3, 16);
+    defer book.deinit(gpa);
+    try std.testing.expect(book.add("kept"));
+    var rooms: [3][64]u8 = undefined;
+    const first = rooms[0][0..book.snapshot(&rooms[0]).?];
+    for ([_][]const u8{ "a", "longer" }, rooms[1..]) |other, *room| {
+        try std.testing.expect(book.add(other));
+        book.remove_chosen();
+        try std.testing.expectEqualSlices(u8, first, room[0..book.snapshot(room).?]);
+    }
+    // And going back to them leaves the places free.
+    try std.testing.expect(book.add("another"));
+    book.restore(first);
+    try std.testing.expectEqualStrings("kept", book.chosen_text());
+    try std.testing.expect(book.add("one") and book.add("two") and !book.add("three"));
+    try std.testing.expectEqualStrings("kept", book.text(2));
+}

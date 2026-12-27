@@ -1035,3 +1035,39 @@ test "controls: the end of a slider is a step too, when the last one does not fi
         try expect_equal(range.max, lease.value.state.value);
     }
 }
+
+test "controls: from the end of a slider the step before is the next one, however close it is" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var lease = case.ui.store.lease(case.page_state().slider).?;
+    defer lease.release();
+    const state = &lease.value.state;
+    state.on_change = null;
+    const Way = struct { min: f32, max: f32, step: f32, before: f32, page: f32 };
+    for ([_]Way{
+        .{ .min = 0, .max = 10_001, .step = 2_000, .before = 10_000, .page = 0 },
+        .{ .min = -5, .max = 40_001, .step = 2_000, .before = 39_995, .page = 21_995 },
+        // The last one is nearly whole, or whole.
+        .{ .min = 0, .max = 9_999, .step = 2_000, .before = 8_000, .page = 0 },
+        .{ .min = 0, .max = 10_000, .step = 2_000, .before = 8_000, .page = 0 },
+        // None of these can be written exactly.
+        .{ .min = 0, .max = 1, .step = 0.1, .before = 0.9, .page = 0 },
+        .{ .min = -0.3, .max = 1.2, .step = 0.1, .before = 1.1, .page = 0.2 },
+        .{ .min = 0, .max = 0.7, .step = 0.01, .before = 0.69, .page = 0.6 },
+        .{ .min = 100, .max = 101, .step = 0.1, .before = 100.9, .page = 100 },
+    }) |way| {
+        state.min = way.min;
+        state.max = way.max;
+        state.step = way.step;
+        const rounding = 1e-6 * @max(@abs(way.min), @abs(way.max));
+        for ([_]elements.ControlAction{ .previous, .page_previous }) |action| {
+            state.value = way.max;
+            lease.value.act(&lease.context, action);
+            const wanted = if (action == .previous) way.before else way.page;
+            try std.testing.expectApproxEqAbs(wanted, state.value, rounding);
+            if (action == .page_previous) continue;
+            lease.value.act(&lease.context, .next);
+            try expect_equal(way.max, state.value);
+        }
+    }
+}

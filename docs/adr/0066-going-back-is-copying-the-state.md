@@ -20,7 +20,8 @@ Closes: nothing.
    wait, and the rest is lost.
 6. **A place never has the same handle twice,** also after going on from the past.
 7. **It takes 4 MiB for the moments and 1 MiB for the data of the dead.** The oldest moment leaves when there is
-   no more room. It is there when the inspector is.
+   no more room. It is there when the inspector is. Then a new one is written apart first, in another 4 MiB, so
+   that nobody leaves when nothing changed.
 
 ## Why
 

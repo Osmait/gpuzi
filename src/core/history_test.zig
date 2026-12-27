@@ -286,3 +286,39 @@ test "history: a full room keeps as many moments as fit in it, wherever the olde
     }
     try expect(most > 5);
 }
+
+test "history: with a full room, a moment that is like the last one makes nobody leave" {
+    // One with a note takes 21 bytes.
+    for ([_]struct { bytes_max: u32, kept: u32 }{
+        .{ .bytes_max = 42, .kept = 2 }, .{ .bytes_max = 62, .kept = 2 },
+        .{ .bytes_max = 32, .kept = 1 }, .{ .bytes_max = 21, .kept = 1 },
+    }) |case| {
+        var store: core.Store = try .init(allocator, &.{.of(Note, 1)});
+        defer store.deinit(allocator);
+        const options: core.History.Options = .{ .bytes_max = case.bytes_max };
+        var history: core.History = try .init(allocator, options, &store);
+        defer history.deinit(allocator, &store);
+        store.history = &history;
+        var freed_count: u32 = 0;
+        const note = try create_note(&store, &freed_count);
+        // Three of them, so that the last one is after the others and also around the end.
+        for (1..5) |value| {
+            {
+                const lease = store.lease(note).?;
+                defer lease.release();
+                lease.value.state.value = @intCast(value);
+            }
+            history.remember(&store, value * 10);
+            const count: u32 = @min(case.kept, @as(u32, @intCast(value)));
+            for (0..3) |again| {
+                try expect_equal(count, history.count);
+                for (0..count) |index| {
+                    const time_ns = (value - count + 1 + index) * 10;
+                    try expect_equal(time_ns, history.time_of(@intCast(index)));
+                }
+                history.remember(&store, value * 10 + again + 1);
+            }
+        }
+        try expect_equal(0, history.lost_count);
+    }
+}

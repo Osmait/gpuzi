@@ -80,7 +80,7 @@ const options: gpuzi.Ui.Options = .{
     .shortcuts_max = shortcuts_max,
 };
 
-fn show_counter(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
+fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextArea) {
     var area: gpuzi.TextArea = try .init(gpa, .{
         .bytes_max = 1024,
         .placeholder = "f2 more",
@@ -95,8 +95,13 @@ fn show_counter(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
             .border_color = theme.border,
         },
     });
+    // It is of the store only once it is there.
     errdefer area.deinit();
-    const field = try ui.create(gpuzi.TextArea, area);
+    return ui.create(gpuzi.TextArea, area);
+}
+
+fn show_counter(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
+    const field = try create_field(gpa, ui);
     const counter = try ui.create(Counter, .{ .state = .{ .field = field } });
     var lease = ui.lease(field).?;
     defer lease.release();
@@ -151,4 +156,12 @@ test "keys: the page shows both keys of a shortcut of two" {
     try person.presses("ctrl+k");
     try person.presses("ctrl+m");
     try expect(person.sees("1"));
+}
+
+test "keys: the text is freed once, also when there is no room for the counter" {
+    const gpa = std.testing.allocator;
+    var ui: gpuzi.Ui = try .init(gpa, options);
+    defer ui.deinit(gpa);
+    _ = try ui.create(Counter, .{ .state = .{ .field = undefined } });
+    try std.testing.expectError(error.EntitiesFull, show_counter(gpa, &ui));
 }

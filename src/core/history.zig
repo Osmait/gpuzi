@@ -16,6 +16,9 @@ const assert = stdx.assert;
 pub const History = struct {
     /// Every moment, one after the other.
     bytes: []u8,
+    /// As large as `bytes`. A moment that does not fit after the last one is written here first, to
+    /// know whether it is another one before anything leaves.
+    apart: []u8,
     moments: []Moment,
     first: u32 = 0,
     count: u32 = 0,
@@ -85,6 +88,8 @@ pub const History = struct {
         assert(options.moments_max >= 2);
         const bytes = try allocator.alloc(u8, options.bytes_max);
         errdefer allocator.free(bytes);
+        const apart = try allocator.alloc(u8, options.bytes_max);
+        errdefer allocator.free(apart);
         const moments = try allocator.alloc(Moment, options.moments_max);
         errdefer allocator.free(moments);
         const graves = try allocator.alloc(Grave, options.graves_max);
@@ -100,6 +105,7 @@ pub const History = struct {
         @memset(created_after, 0);
         return .{
             .bytes = bytes,
+            .apart = apart,
             .moments = moments,
             .graves = graves,
             .grave_bytes = grave_bytes,
@@ -118,6 +124,7 @@ pub const History = struct {
         allocator.free(history.grave_bytes);
         allocator.free(history.graves);
         allocator.free(history.moments);
+        allocator.free(history.apart);
         allocator.free(history.bytes);
         history.* = undefined;
     }
@@ -140,42 +147,64 @@ pub const History = struct {
     /// may be running.
     pub fn remember(history: *History, store: *Store, time_ns: u64) void {
         if (history.seen != null) return;
-        var is_at_start = false;
-        while (true) {
+        for ([_]bool{ false, true }) |is_at_start| {
+            // Then there is only one place.
+            if (is_at_start and history.goes_around()) break;
             const space = history.space_after_last(is_at_start);
-            const offset = space.start;
-            var writer: Writer = .{ .room = history.bytes[offset..space.end] };
-            const size = history.write_moment(store, &writer) orelse {
-                // It goes around, and only the oldest ones have to leave room for it.
-                if (!is_at_start and !history.goes_around()) {
-                    is_at_start = true;
-                    continue;
-                }
-                if (history.count == 0) {
-                    history.lost_count += 1;
-                    return history.forget_all(store);
-                }
-                history.forget_oldest(store);
-                continue;
-            };
-            if (history.count > 0) {
-                const last = history.moment_at(history.count - 1);
-                const is_same = std.mem.eql(u8, history.contents(last), writer.room[0..size]);
-                if (is_same and history.has_timers(last, &store.timers)) return;
-            }
-            // What was just written stays where it is.
-            if (history.count == history.moments.len) history.forget_oldest(store);
-            history.count += 1;
-            history.number_last += 1;
-            history.moment_at(history.count - 1).* = .{
-                .number = history.number_last,
-                .time_ns = time_ns,
-                .offset = offset,
-                .size = size,
-                .timer_count = store.timers.count,
-                .now_ns = store.timers.now_ns,
-            };
-            return;
+            var writer: Writer = .{ .room = history.bytes[space.start..space.end] };
+            const size = history.write_moment(store, &writer) orelse continue;
+            if (history.is_last(store, writer.room[0..size])) return;
+            return history.add(store, time_ns, .{ .start = space.start, .size = size });
+        }
+        // The oldest ones have to leave, but only if this is another moment.
+        var writer: Writer = .{ .room = history.apart };
+        const size = history.write_moment(store, &writer) orelse {
+            history.lost_count += 1;
+            return history.forget_all(store);
+        };
+        if (history.is_last(store, writer.room[0..size])) return;
+        const start = history.clear_room(store, writer.used);
+        @memcpy(history.bytes[start..][0..writer.used], history.apart[0..writer.used]);
+        history.add(store, time_ns, .{ .start = start, .size = size });
+    }
+
+    /// Whether everything is as in the last moment.
+    fn is_last(history: *const History, store: *const Store, written: []const u8) bool {
+        if (history.count == 0) return false;
+        const last = history.moment_at(history.count - 1);
+        return std.mem.eql(u8, history.contents(last), written) and
+            history.has_timers(last, &store.timers);
+    }
+
+    /// Its bytes are already in their place, and stay there.
+    fn add(
+        history: *History,
+        store: *Store,
+        time_ns: u64,
+        where: struct { start: u32, size: u32 },
+    ) void {
+        if (history.count == history.moments.len) history.forget_oldest(store);
+        history.count += 1;
+        history.number_last += 1;
+        history.moment_at(history.count - 1).* = .{
+            .number = history.number_last,
+            .time_ns = time_ns,
+            .offset = where.start,
+            .size = where.size,
+            .timer_count = store.timers.count,
+            .now_ns = store.timers.now_ns,
+        };
+    }
+
+    /// Where that many bytes fit, once enough of the oldest ones left.
+    fn clear_room(history: *History, store: *Store, size: u32) u32 {
+        assert(size <= history.bytes.len);
+        while (true) : (history.forget_oldest(store)) {
+            const after = history.space_after_last(false);
+            if (after.end - after.start >= size) return after.start;
+            // Around the end, and only the oldest ones have to leave room for it.
+            const first = history.space_after_last(true);
+            if (first.end - first.start >= size) return first.start;
         }
     }
 

@@ -787,8 +787,19 @@ pub const Slider = struct {
         const at = (value - state.min) / state.step;
         // What comes out of a division is not exactly a step.
         const is_on_step = @abs(at - @round(at)) <= @max(1e-3, at * 1e-6);
-        const from = if (is_on_step) @round(at) else if (count > 0) @floor(at) else @ceil(at);
+        const from = if (count < 0 and slider.is_past_steps(@round(at)))
+            @round(at) + 1
+        else if (is_on_step) @round(at) else if (count > 0) @floor(at) else @ceil(at);
         return state.min + (from + count) * state.step;
+    }
+
+    /// At the end, when the last step is so short that the division nearly gives the one before.
+    fn is_past_steps(slider: *const Slider, step: f32) bool {
+        const state = &slider.state;
+        if (state.value != state.max) return false;
+        const largest = @max(@abs(state.min), @abs(state.max));
+        const rounding = 4 * std.math.floatEps(f32) * largest;
+        return state.max - (state.min + step * state.step) > rounding;
     }
 
     /// One that is no number, or so small that nobody could count them, is as if there were none.

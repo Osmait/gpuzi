@@ -1306,6 +1306,8 @@ pub const Harness = struct {
         harness.add_test(step, "bar", harness.create_module(view, .safe, &.{gpuzi}));
         const basket = b.path("examples/basket_view.zig");
         harness.add_test(step, "basket", harness.create_module(basket, .safe, &.{gpuzi}));
+        const book = b.path("examples/notes_book.zig");
+        harness.add_test(step, "notes_book", harness.create_module(book, .safe, &.{}));
     }
 
     /// Uses each program of the guide without a desktop, and looks for the code that the documents
