@@ -3902,4 +3902,204 @@
         .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><defs><linearGradient id=\"g\" x2=\".7\" y2=\".6\" spreadMethod=\"reflect\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\" fx=\".4\"><stop offset=\".1\" stop-color=\"gold\"/><stop offset=\"1\" stop-color=\"#046\" stop-opacity=\".6\"/></radialGradient><clipPath id=\"c\"><path d=\"M4 10 60 4 50 60 12 52z\"/></clipPath></defs><path d=\"M46 30C37 35 29 1 1 34S24 60 14 29z\" fill=\"gold\" stroke=\"url(#r)\" stroke-width=\"7\" fill-rule=\"evenodd\"/><path d=\"M48 27C11 2 59 47 10 17S21 15 7 0z\" fill=\"none\" stroke=\"none\" stroke-width=\"1\" stroke-dasharray=\"5 6\" transform=\"skewX(14) scale(0.5)\"/></svg>",
         .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlJWVb4J9ZH1YX3pgd4aKlpaWlpaWlpaWeohinJ4rragmlpoxYXtSVnR+a3+Ik5SVybgY9tIEtKlhlZaMjpKOhY2PlZaWlpaW/tYAxbUbn5x/lpaWlpaWlpaWlpaWlpaWjJQ3dYVxlpaWlpaWlpaWlpaWlpaWlpaWf4mPlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
     },
+    .{
+        .name = "clip around 1",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g clip-rule=\"evenodd\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 2",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g clip-rule=\"evenodd\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 3",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" clip-rule=\"evenodd\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 4",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g style=\"clip-rule:evenodd\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 5",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g style=\"clip-rule:evenodd\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 6",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" style=\"clip-rule:evenodd\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 7",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g visibility=\"hidden\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 8",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g visibility=\"hidden\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 9",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" visibility=\"hidden\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 10",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g fill-rule=\"evenodd\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 11",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g fill-rule=\"evenodd\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 12",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" fill-rule=\"evenodd\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 13",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g display=\"none\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 14",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g display=\"none\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 15",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" display=\"none\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 16",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g opacity=\".5\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 17",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g opacity=\".5\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 18",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" opacity=\".5\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWS4tLS4tLS4tLS4tLS4tLS4tLlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 19",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g transform=\"translate(12)\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 20",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g transform=\"translate(12)\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 21",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" transform=\"translate(12)\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWS4tLAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 22",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g clip-rule=\"evenodd\" visibility=\"hidden\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 23",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><g clip-rule=\"evenodd\" visibility=\"hidden\"><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 24",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\" clip-rule=\"evenodd\" visibility=\"hidden\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 25",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g clip-rule=\"evenodd\"><clipPath id=\"c\" clip-rule=\"nonzero\"><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 26",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g clip-rule=\"evenodd\"><g><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 27",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g visibility=\"hidden\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\" visibility='visible'/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 28",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><style>.a{clip-rule:evenodd}</style><g class=\"a\"><clipPath id=\"c\" ><path d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></clipPath></g><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "clip around 29",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g clip-rule=\"evenodd\"><clipPath id=\"c\" ><use href='#p'/></clipPath></g><defs><path id='p' d=\"M4 4h56v56H4zM20 20h24v24H20z\"/></defs><rect x=\"8\" y=\"8\" width=\"48\" height=\"48\" fill=\"green\" clip-path=\"url(#c)\" /></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAS4tLlpaWlpaWS4tLAIAAlpaWlpaWAIAAJoYmS4tLS4tLJoYmAIAAlpaWlpaWAIAAAIAAAIAAAIAAAIAAAIAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "arrow 1",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-start=\"url(#a)\" marker-end=\"none\"/></svg>",
+        .refused = true,
+    },
+    .{
+        .name = "arrow 2",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-end=\"none\" marker-start=\"url(#a)\"/></svg>",
+        .refused = true,
+    },
+    .{
+        .name = "arrow 3",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" style=\"marker-start:url(#a);marker-mid:none;marker-end:none\"/></svg>",
+        .refused = true,
+    },
+    .{
+        .name = "arrow 4",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" style=\"marker:none;marker-end:url(#a)\"/></svg>",
+        .refused = true,
+    },
+    .{
+        .name = "arrow 5",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" style=\"marker-end:url(#a);marker:none\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWdXWRlZWWlpaWlpaWlZWWdXWRlpaWlpaWiIiUYWGOlpaWlpaWYWGOiIiUlpaWlpaWlpaWbW2Qe3uSe3uSbW2QlpaWlpaWlpaWlpaWlpaWWFiNWFiNlpaWlpaWlpaWlpaWlpaWlpaWkZGVkZGVlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "arrow 6",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-end=\"url(#a)\" style=\"marker-end:none\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWdXWRlZWWlpaWlpaWlZWWdXWRlpaWlpaWiIiUYWGOlpaWlpaWYWGOiIiUlpaWlpaWlpaWbW2Qe3uSe3uSbW2QlpaWlpaWlpaWlpaWlpaWWFiNWFiNlpaWlpaWlpaWlpaWlpaWlpaWkZGVkZGVlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "arrow 7",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" style=\"marker:url(#a);marker-mid:none\"/></svg>",
+        .refused = true,
+    },
+    .{
+        .name = "arrow 8",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-start=\"url(#a)\" style=\"marker:none\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWdXWRlZWWlpaWlpaWlZWWdXWRlpaWlpaWiIiUYWGOlpaWlpaWYWGOiIiUlpaWlpaWlpaWbW2Qe3uSe3uSbW2QlpaWlpaWlpaWlpaWlpaWWFiNWFiNlpaWlpaWlpaWlpaWlpaWlpaWkZGVkZGVlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "arrow 9",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-start=\"none\" marker-mid=\"none\" marker-end=\"none\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWdXWRlZWWlpaWlpaWlZWWdXWRlpaWlpaWiIiUYWGOlpaWlpaWYWGOiIiUlpaWlpaWlpaWbW2Qe3uSe3uSbW2QlpaWlpaWlpaWlpaWlpaWWFiNWFiNlpaWlpaWlpaWlpaWlpaWlpaWkZGVkZGVlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "arrow 10",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><g marker-end=\"url(#a)\"><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-end=\"none\"/></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWdXWRlZWWlpaWlpaWlZWWdXWRlpaWlpaWiIiUYWGOlpaWlpaWYWGOiIiUlpaWlpaWlpaWbW2Qe3uSe3uSbW2QlpaWlpaWlpaWlpaWlpaWWFiNWFiNlpaWlpaWlpaWlpaWlpaWlpaWkZGVkZGVlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "arrow 11",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><marker id=\"a\" markerWidth=\"8\" markerHeight=\"8\" refX=\"4\" refY=\"4\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"red\"/></marker><g marker-end=\"url(#a)\"><path d=\"M12 12L32 40L52 12\" fill=\"none\" stroke=\"navy\" stroke-width=\"3\" marker-start=\"none\"/></g></svg>",
+        .refused = true,
+    },
 }

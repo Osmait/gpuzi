@@ -24,7 +24,7 @@ These are the new general checks. They run in `zig build ci`:
 - **One script for every system.** `src/platform/window_script.zig` opens, closes, hides and resizes three
   windows, with the focus, the mouse and a button. Each system says it in its own way, also late, and the app has
   to hear the same.
-- **Drawings as others draw them.** `tests/svg_cases.zon` has 780 small SVG files, and how at least two of Firefox,
+- **Drawings as others draw them.** `tests/svg_cases.zon` has 820 small SVG files, and how at least two of Firefox,
   resvg and librsvg draw each one. gpuzi has to draw the same, or be written there as refusing it.
 
 ## Why

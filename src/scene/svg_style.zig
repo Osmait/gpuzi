@@ -58,8 +58,8 @@ pub const Style = struct {
     color: Color = black,
     is_visible: bool = true,
     stroke_is_first: bool = false,
-    /// What inside asks for something that is not drawn here, such as an arrow at each end.
-    has_markers: bool = false,
+    /// Which ends of a line ask for an arrow, which is not drawn here.
+    markers: std.EnumArray(End, bool) = .initFill(false),
     own: Own = .{},
 
     /// What does not pass to the tags inside.
@@ -88,6 +88,12 @@ pub const Style = struct {
         /// A shape that is said right there, such as `circle()`.
         clip: bool = false,
     };
+
+    const End = enum { start, mid, end };
+
+    pub fn has_markers(style: *const Style) bool {
+        return style.markers.get(.start) or style.markers.get(.mid) or style.markers.get(.end);
+    }
 
     pub fn color_of(style: *const Style, paint: Paint) ?Color {
         return switch (paint) {
@@ -127,17 +133,12 @@ pub const Style = struct {
     const weight_of_own = 1 << 62;
     const weight_of_important = 1 << 63;
 
-    /// How much the rule weighs that said each property last. The ones of the arrows are one.
+    /// How much the rule weighs that said each property last.
     const Said = struct {
         weights: [std.enums.values(Property).len]u64 = @splat(0),
 
         fn weight(said: *Said, property: Property) *u64 {
-            return &said.weights[
-                @backingInt(switch (property) {
-                    .@"marker-start", .@"marker-mid", .@"marker-end" => .marker,
-                    else => property,
-                })
-            ];
+            return &said.weights[@backingInt(property)];
         }
     };
 
@@ -161,6 +162,14 @@ pub const Style = struct {
                 weight |= weight_of_important;
             }
             const property = names.get(declaration.name) orelse continue;
+            if (property == .marker) {
+                // The short name says the three, each one where nothing heavier did.
+                for ([_]Property{ .@"marker-start", .@"marker-mid", .@"marker-end" }) |end| {
+                    const said = rule.said.weight(end);
+                    if (said.* <= weight and style.set(end, wanted, outer, view)) said.* = weight;
+                }
+                continue;
+            }
             const heaviest = rule.said.weight(property);
             if (heaviest.* > weight) continue;
             if (style.set(property, wanted, outer, view)) heaviest.* = weight;
@@ -280,9 +289,10 @@ pub const Style = struct {
             .display => style.own.is_shown = !is_none,
             .@"paint-order" => style.stroke_is_first = is_before(value, "stroke", "fill"),
             .@"clip-path" => style.set_clip(value, is_none),
-            .marker, .@"marker-start", .@"marker-mid", .@"marker-end" => {
-                style.has_markers = !is_none;
-            },
+            .marker => style.markers = .initFill(!is_none),
+            .@"marker-start" => style.markers.set(.start, !is_none),
+            .@"marker-mid" => style.markers.set(.mid, !is_none),
+            .@"marker-end" => style.markers.set(.end, !is_none),
             .filter => style.own.beyond.filter = !is_none,
             .mask => style.own.beyond.mask = !is_none,
             .@"vector-effect" => style.own.beyond.vector_effect = !is_none,
@@ -329,9 +339,10 @@ pub const Style = struct {
             .@"vector-effect" => style.own.beyond.vector_effect = outer.own.beyond.vector_effect,
             // The place of the tag around, which is not known here.
             .transform => style.own.moves = .as_style,
-            .marker, .@"marker-start", .@"marker-mid", .@"marker-end" => {
-                style.has_markers = outer.has_markers;
-            },
+            .marker => style.markers = outer.markers,
+            .@"marker-start" => style.markers.set(.start, outer.markers.get(.start)),
+            .@"marker-mid" => style.markers.set(.mid, outer.markers.get(.mid)),
+            .@"marker-end" => style.markers.set(.end, outer.markers.get(.end)),
         }
     }
 };
@@ -1310,5 +1321,19 @@ test "svg_style: what is said last of each effect counts, and of no other one" {
     }) |case| {
         const style = try test_style(case.sheet, case.tag);
         try std.testing.expectEqual(case.is_beyond, style.own.is_beyond());
+    }
+}
+
+test "svg_style: an arrow at one end stays when the other end has none" {
+    for ([_]struct { bool, []const u8 }{
+        .{ true, "<path marker-start='url(#a)' marker-end='none'/>" },
+        .{ true, "<path marker-end='none' marker-start='url(#a)'/>" },
+        .{ true, "<path style='marker-start:url(#a);marker-mid:none;marker-end:none'/>" },
+        .{ true, "<path style='marker:none;marker-end:url(#a)'/>" },
+        .{ false, "<path style='marker-end:url(#a);marker:none'/>" },
+        .{ false, "<path marker-end='url(#a)' style='marker-end:none'/>" },
+    }) |case| {
+        const style = try test_style("", case[1]);
+        try std.testing.expectEqual(case[0], style.has_markers());
     }
 }

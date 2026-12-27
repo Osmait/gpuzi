@@ -191,14 +191,14 @@ pub fn next_frame(bytes: []const u8, at: *u64, header: *const Header) Error!?Fra
 /// What `decode` needs besides the place of the pixels.
 pub fn room_size(frame: *const Frame) usize {
     const size: Size = .{ .width = frame.width, .height = frame.height };
-    var result: usize = lossless.room_alignment;
+    const result: usize = lossless.room_alignment;
     if (frame.is_lossless) return result + lossless.room_size(size);
-    result += lossy.room_size(size);
-    // The transparency stays there while the rest is read.
-    if (frame.alpha != null) {
-        result += @as(usize, size.width) * size.height + lossless.room_size(size);
-    }
-    return result;
+    if (frame.alpha == null) return result + lossy.room_size(size);
+    // The transparency stays there while the rest is read, and what reading it took does not. Its
+    // codes are of one color and not of four, so they may take less.
+    const count = @as(usize, size.width) * size.height;
+    const less: usize = @min(count, 1 << 20);
+    return result + count + @max(lossless.room_size(size) - less, lossy.room_size(size));
 }
 
 /// Enough for any frame of this size or less.

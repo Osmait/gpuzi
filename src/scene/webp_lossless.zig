@@ -36,11 +36,14 @@ pub fn read_size(bytes: []const u8) Error!Size {
     return .{ .width = (word & 0x3fff) + 1, .height = (word >> 14 & 0x3fff) + 1 };
 }
 
-/// What reading a picture takes, with its pixels. The codes of a file that has more of them than
-/// any program writes do not fit, and it is refused.
+/// What reading a picture takes, with its pixels: four bytes each, one for the small pictures that
+/// come with it, and the codes. A file of many small textures has a group of them for each one, of
+/// about a kilobyte for 256 pixels or more. One with more than that is refused.
 pub fn room_size(size: Size) usize {
     const count = @as(usize, size.width) * size.height;
-    return count * 4 + count + 128 * 1_024;
+    // Said with its type, because the least of both would be of one where four times does not fit.
+    const codes_pixels: usize = @min(count, 1 << 20);
+    return count * 4 + count + 128 * 1_024 + 4 * codes_pixels;
 }
 
 /// Alpha, red, green and blue of each pixel, from the highest byte to the lowest one. They are at
@@ -660,4 +663,59 @@ test "webp: the codes of a small picture leave their room to the one that uses i
     var short: Bits = .{ .bytes = &.{} };
     try std.testing.expectError(error.Damaged, read_pixels(&short, size, &pixels, &room, 0, &.{}));
     try std.testing.expectEqual(24, room.used);
+}
+
+const TestBits = struct {
+    bytes: [8_192]u8 = @splat(0),
+    count: u32 = 0,
+
+    fn put(bits: *TestBits, value: u32, size: u32) void {
+        for (0..size) |index| {
+            const bit: u8 = @intCast(value >> @intCast(index) & 1);
+            bits.bytes[bits.count / 8] |= bit << @intCast(bits.count % 8);
+            bits.count += 1;
+        }
+    }
+
+    /// A code with one symbol, or with two.
+    fn code(bits: *TestBits, symbols: []const u8) void {
+        bits.put(1, 1);
+        bits.put(@intCast(symbols.len - 1), 1);
+        bits.put(1, 1);
+        for (symbols) |symbol| bits.put(symbol, 8);
+    }
+};
+
+/// Of 64 x 64 pixels, without transforms or cache, in squares of four pixels. The first one has the
+/// last of `400 + 1` groups or of `1_000 + 1`, and all of them say the same color.
+fn write_groups(bits: *TestBits, last: enum { few, many }) void {
+    bits.put(0b100, 3);
+    bits.put(0, 3);
+    bits.put(0, 1);
+    const count: u32 = if (last == .few) 401 else 1_001;
+    const greens = [_]u8{ 0, @truncate(count - 1) };
+    const reds = [_]u8{ 0, @intCast((count - 1) >> 8) };
+    for ([_][]const u8{ &greens, &reds, &.{0}, &.{0}, &.{0} }) |symbols| bits.code(symbols);
+    for (0..16 * 16) |index| bits.put(if (index == 0) 0b11 else 0, 2);
+    for (0..count) |_| for ([_]u8{ 200, 10, 20, 255, 0 }) |symbol| bits.code(&.{symbol});
+}
+
+test "webp: a small picture may have hundreds of groups of codes, as libwebp writes them" {
+    const size: Size = .{ .width = 64, .height = 64 };
+    const allocator = std.testing.allocator;
+    const bytes = try allocator.alignedAlloc(u8, .fromByteUnits(room_alignment), room_size(size));
+    defer allocator.free(bytes);
+    var few: TestBits = .{};
+    write_groups(&few, .few);
+    var room: Room = .{ .bytes = bytes };
+    const pixels = try read_stream(few.bytes[0 .. (few.count + 7) / 8], size, &room);
+    for (pixels) |pixel| try std.testing.expectEqual(0xff0a_c814, pixel);
+    // No program writes more groups than squares, and there is no end to them.
+    var many: TestBits = .{};
+    write_groups(&many, .many);
+    room = .{ .bytes = bytes };
+    const stream = many.bytes[0 .. (many.count + 7) / 8];
+    try std.testing.expectError(error.NoRoom, read_stream(stream, size, &room));
+    // A large picture is counted in a type that holds its pixels.
+    try std.testing.expect(room_size(.{ .width = 1_024, .height = 1_024 }) > 9 << 20);
 }

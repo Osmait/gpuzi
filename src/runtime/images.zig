@@ -430,7 +430,8 @@ pub const Images = struct {
         return switch (failure) {
             // Whoever asks looked at its first bytes.
             error.NotPhoto => unreachable,
-            error.NoRoom => error.ImagesFull,
+            // It had what one of its size may take, so a larger room for images changes nothing.
+            error.NoRoom => error.Unsupported,
             else => |other| other,
         };
     }

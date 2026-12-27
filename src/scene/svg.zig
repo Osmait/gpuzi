@@ -190,3 +190,40 @@ test {
     _ = text;
     _ = @import("svg_style.zig");
 }
+
+test "svg: a clip takes the rule of the tags around it, and whether they are hidden" {
+    const clip = "<clipPath id='a'><path d='M0 0h1v1H0zM0 0h.5v1H0z'/></clipPath>";
+    const seen = "<path clip-path='url(#a)' d='M0 0h1v1H0z'/>";
+    try expect_alpha(255, clip ++ seen);
+    try expect_alpha(128, "<g clip-rule='evenodd'>" ++ clip ++ "</g>" ++ seen);
+    // Of what is around the clip, and not of what uses it.
+    try expect_alpha(255, clip ++ "<g clip-rule='evenodd'>" ++ seen ++ "</g>");
+    try expect_alpha(0, "<g visibility='hidden'>" ++ clip ++ "</g>" ++ seen);
+    try expect_alpha(128, "<g clip-rule='evenodd'>" ++ clip ++ "</g>" ++
+        "<path clip-path='url(#a)' clip-rule='nonzero' d='M0 0h1v1H0z'/>");
+}
+
+test "svg: what is around a clip is looked for once, however many times it is used" {
+    const allocator = std.testing.allocator;
+    var file: std.ArrayList(u8) = .empty;
+    defer file.deinit(allocator);
+    // To know it the file is read from its start, and here a long comment comes first.
+    try file.appendSlice(allocator, "<svg width='1' height='1'><!--");
+    try file.appendNTimes(allocator, ' ', 64 << 10);
+    try file.appendSlice(allocator, "--><g/>");
+    inline for (.{ "a", "b" }) |name| {
+        const clip = "<clipPath id='" ++ name ++ "'><path d='M0 0h1v.001H0z'/></clipPath>";
+        try file.appendSlice(allocator, clip);
+    }
+    for (0..500) |_| {
+        inline for (.{ "a", "b" }) |name| {
+            const shape = "<path clip-path='url(#" ++ name ++ ")' d='M0 0h1v.001H0z'/>";
+            try file.appendSlice(allocator, shape);
+        }
+    }
+    try file.appendSlice(allocator, "</svg>");
+    const room = try allocator.alloc(u32, 256 << 10);
+    defer allocator.free(room);
+    var words: Words = .{ .all = room };
+    _ = try read(file.items, &words);
+}

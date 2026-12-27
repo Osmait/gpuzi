@@ -92,6 +92,7 @@ pub fn read(bytes: []const u8, words: *path.Words) Error!Size {
     var reader: Reader = .{
         .tags = .{ .bytes = bytes },
         .words = words,
+        .walk = .{ .tags = .{ .bytes = bytes } },
         .search_left = search_max + bytes.len,
     };
     const root = try reader.first_tag();
@@ -219,10 +220,32 @@ const Reader = struct {
     layer_count: u32 = 0,
     /// The shapes of now cut the last group.
     is_clipping: bool = false,
+    /// What was found around the last tags that are not drawn where they are written. A clip may be
+    /// used a thousand times.
+    around: [around_max]Around = @splat(.{}),
+    around_next: u32 = 0,
+    walk: Walk,
     tag_count: u32 = 0,
     names: Names = .{},
     search_left: u64,
     work_left: f32 = work_max,
+
+    const around_max = 8;
+
+    const Around = struct {
+        /// Of the tag. No tag ends at zero.
+        end: u32 = 0,
+        style: Style = .{},
+    };
+
+    /// Reads the file to know what is around a tag. It goes on where it was, because a file may
+    /// have thousands of clips, and most of them are used in the order in which they are written.
+    const Walk = struct {
+        tags: text.Tags,
+        /// Of each tag that is open, below the one of nobody.
+        styles: [depth_max + 1]Style = undefined,
+        depth: u32 = 0,
+    };
 
     fn top(reader: *Reader) *Level {
         assert(reader.level_count > 0);
@@ -462,7 +485,8 @@ const Reader = struct {
     fn clip_shapes(reader: *Reader, clip: Tag, matrix: Matrix) Error!void {
         const units = clip.get("clipPathUnits") orelse "userSpaceOnUse";
         if (!std.mem.eql(u8, units, "userSpaceOnUse")) return error.Unsupported;
-        const outer: Style = try .of(clip, &.{}, &reader.sheet, reader.view);
+        const around = try reader.style_around(clip);
+        const outer: Style = try .of(clip, &around, &reader.sheet, reader.view);
         if (outer.own.clip != null or outer.own.is_beyond()) return error.Unsupported;
         const placed = try place_of(clip, &outer, matrix);
         if (clip.is_empty) return;
@@ -530,7 +554,7 @@ const Reader = struct {
         matrix: Matrix,
     ) Error!void {
         if (!style.is_visible) return;
-        if (style.has_markers) return error.Unsupported;
+        if (style.has_markers()) return error.Unsupported;
         const has_both = style.fill != .none and style.stroke != .none;
         // With only one thing to draw, its opacity is the one of its paint.
         const opacity = if (has_both) style.own.opacity else 1;
@@ -869,7 +893,6 @@ const Reader = struct {
             const outer: Style = try .of(gradient, &.{}, &reader.sheet, reader.view);
             var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = gradient.end };
             var offset: f32 = 0;
-            var around_color: ?style_zig.Color = null;
             while (try reader.next_token(&tags)) |token| {
                 if (token == .close) break;
                 const tag = token.open;
@@ -878,10 +901,7 @@ const Reader = struct {
                 if (!std.mem.eql(u8, tag.name, "stop")) continue;
                 var style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
                 if (style.own.stop_color == .current) {
-                    // It reads from the start of the file, so it is looked for once.
-                    const color = around_color orelse try reader.color_around(gradient);
-                    around_color = color;
-                    const around: Style = .{ .color = color };
+                    const around = try reader.style_around(gradient);
                     const inner: Style = try .of(gradient, &around, &reader.sheet, reader.view);
                     style = try .of(tag, &inner, &reader.sheet, reader.view);
                 }
@@ -899,29 +919,44 @@ const Reader = struct {
         return found;
     }
 
-    /// What `currentColor` is where a gradient is written, which is not where it is used.
-    fn color_around(reader: *Reader, gradient: Tag) Error!style_zig.Color {
-        var colors: [depth_max + 1]style_zig.Color = undefined;
-        colors[0] = style_zig.black;
-        var depth: u32 = 0;
-        var tags: text.Tags = .{ .bytes = reader.tags.bytes };
-        while (try reader.next_token(&tags)) |token| {
+    /// What a tag has from the ones around it where it is written, which is not where it is used.
+    fn style_around(reader: *Reader, wanted: Tag) Error!Style {
+        for (&reader.around) |*each| if (each.end == wanted.end) return each.style;
+        const style = try reader.find_around(wanted);
+        reader.around[reader.around_next] = .{ .end = wanted.end, .style = style };
+        reader.around_next = (reader.around_next + 1) % around_max;
+        return style;
+    }
+
+    fn find_around(reader: *Reader, wanted: Tag) Error!Style {
+        const walk = &reader.walk;
+        if (walk.tags.at == 0 or walk.tags.at >= wanted.end) {
+            walk.tags.at = 0;
+            walk.styles[0] = .{};
+            walk.depth = 0;
+        }
+        while (true) {
+            const start = walk.tags.at;
+            const token = try reader.next_token(&walk.tags) orelse return error.Damaged;
             if (token == .close) {
-                if (depth == 0) return error.Damaged;
-                depth -= 1;
+                if (walk.depth == 0) return error.Damaged;
+                walk.depth -= 1;
                 continue;
             }
             const tag = token.open;
-            if (tag.end == gradient.end) return colors[depth];
+            const outer = &walk.styles[walk.depth];
+            if (tag.end == wanted.end) {
+                // The next one may be inside of it.
+                walk.tags.at = start;
+                return outer.*;
+            }
             if (tag.is_empty) continue;
-            if (depth == depth_max) return error.TooLarge;
+            if (walk.depth == depth_max) return error.TooLarge;
             try reader.search(bytes_per_style);
-            const outer: Style = .{ .color = colors[depth] };
-            const style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
-            depth += 1;
-            colors[depth] = style.color;
+            const style: Style = try .of(tag, outer, &reader.sheet, reader.view);
+            walk.depth += 1;
+            walk.styles[walk.depth] = style;
         }
-        return error.Damaged;
     }
 };
 

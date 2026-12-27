@@ -707,6 +707,60 @@ test "images: a photo of another kind is kept smaller too, and a file of text is
     try std.testing.expectError(error.Unsupported, ui.images.load("II+\x00\x08\x00\x00\x00"));
 }
 
+/// A WebP of 64 x 64 pixels, with more groups of codes than it may have. Each one says one color.
+const ManyCodes = struct {
+    bytes: [8_192]u8 = @splat(0),
+    bits: u32 = 8 * (20 + 5),
+
+    fn put(codes: *ManyCodes, value: u32, size: u32) void {
+        for (0..size) |index| {
+            const bit: u8 = @intCast(value >> @intCast(index) & 1);
+            codes.bytes[codes.bits / 8] |= bit << @intCast(codes.bits % 8);
+            codes.bits += 1;
+        }
+    }
+
+    /// A code with one symbol, or with two.
+    fn code(codes: *ManyCodes, symbols: []const u8) void {
+        codes.put(1, 1);
+        codes.put(@intCast(symbols.len - 1), 1);
+        codes.put(1, 1);
+        for (symbols) |symbol| codes.put(symbol, 8);
+    }
+
+    fn write(codes: *ManyCodes) []const u8 {
+        const last = 1_000;
+        // Squares of four pixels, and the first one has the last of the groups.
+        codes.put(0b100, 3);
+        codes.put(0, 4);
+        codes.code(&.{ 0, last & 0xff });
+        codes.code(&.{ 0, last >> 8 });
+        for (0..3) |_| codes.code(&.{0});
+        for (0..16 * 16) |index| codes.put(if (index == 0) 0b11 else 0, 2);
+        for (0..last + 1) |_| for ("\xc8\x0a\x14\xff\x00") |symbol| codes.code(&.{symbol});
+        const size = std.mem.alignForward(u32, codes.bits / 8 + 1, 2);
+        codes.bytes[0..4].* = "RIFF".*;
+        std.mem.writeInt(u32, codes.bytes[4..8], size - 8, .little);
+        codes.bytes[8..16].* = "WEBPVP8L".*;
+        std.mem.writeInt(u32, codes.bytes[16..20], size - 20, .little);
+        codes.bytes[20] = 0x2f;
+        std.mem.writeInt(u32, codes.bytes[21..25], 63 | 63 << 14, .little);
+        return codes.bytes[0..size];
+    }
+};
+
+test "images: one that no limit has room for does not say that they are full" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 1 << 20, .file_bytes_max = 16 << 10 },
+    });
+    defer ui.deinit(allocator);
+    var codes: ManyCodes = .{};
+    try std.testing.expectError(error.Unsupported, ui.images.load(codes.write()));
+}
+
 test "images: a damaged photo is refused, and leaves the room as it was" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{
