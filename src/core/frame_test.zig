@@ -1626,6 +1626,32 @@ test "frame: what floats and is modal itself is not told that something modal co
     }
 }
 
+test "frame: what floats is told once that it went, also when who hears it is not a view" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var hears = answer(5);
+    // A model that nobody shows, as the one of a menu may be.
+    hears.entity = view_of(6);
+    var popup: Element = .{ .view = view_of(1), .floats = true, .on_click = hears };
+    popup.style.position = .absolute;
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, popup };
+    content.views[1] = &.{box(5, 5, red)};
+    frame.set_root(view_of(0));
+    for ([_]struct { []const Element, u32 }{
+        .{ &.{ .{}, popup }, 0 },
+        // It is still there.
+        .{ &.{ .{}, popup }, 0 },
+        .{ &.{.{}}, 1 },
+        .{ &.{.{}}, 0 },
+    }) |step| {
+        content.views[0] = step[0];
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(step[1], frame.cut_off.count);
+    }
+}
+
 test "frame: a click ends on its button also when the frame that comes made it again" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);

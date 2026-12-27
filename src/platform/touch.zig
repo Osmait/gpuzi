@@ -86,3 +86,45 @@ pub const Touch = struct {
         };
     }
 };
+
+test "touch: the first finger is told, but not one on a window that closed meanwhile" {
+    var queue: EventQueue = try .init(std.testing.allocator, 32);
+    defer queue.deinit(std.testing.allocator);
+    // Nobody looks inside of them.
+    const nobody: *wl.Touch = @ptrFromInt(0x1000);
+    const surface: *wl.Surface = @ptrFromInt(0x2000);
+    var shows: Shows = .{};
+    shows.windows[0] = surface;
+    const Case = struct { shows: ?*const Shows, surface: ?*wl.Surface, is_told: bool };
+    for ([_]Case{
+        .{ .shows = &shows, .surface = surface, .is_told = true },
+        // Before the app says what it shows.
+        .{ .shows = null, .surface = surface, .is_told = true },
+        .{ .shows = &shows, .surface = null, .is_told = false },
+    }) |case| {
+        var serial: ?u32 = null;
+        var held: ?u32 = null;
+        var touch: Touch = .{
+            .queue = &queue,
+            .serial = &serial,
+            .held = &held,
+            .shows = case.shows,
+        };
+        Touch.on_touch(nobody, .{ .down = .{
+            .serial = 7,
+            .time = 0,
+            .surface = case.surface,
+            .id = 3,
+            .x = .fromInt(4),
+            .y = .fromInt(5),
+        } }, &touch);
+        try std.testing.expectEqual(7, serial);
+        try std.testing.expectEqual(case.is_told, touch.followed != null);
+        if (!case.is_told) continue;
+        const pressed = queue.pop().?.event.input.finger_pressed;
+        try std.testing.expectEqual(Point{ .x = 4, .y = 5 }, pressed);
+        Touch.on_touch(nobody, .{ .up = .{ .serial = 8, .time = 0, .id = 3 } }, &touch);
+        try std.testing.expectEqual(.finger_released, queue.pop().?.event.input);
+    }
+    try std.testing.expectEqual(null, queue.pop());
+}

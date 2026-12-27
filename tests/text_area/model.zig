@@ -26,7 +26,10 @@ pub const Model = struct {
     /// Null when a drag chooses by letters.
     hold: ?Hold = null,
     states: States = .{},
+    /// What the app keeps of the area, to go back to it.
+    saved: ?Saved = null,
 
+    const Saved = struct { bytes: [bytes_max]u8, size: u32, cursor: u32, anchor: u32 };
     const Row = struct { start: u32, end: u32, has_break: bool };
     const Rows = struct { items: [bytes_max + 1]Row = undefined, count: u32 = 0, real: u32 = 0 };
 
@@ -364,6 +367,26 @@ pub const Model = struct {
         model.hold = null;
         model.states = .{};
         model.states.add(model);
+    }
+
+    pub fn save(model: *Model) void {
+        model.saved = .{
+            .bytes = model.bytes,
+            .size = model.size,
+            .cursor = model.cursor,
+            .anchor = model.anchor,
+        };
+    }
+
+    /// With another text, nothing before it can be undone.
+    pub fn go_back(model: *Model) void {
+        const saved = model.saved.?;
+        const written = saved.bytes[0..saved.size];
+        if (!std.mem.eql(u8, model.text(), written)) model.set(written);
+        model.cursor = saved.cursor;
+        model.anchor = saved.anchor;
+        model.goal = null;
+        model.hold = null;
     }
 
     /// Goes to what the area says that it undid, or did again. It has to be the text of a moment

@@ -101,6 +101,46 @@ test "svg: the color of a stop is the one around its gradient, not around what u
     }) |case| try std.testing.expectEqual(case.wanted, try pixel_of(case.bytes));
 }
 
+test "svg: dashes without gaps are a whole line, and those of nothing with round ends are dots" {
+    const line = "<path d='M-.5 .5h2' stroke='red' stroke-width='1' stroke-linecap='round' ";
+    try expect_alpha(255, line ++ "stroke-dasharray='.5 0'/>");
+    // One dot is in the middle. So small, a circle has six sides, which cover this.
+    try expect_alpha(166, line ++ "stroke-dasharray='0 1'/>");
+    try expect_alpha(0, line ++ "stroke-linecap='butt' stroke-dasharray='.1 9'/>");
+}
+
+test "svg: a corner that falls between two dashes is not drawn" {
+    // A line and a curve that meet in the middle of the picture. The dash ends before, or after.
+    const path_of = "<path fill='none' stroke='red' stroke-width='.5' " ++
+        "d='M-3 .5H.5C.5 1 .5 3 .5 9' ";
+    try expect_alpha(0, path_of ++ "stroke-dasharray='2.5 90'/>");
+    var file: [512]u8 = undefined;
+    const start = "<svg width='1' height='1'>";
+    const text_of = path_of ++ "stroke-dasharray='5 90'/>";
+    const pixel = try pixel_of(try std.fmt.bufPrint(&file, "{s}{s}</svg>", .{ start, text_of }));
+    // With its tip: half of a line of a half, then the corner, and the rest of the curve.
+    try std.testing.expect(pixel[3] > 120);
+}
+
+test "svg: a clip as deep as a file may have is read" {
+    const allocator = std.testing.allocator;
+    const box = "<clipPath id='a'><path d='M0 0h1v1H0z'/></clipPath>";
+    const seen = "<path clip-path='url(#a)' d='M0 0h1v1H0z'/></svg>";
+    // The first tag and the clip are two of the 64 levels.
+    for ([_]struct { u32, bool }{ .{ 61, true }, .{ 62, true }, .{ 64, false } }) |case| {
+        var file: std.ArrayList(u8) = .empty;
+        defer file.deinit(allocator);
+        try file.appendSlice(allocator, "<svg width='1' height='1'>");
+        for (0..case[0]) |_| try file.appendSlice(allocator, "<g>");
+        try file.appendSlice(allocator, box);
+        for (0..case[0]) |_| try file.appendSlice(allocator, "</g>");
+        try file.appendSlice(allocator, seen);
+        if (case[1]) {
+            try std.testing.expectEqual(255, (try pixel_of(file.items))[3]);
+        } else try std.testing.expectError(error.TooLarge, pixel_of(file.items));
+    }
+}
+
 test "svg: what is hidden cuts nothing, and what is seen inside of it does" {
     const start = "<clipPath id='a'>";
     const end = "</clipPath><path clip-path='url(#a)' d='M0 0h1v1H0z'/>";

@@ -216,6 +216,14 @@ test "word: nothing, one, and what is between them" {
     try expect_words(&expected, "I can't  pay $3.14.");
 }
 
+test "word: a word is looked for from the closest place where one surely starts" {
+    // After an end of line, whatever comes after it.
+    try std.testing.expectEqual(3, start_before("ab\n,,,", 6));
+    try std.testing.expectEqual(3, start_before("ab\n\u{301}cd", 6));
+    try std.testing.expectEqual(3, start_before("ab cd", 5));
+    try std.testing.expectEqual(0, start_before("ab.cd", 5));
+}
+
 test "word: a long text is read from near the place, and it finds the same" {
     const parts = [_][]const u8{
         "a",       "9",        " ",      ".",        "'",        "_",    "\n",   "\r\n",

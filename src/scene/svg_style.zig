@@ -1187,6 +1187,22 @@ test "svg_style: any property may go back to where it started" {
     try std.testing.expectEqual(1, style.own.opacity);
 }
 
+test "svg_style: only a transform that goes back to its start moves nothing" {
+    var sheet: Sheet = .{};
+    const Case = struct { file: []const u8, is_moved: bool };
+    for ([_]Case{
+        .{ .file = "<g transform='scale(2)' fill='initial'/>", .is_moved = true },
+        .{ .file = "<g transform='scale(2)' style='fill:unset'/>", .is_moved = true },
+        .{ .file = "<g transform='scale(2)' style='transform:initial'/>", .is_moved = false },
+        .{ .file = "<g transform='scale(2)' style='transform:unset'/>", .is_moved = false },
+    }) |case| {
+        var tags: text.Tags = .{ .bytes = case.file };
+        const tag = (try tags.next()).?.open;
+        const style: Style = try .of(tag, &.{}, &sheet, .{ .width = 1, .height = 1 });
+        try std.testing.expectEqual(case.is_moved, style.own.moves != .none);
+    }
+}
+
 test "svg_style: with more selectors than are kept, a tag gets the same" {
     const Text = struct { room: [16_384]u8 = undefined, used: u32 = 0 };
     const rules = "*{fill:red;stroke:red}path{fill:blue}.a,.b{fill:lime;opacity:.5}" ++

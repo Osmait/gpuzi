@@ -1,8 +1,8 @@
 //! Checks the text area (U7) at random against a model: what is written, where the caret and the
 //! selection are, the column that up and down keep, what undoing brings back, and that the row of
 //! the caret is always seen. A person writes, moves, presses, drags, copies, cuts, pastes and
-//! undoes, and the app puts another text or marks what is selected. Letters are 5 wide and 10
-//! tall, and the area shows three rows of ten.
+//! undoes, and the app puts another text, marks what is selected or goes back to what it saved.
+//! Letters are 5 wide and 10 tall, and the area shows three rows of ten.
 //!
 //! text_area [--ledger FILE] [--seed N] [--seeds M]
 
@@ -113,6 +113,9 @@ const Case = struct {
     app: runtime.HeadlessApp,
     area: core.Entity(elements.TextArea),
     letters: core.PlainText = .{},
+    /// What the app keeps to go back to it.
+    saved: [32 + bytes_max]u8 = undefined,
+    saved_size: u32 = 0,
 
     fn init(case: *Case, allocator: std.mem.Allocator) !void {
         case.* = .{ .ui = undefined, .app = undefined, .area = undefined };
@@ -230,13 +233,27 @@ const Turn = union(enum) {
     pointer: Gesture,
     undo,
     redo,
-    copy,
+    copy: Around,
     cut,
     paste,
     /// Another program copied this.
     other_copies: []const u8,
     app_sets: []const u8,
     app_marks: []const u8,
+    app_goes_back: struct { is_saved_now: bool, around: Around },
+
+    /// Up or down before it and after it, to see whether the column of before is kept or forgotten.
+    const Around = struct {
+        first: Action,
+        then: Action,
+
+        fn random(prng: std.Random) Around {
+            return .{
+                .first = if (prng.boolean()) .up else .down,
+                .then = if (prng.boolean()) .up else .down,
+            };
+        }
+    };
 
     const Gesture = struct {
         presses: Presses,
@@ -247,7 +264,7 @@ const Turn = union(enum) {
     };
 
     fn random(prng: std.Random) Turn {
-        return switch (prng.uintLessThan(u32, 40)) {
+        return switch (prng.uintLessThan(u32, 42)) {
             0...17 => {
                 var turn: Turn = .{ .keys = .{ .all = undefined, .count = undefined } };
                 turn.keys.count = 1 + prng.uintLessThan(u32, turn.keys.all.len);
@@ -263,12 +280,16 @@ const Turn = union(enum) {
             } },
             26...29 => .undo,
             30...31 => .redo,
-            32 => .copy,
+            32 => .{ .copy = .random(prng) },
             33 => .cut,
             34...35 => .paste,
             36 => .{ .other_copies = pick(prng, &.{ "a", "ab b", "b\na", " ", "\n\n" }) },
             37 => .{ .app_sets = pick(prng, &.{ "", "a b", "ab\nab", "aaaaaaaaaaaa b a\n" }) },
-            else => .{ .app_marks = pick(prng, &.{ "a", "ab", "\n" }) },
+            38...39 => .{ .app_marks = pick(prng, &.{ "a", "ab", "\n" }) },
+            else => .{ .app_goes_back = .{
+                .is_saved_now = prng.boolean(),
+                .around = .random(prng),
+            } },
         };
     }
 
@@ -300,9 +321,11 @@ fn take(case: *Case, model: *Model, turn: Turn, prng: std.Random) !void {
             const way: model_zig.Way = if (turn == .undo) .undo else .redo;
             try model.go(way, editor.bytes(), editor.cursor, editor.anchor);
         },
-        .copy => {
+        .copy => |around| {
+            try go(case, model, around.first);
             try case.strikes("primary+c");
             model.copy();
+            try go(case, model, around.then);
         },
         .cut => {
             try case.strikes("primary+x");
@@ -337,7 +360,33 @@ fn take(case: *Case, model: *Model, turn: Turn, prng: std.Random) !void {
             const should_be = if (model.surround(mark)) true else |_| false;
             if (is_done != should_be) return error.MarkDiffers;
         },
+        .app_goes_back => |back| try go_back(case, model, back.is_saved_now, back.around),
     }
+}
+
+/// The app keeps what the area has, or not, and puts back what it kept last.
+fn go_back(case: *Case, model: *Model, is_saved_now: bool, around: Turn.Around) !void {
+    if (is_saved_now or model.saved == null) {
+        const area = case.ui.read(case.area).?;
+        const size = area.snapshot(&case.saved) orelse return error.NoRoomToSave;
+        case.saved_size = @intCast(size);
+        model.save();
+    }
+    try go(case, model, around.first);
+    {
+        var lease = case.ui.lease(case.area).?;
+        defer lease.release();
+        lease.value.restore(case.saved[0..case.saved_size]);
+        lease.context.notify();
+    }
+    model.go_back();
+    try case.does(&.{});
+    try go(case, model, around.then);
+}
+
+fn go(case: *Case, model: *Model, action: Action) !void {
+    try case.strikes(action.stroke());
+    model.act(action);
 }
 
 fn point(case: *Case, model: *Model, gesture: Turn.Gesture) !void {
@@ -396,6 +445,7 @@ fn run_seed(allocator: std.mem.Allocator, model: *Model, seed: u64) !void {
     defer case.app.deinit(allocator);
     defer case.ui.deinit(allocator);
     model.kept_size = 0;
+    model.saved = null;
     model.set("");
     var source: std.Random.DefaultPrng = .init(seed);
     const prng = source.random();

@@ -290,11 +290,11 @@ pub fn Edges(comptime Sink: type) type {
                     stroke.edges.tolerance,
                 );
                 const join = stroke.shape.join;
-                const is_turned = stroke.turn(&.{ toward(a, b), toward(a, c), toward(a, d) }, join);
+                _ = stroke.turn(&.{ toward(a, b), toward(a, c), toward(a, d) }, join);
                 for (1..count + 1) |index| {
                     const t = ratio(index, count);
                     const to = if (index == count) d else path.point_of(a, b, c, d, t);
-                    stroke.piece(to, if (index == 1 and !is_turned) join else .round);
+                    stroke.piece(to, .round);
                 }
                 _ = stroke.turn(&.{ toward(c, d), toward(b, d), toward(a, d) }, .round);
             }

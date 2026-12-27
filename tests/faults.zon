@@ -3224,6 +3224,15 @@
         .failure = "error: ",
     },
     .{
+        .name = "column_kept_when_it_goes_back",
+        .layer = "elements",
+        .file = "text_field.zig",
+        .find = "editor.hold = .{};\n            field.data.column = .none;",
+        .replace = "editor.hold = .{};",
+        .system = "text_area",
+        .failure = "error: CaretDiffers",
+    },
+    .{
         .name = "redone_mark_selects_nothing",
         .layer = "elements",
         .file = "editor.zig",
