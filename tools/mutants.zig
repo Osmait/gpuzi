@@ -151,7 +151,7 @@ fn find_places(
     var paths = std.mem.tokenizeScalar(u8, listed, '\n');
     while (paths.next()) |path| {
         if (!std.mem.endsWith(u8, path, ".zig")) continue;
-        if (std.mem.endsWith(u8, path, "_test.zig")) continue;
+        if (std.mem.endsWith(u8, path, "_test.zig") or is_of_another_system(path)) continue;
         const cwd = std.Io.Dir.cwd();
         const text = try cwd.readFileAlloc(io, path, arena, .limited(file_size_max));
         const changed: ?[]const u8 = if (asked.since) |since|
@@ -160,6 +160,17 @@ fn find_places(
             null;
         try find_in(arena, module, path, text, changed, places);
     }
+}
+
+/// The tests of another system do not run here, so nobody could notice anything there.
+fn is_of_another_system(path: []const u8) bool {
+    const system = @import("builtin").os.tag;
+    const is_mac = has_folder(path, "/macos/") or has_folder(path, "/metal/");
+    return (is_mac and system != .macos) or (has_folder(path, "/windows/") and system != .windows);
+}
+
+fn has_folder(path: []const u8, folder: []const u8) bool {
+    return std.mem.indexOf(u8, path, folder) != null;
 }
 
 /// The lines of code outside of the tests, and what each one may have wrong.
@@ -285,6 +296,16 @@ fn run_tests(
     if (result.term == .exited and result.term.exited == 0) return .not_noticed;
     const does_not = std.mem.indexOf(u8, result.stderr, "compilation errors") != null;
     return if (does_not) .does_not_compile else .noticed;
+}
+
+test "mutants: what only another system runs is left alone" {
+    try std.testing.expect(!is_of_another_system("src/platform/bus/bus.zig"));
+    const system = @import("builtin").os.tag;
+    const is_mac = is_of_another_system("src/gpu/metal/window.zig");
+    try std.testing.expectEqual(system != .macos, is_mac);
+    try std.testing.expectEqual(is_mac, is_of_another_system("src/platform/macos/surface.zig"));
+    const is_windows = is_of_another_system("src/platform/windows/surface.zig");
+    try std.testing.expectEqual(system != .windows, is_windows);
 }
 
 test "mutants: a mistake goes in one line, and only in code" {
