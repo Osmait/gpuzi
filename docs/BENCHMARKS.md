@@ -3,6 +3,8 @@
 Measured on 2026-12-22: six apps, both scenarios, three rounds, in one session of an hour and a half with
 nothing else running. It closes S6 ([ADR 0071](adr/0071-how-gpuzi-compares.md)).
 
+The newest numbers of all of them are [below](#all-of-them-again-five-days-later), from 2026-12-27.
+
 ## What is measured
 
 [gui-bench](https://github.com/zortax/gui-bench) draws the same app with each framework. It runs the
@@ -163,6 +165,78 @@ The list, 1,000,000 rows and 10,000 rows:
   rounds each: it sorts in 1.45 ms and this one in 1.49, and their rounds overlap in nearly all the steps.
 - **What did change in those turns:** the memory went from 140 to 122 MB and the start from 212 to 195 ms. A new
   size may take a little more, 2.05 ms and 1.92 before.
+
+## All of them again, five days later
+
+On 2026-12-27, the six apps in one session of the night, both scenarios and three rounds in turns: gpuzi `1daa353`,
+zui `4f66631`, dvui `850cb8e`, gooey `f31e530`, and the two apps of GPUI as gui-bench has them (`09e4a1f`). The app of
+gooey had to be changed by the author of gpuzi for its new version.
+
+**These numbers are not to be compared with the tables above.** The CPU governor was `powersave`, which lets the
+compositor wake late, and the bench says that such reports are not valid for the waits of the screen. Those are not
+here either. 115 of the 522 measurements keep the mark of a disturbed computer, all for that reason. All the
+apps had the same conditions, and other programs used less than a third of a core at any time, so the columns can be
+compared with each other. What is in bold wins by more than 0.02.
+
+The app, 3,000 rows:
+
+| Step | gpuzi | zui | dvui | gooey | GPUI | GPUI tuned |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mouse over a row | 0.18 | 0.19 | 21.5 | 17.1 | 198 | 197 |
+| Mouse over the menu | 0.17 | 0.17 | 21.4 | 16.6 | 198 | 7.21 |
+| Sort | **1.38** | 2.35 | 21.6 | 15.0 | 202 | 202 |
+| Filter | **1.24** | 2.58 | 18.9 | 14.1 | 253 | 182 |
+| Chart switch | 0.24 | 0.23 | 41.1 | 16.7 | 294 | 198 |
+| Export menu | 0.21 | **0.16** | 31.3 | 16.8 | 202 | 201 |
+| A key | 0.24 | **0.19** | 40.7 | 11.7 | 133 | 132 |
+| Search | **1.05** | 2.07 | 46.4 | 10.8 | 201 | 115 |
+| To the messages | **0.57** | 2.90 | 33.3 | 15.1 | 189 | 186 |
+| To the orders | **0.58** | 2.93 | 33.3 | 15.2 | 188 | 187 |
+| Scroll, CPU per frame | 0.17 | 0.15 | 19.8 | 15.4 | 233 | 49.1 |
+| Wheel, CPU per frame | **0.20** | 0.23 | 20.2 | 14.8 | 239 | 239 |
+| Fling, CPU per frame | 0.17 | 0.15 | 19.8 | 15.3 | 250 | 249 |
+| Live values, CPU per frame | 0.12 | 0.13 | 19.7 | 15.3 | 216 | 5.40 |
+| New size | **2.97** | 3.20 | 31.3 | 10.9 | 330 | 332 |
+| New size, on the messages | 4.68 | **4.38** | 62.4 | 7.21 | 209 | 210 |
+| At rest, CPU ms per second | 0.19 | **0.04** | 15.0 | 11.1 | 142 | 142 |
+| At rest, memory (MB) | 130 | **112** | 154 | 270 | 344 | 345 |
+| Start, to the first full frame | 179 | **171** | 317 | 248 | 769 | 769 |
+
+The list, 1,000,000 rows:
+
+| Step | gpuzi | zui | dvui | gooey | GPUI | GPUI tuned |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mouse over a row | 0.17 | 0.19 | 0.73 | 0.40 | 1.59 | 1.58 |
+| Sort | **0.40** | 3.03 | 19.4 | 19.4 | 16.6 | 16.7 |
+| Scroll, CPU per frame | 0.18 | 0.17 | 0.76 | 0.34 | 1.10 | 1.10 |
+| Wheel, CPU per frame | **0.22** | 0.25 | 0.69 | 0.42 | 1.74 | 1.78 |
+| Fling, CPU per frame | 0.18 | 0.17 | 0.76 | 0.35 | 1.21 | 1.21 |
+| At rest, CPU ms per second | 0.18 | **0.04** | 0.93 | 0.42 | 1.51 | 1.49 |
+| At rest, memory (MB) | **100** | 109 | 173 | 356 | 138 | 138 |
+| Start, to the first full frame | 213 | **158** | 227 | 290 | 262 | 255 |
+
+The list, 10,000 rows:
+
+| Step | gpuzi | zui | dvui | gooey | GPUI | GPUI tuned |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mouse over a row | **0.17** | 0.20 | 0.73 | 0.39 | 1.56 | 1.61 |
+| Sort | 0.41 | **0.33** | 1.01 | 0.68 | 2.60 | 2.53 |
+| Scroll, CPU per frame | 0.18 | 0.17 | 0.76 | 0.35 | 1.13 | 1.10 |
+| Wheel, CPU per frame | **0.22** | 0.25 | 0.69 | 0.42 | 1.77 | 1.74 |
+| Fling, CPU per frame | 0.18 | 0.17 | 0.76 | 0.34 | 1.22 | 1.20 |
+| At rest, CPU ms per second | 0.17 | **0.04** | 0.90 | 0.42 | 1.48 | 1.45 |
+| At rest, memory (MB) | 96 | 102 | **66** | 232 | 134 | 134 |
+| Start, to the first full frame | 179 | 158 | **151** | 206 | 262 | 255 |
+
+- **gpuzi wins what changes many things**, as before: sorting, filtering, searching and changing page take 1.7 to 5.1
+  times less than in zui, and sorting a million rows 7.6 times less.
+- **zui wins gpuzi in** a key, the export menu, a new size on the messages, the memory of the app, the rest, the
+  start of all three, and sorting 10,000 rows.
+- **Two things of gpuzi were worse than in its own measurement of 23 December.** At rest it used 0.19 ms of CPU
+  per second, and 0.05 before: a window that nobody can see any more was drawn once for it. A new size took 2.97 ms,
+  and 2.00 before: one more yes or no in the look of a node made the compiler read several of them together and wait,
+  for 26 % more cycles in the same instructions. Both are corrected in later commits, and the tables keep what was
+  measured. How much of the second one is the governor is not known.
 
 ## An app that people use
 
