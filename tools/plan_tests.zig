@@ -121,6 +121,7 @@ const slider_bug: registry.Bug = .{
     .class = .misuse,
     .checks = &.{"misuse.goes_on"},
     .elsewhere = "in every other control, and none had it",
+    .general = .{ .none = "only a slider has two ends" },
 };
 
 test "plan: an error that was fixed names what would notice it" {
@@ -139,6 +140,29 @@ test "plan: an error that was fixed names what would notice it" {
     input.bugs = &.{ slider_bug, slider_bug };
     try expect(input, .{ .problem = "#7: is twice" });
     var bug = slider_bug;
+    // It is not enough with the examples of a unit test.
+    bug.general = null;
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "#7: say which general check" });
+    input.bugs_before_general = 1;
+    try expect(input, .{});
+    input.bugs_before_general = 0;
+    bug.general = .{ .check = "test.stdx.a" };
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "#7: `test.stdx.a` is a unit test" });
+    bug.general = .{ .check = "misuse.all" };
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "#7: `misuse.all` did not run" });
+    bug.general = .{ .check = "misuse.goes_on" };
+    input.bugs = &.{bug};
+    try expect(input, .{});
+    bug.general = .{ .none = "no" };
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "#7: say why no general check" });
+    bug.general = .{ .none = "nothing else reads that file" };
+    input.bugs = &.{bug};
+    try expect(input, .{});
+    bug = slider_bug;
     bug.checks = &.{};
     input.bugs = &.{bug};
     try expect(input, .{ .problem = "#7: names no check" });

@@ -42,6 +42,8 @@ pub const Registry = struct { requirements: []const Requirement };
 pub const Bugs = struct {
     /// The commits after this one that name an issue need an entry with its number.
     since: []const u8,
+    /// How many of them were there before each one had to say its `general`.
+    before_general: u32 = 0,
     fixed: []const Bug,
 };
 
@@ -56,6 +58,16 @@ pub const Bug = struct {
     checks: []const []const u8,
     /// Where else the same mistake was looked for, and what was found.
     elsewhere: []const u8,
+    /// What looks for others like it that nobody thought of.
+    general: ?General = null,
+
+    pub const General = union(enum) {
+        /// A simulation, an app that is used at random, a rule about the code: whatever tries more
+        /// than the example of a unit test. It is one of the ledger.
+        check: []const u8,
+        /// Why there can be none.
+        none: []const u8,
+    };
 
     /// Where it came from. The class that grows is where a check of its own is worth writing.
     pub const Class = enum {

@@ -1,6 +1,8 @@
-//! Checks the text area (U7) with random keys against a model: what is written, where the caret
-//! and the selection are, the column that up and down keep, and that the row of the caret is
-//! always seen. Letters are 5 wide and 10 tall, and the area shows three rows of ten.
+//! Checks the text area (U7) at random against a model: what is written, where the caret and the
+//! selection are, the column that up and down keep, what undoing brings back, and that the row of
+//! the caret is always seen. A person writes, moves, presses, drags, copies, cuts, pastes and
+//! undoes, and the app puts another text or marks what is selected. Letters are 5 wide and 10
+//! tall, and the area shows three rows of ten.
 //!
 //! text_area [--ledger FILE] [--seed N] [--seeds M]
 
@@ -17,12 +19,16 @@ const assert = stdx.assert;
 const is_mac = @import("builtin").os.tag.isDarwin();
 const redo = if (is_mac) "super+shift+z" else "ctrl+y";
 
-const columns = 10;
-const rows_seen = 3;
-const letter_width = 5;
-const row_height = 10;
-const bytes_max = 96;
-const actions_per_seed = 300;
+const model_zig = @import("model.zig");
+const Model = model_zig.Model;
+const Presses = model_zig.Presses;
+const bytes_max = model_zig.bytes_max;
+const columns = model_zig.columns;
+const letter_width = model_zig.letter_width;
+const row_height = model_zig.row_height;
+const rows_seen = model_zig.rows_seen;
+
+pub const actions_per_seed = 300;
 
 const Page = struct {
     const Context = core.Context(Page);
@@ -37,7 +43,7 @@ const Page = struct {
 };
 
 /// What a person does, with the keys of `area_shortcuts` and `shortcuts`.
-const Action = enum {
+pub const Action = enum {
     letter_a,
     letter_b,
     space,
@@ -59,11 +65,10 @@ const Action = enum {
     text_start,
     text_end,
     select_all,
-    undo_redo,
 
     fn stroke(action: Action) []const u8 {
         return switch (action) {
-            .letter_a, .letter_b, .space, .undo_redo => unreachable,
+            .letter_a, .letter_b, .space => unreachable,
             .enter => "enter",
             .backspace => "backspace",
             .delete => "delete",
@@ -87,7 +92,7 @@ const Action = enum {
 
     /// Writing is more likely, so that the text grows to many rows.
     fn random(prng: std.Random) Action {
-        const roll = prng.uintLessThan(u32, 40);
+        const roll = prng.uintLessThan(u32, 38);
         return switch (roll) {
             0...7 => .letter_a,
             8...10 => .letter_b,
@@ -95,206 +100,11 @@ const Action = enum {
             15...16 => .enter,
             17...18 => .backspace,
             19 => .delete,
-            20...35 => @fromBackingInt(@intCast(@backingInt(Action.left) + (roll - 20))),
-            36 => .text_start,
-            37 => .text_end,
-            38 => .select_all,
-            else => .undo_redo,
+            20...34 => @fromBackingInt(@intCast(@backingInt(Action.left) + (roll - 20))),
+            35 => .text_start,
+            36 => .text_end,
+            else => .select_all,
         };
-    }
-};
-
-/// The rules of `text.Lines` and of the caret, for these letters only.
-const Model = struct {
-    bytes: [bytes_max]u8 = undefined,
-    size: u32 = 0,
-    cursor: u32 = 0,
-    anchor: u32 = 0,
-    /// The column that up and down keep until anything else is pressed.
-    goal: ?struct { column: f32, offset: u32, text: u64 } = null,
-
-    const Row = struct { start: u32, end: u32, has_break: bool };
-    const Rows = struct { items: [bytes_max + 1]Row = undefined, count: u32 = 0, real: u32 = 0 };
-
-    fn text(model: *const Model) []const u8 {
-        return model.bytes[0..model.size];
-    }
-
-    fn hash(model: *const Model) u64 {
-        return std.hash.Wyhash.hash(0, model.text());
-    }
-
-    /// Words go to the next row when they do not fit, and a word longer than a row is broken.
-    /// After a line break at the end there is an empty row, and an empty text has one too.
-    fn rows(model: *const Model) Rows {
-        var result: Rows = .{};
-        const bytes = model.text();
-        var start: u32 = 0;
-        while (start < bytes.len) {
-            var width: u32 = 0;
-            var ended: ?u32 = null;
-            var index = start;
-            const row: Row = while (true) {
-                if (index == bytes.len) break .{ .start = start, .end = index, .has_break = false };
-                const byte = bytes[index];
-                width += 1;
-                index += 1;
-                if (byte != ' ' and byte != '\n' and width > columns) {
-                    const end = ended orelse index - 1;
-                    break .{ .start = start, .end = end, .has_break = false };
-                }
-                if (byte == '\n') break .{ .start = start, .end = index, .has_break = true };
-                if (byte == ' ') ended = index;
-            };
-            result.items[result.count] = row;
-            result.count += 1;
-            start = row.end;
-        }
-        result.real = result.count;
-        const is_open = bytes.len == 0 or bytes[bytes.len - 1] == '\n';
-        if (is_open) {
-            const size = model.size;
-            result.items[result.count] = .{ .start = size, .end = size, .has_break = false };
-            result.count += 1;
-        }
-        return result;
-    }
-
-    fn row_of(all: *const Rows, offset: u32) u32 {
-        var found: u32 = 0;
-        for (all.items[0..all.count], 0..) |row, index| {
-            if (row.start <= offset) found = @intCast(index);
-        }
-        return found;
-    }
-
-    /// As `Texts.offset_at` inside one row, with `column` in letters from its left.
-    fn offset_in(model: *const Model, all: *const Rows, index: u32, column: f32) u32 {
-        const row = all.items[index];
-        const count = row.end - row.start;
-        if (count == 0) return row.start;
-        const x = column * letter_width;
-        var letter: u32 = count - 1;
-        for (0..count) |each| {
-            if (x < @as(f32, @floatFromInt((each + 1) * letter_width))) {
-                letter = @intCast(each);
-                break;
-            }
-        }
-        const middle = (@as(f32, @floatFromInt(letter)) + 0.5) * letter_width;
-        var found = row.start + letter + @intFromBool(x > middle);
-        const is_next = row.has_break or row.end < model.size;
-        if (found == row.end and is_next) found -= 1;
-        return found;
-    }
-
-    fn move_rows(model: *Model, step: i32, extends: bool) void {
-        const all = model.rows();
-        const from = row_of(&all, model.cursor);
-        var column: f32 = @floatFromInt(model.cursor - all.items[from].start);
-        if (model.goal) |goal| {
-            if (goal.offset == model.cursor and goal.text == model.hash()) column = goal.column;
-        }
-        const target = @as(i64, from) + step;
-        const offset = if (target < 0)
-            0
-        else if (target >= all.real)
-            model.size
-        else
-            model.offset_in(&all, @intCast(target), column);
-        model.goal = .{ .column = column, .offset = offset, .text = model.hash() };
-        model.put(offset, extends);
-    }
-
-    fn put(model: *Model, offset: u32, extends: bool) void {
-        model.cursor = offset;
-        if (!extends) model.anchor = offset;
-    }
-
-    fn selection(model: *const Model) ?[2]u32 {
-        if (model.cursor == model.anchor) return null;
-        return .{ @min(model.cursor, model.anchor), @max(model.cursor, model.anchor) };
-    }
-
-    fn replace(model: *Model, start: u32, end: u32, given: []const u8) void {
-        if (model.size - (end - start) + given.len > bytes_max) return;
-        const tail_size = model.size - end;
-        const new_end: u32 = @intCast(start + given.len);
-        // The rest moves to either side, over itself.
-        const tail = model.bytes[end..model.size];
-        const moved = model.bytes[new_end..][0..tail_size];
-        if (new_end > end) {
-            std.mem.copyBackwards(u8, moved, tail);
-        } else {
-            std.mem.copyForwards(u8, moved, tail);
-        }
-        @memcpy(model.bytes[start..new_end], given);
-        model.size = new_end + tail_size;
-        model.put(new_end, false);
-    }
-
-    fn write(model: *Model, given: []const u8) void {
-        const range = model.selection() orelse .{ model.cursor, model.cursor };
-        model.replace(range[0], range[1], given);
-    }
-
-    fn delete(model: *Model, forward: bool) void {
-        if (model.selection()) |range| return model.replace(range[0], range[1], "");
-        const at = model.cursor;
-        if (forward and at < model.size) model.replace(at, at + 1, "");
-        if (!forward and at > 0) model.replace(at - 1, at, "");
-    }
-
-    fn line_start(model: *const Model) u32 {
-        const before = model.bytes[0..model.cursor];
-        return if (std.mem.lastIndexOfScalar(u8, before, '\n')) |at| @intCast(at + 1) else 0;
-    }
-
-    fn line_end(model: *const Model) u32 {
-        const at = std.mem.indexOfScalarPos(u8, model.text(), model.cursor, '\n');
-        return if (at) |found| @intCast(found) else model.size;
-    }
-
-    fn side(model: *Model, forward: bool, extends: bool) void {
-        if (!extends) if (model.selection()) |range| {
-            return model.put(if (forward) range[1] else range[0], false);
-        };
-        const target = if (forward) @min(model.cursor + 1, model.size) else model.cursor -| 1;
-        model.put(target, extends);
-    }
-
-    fn act(model: *Model, action: Action) void {
-        switch (action) {
-            .up, .down, .select_up, .select_down => {},
-            else => model.goal = null,
-        }
-        switch (action) {
-            .letter_a => model.write("a"),
-            .letter_b => model.write("b"),
-            .space => model.write(" "),
-            .enter => model.write("\n"),
-            .backspace => model.delete(false),
-            .delete => model.delete(true),
-            .left => model.side(false, false),
-            .right => model.side(true, false),
-            .select_left => model.side(false, true),
-            .select_right => model.side(true, true),
-            .home => model.put(model.line_start(), false),
-            .end => model.put(model.line_end(), false),
-            .select_home => model.put(model.line_start(), true),
-            .select_end => model.put(model.line_end(), true),
-            .up => model.move_rows(-1, false),
-            .down => model.move_rows(1, false),
-            .select_up => model.move_rows(-1, true),
-            .select_down => model.move_rows(1, true),
-            .text_start => model.put(0, false),
-            .text_end => model.put(model.size, false),
-            .select_all => {
-                model.anchor = 0;
-                model.cursor = model.size;
-            },
-            .undo_redo => unreachable,
-        }
     }
 };
 
@@ -324,6 +134,8 @@ const Case = struct {
         case.ui.show(page);
         case.ui.ask_focus(case.area, elements.TextArea.key);
         case.app = try .init(allocator, .{ .size = .{ .width = 100, .height = 60 } });
+        // What is pressed is what was painted before.
+        try case.does(&.{});
     }
 
     /// Several actions in one turn, some at the same moment, and frames in between or not.
@@ -338,21 +150,15 @@ const Case = struct {
             if (prng.boolean()) {
                 time_ns += std.time.ns_per_ms;
             } else if (count > 1) script[count - 1].and_next = true;
-            const strokes: []const []const u8 = switch (action) {
-                .undo_redo => &.{ "primary+z", redo },
-                else => &.{""},
+            const pressed = press(action);
+            const released: platform.Input = .{ .key_released = pressed.key_pressed.key };
+            script[count] = .{
+                .time_ns = time_ns,
+                .event = .{ .input = pressed },
+                .and_next = true,
             };
-            for (strokes) |stroke| {
-                const pressed = press(action, stroke);
-                const released: platform.Input = .{ .key_released = pressed.key_pressed.key };
-                script[count] = .{
-                    .time_ns = time_ns,
-                    .event = .{ .input = pressed },
-                    .and_next = true,
-                };
-                script[count + 1] = .{ .time_ns = time_ns, .event = .{ .input = released } };
-                count += 2;
-            }
+            script[count + 1] = .{ .time_ns = time_ns, .event = .{ .input = released } };
+            count += 2;
         }
         // Moments without an event bring the frames that show the last of it.
         for (0..3) |_| {
@@ -363,7 +169,7 @@ const Case = struct {
         try case.app.run(case.ui.view(), script[0..count]);
     }
 
-    fn press(action: Action, stroke: []const u8) platform.Input {
+    fn press(action: Action) platform.Input {
         const letter: ?[]const u8 = switch (action) {
             .letter_a => "a",
             .letter_b => "b",
@@ -374,11 +180,38 @@ const Case = struct {
             .key = @fromBackingInt(30),
             .text = platform.KeyText.of(written).?,
         } };
-        const name = if (action == .undo_redo) stroke else action.stroke();
+        return key(action.stroke());
+    }
+
+    fn key(name: []const u8) platform.Input {
         return .{ .key_pressed = .{
             .key = @fromBackingInt(31),
             .stroke = stdx.Stroke.parse(name) catch unreachable,
         } };
+    }
+
+    /// One thing after another, each with the frames that show it.
+    fn does(case: *Case, inputs: []const platform.Input) !void {
+        var script: [64]platform.Moment = undefined;
+        var count: u32 = 0;
+        var time_ns = case.app.queue.time_last_ns + std.time.ns_per_s;
+        script[count] = .{ .time_ns = time_ns, .event = .{ .input = .focus_gained } };
+        count += 1;
+        for (inputs) |input| {
+            time_ns += std.time.ns_per_ms;
+            script[count] = .{ .time_ns = time_ns, .event = .{ .input = input } };
+            count += 1;
+            for (0..3) |_| {
+                time_ns += std.time.ns_per_ms;
+                script[count] = .{ .time_ns = time_ns };
+                count += 1;
+            }
+        }
+        try case.app.run(case.ui.view(), script[0..count]);
+    }
+
+    fn strikes(case: *Case, name: []const u8) !void {
+        try case.does(&.{ key(name), .{ .key_released = @fromBackingInt(31) } });
     }
 
     fn editor(case: *const Case) *const elements.Editor {
@@ -391,7 +224,159 @@ const Case = struct {
     }
 };
 
-const Failure = error{ TextDiffers, CaretDiffers, CaretNotSeen, UndoChangedText };
+/// What it does at once, before it is compared with the model.
+const Turn = union(enum) {
+    keys: struct { all: [8]Action, count: u32 },
+    pointer: Gesture,
+    undo,
+    redo,
+    copy,
+    cut,
+    paste,
+    /// Another program copied this.
+    other_copies: []const u8,
+    app_sets: []const u8,
+    app_marks: []const u8,
+
+    const Gesture = struct {
+        presses: Presses,
+        extends: bool,
+        from: platform.Point,
+        to: [2]platform.Point,
+        drags: u32,
+    };
+
+    fn random(prng: std.Random) Turn {
+        return switch (prng.uintLessThan(u32, 40)) {
+            0...17 => {
+                var turn: Turn = .{ .keys = .{ .all = undefined, .count = undefined } };
+                turn.keys.count = 1 + prng.uintLessThan(u32, turn.keys.all.len);
+                for (&turn.keys.all) |*action| action.* = Action.random(prng);
+                return turn;
+            },
+            18...25 => .{ .pointer = .{
+                .presses = prng.enumValue(Presses),
+                .extends = prng.uintLessThan(u32, 4) == 0,
+                .from = place(prng),
+                .to = .{ place(prng), place(prng) },
+                .drags = prng.uintAtMost(u32, 2),
+            } },
+            26...29 => .undo,
+            30...31 => .redo,
+            32 => .copy,
+            33 => .cut,
+            34...35 => .paste,
+            36 => .{ .other_copies = pick(prng, &.{ "a", "ab b", "b\na", " ", "\n\n" }) },
+            37 => .{ .app_sets = pick(prng, &.{ "", "a b", "ab\nab", "aaaaaaaaaaaa b a\n" }) },
+            else => .{ .app_marks = pick(prng, &.{ "a", "ab", "\n" }) },
+        };
+    }
+
+    fn pick(prng: std.Random, all: []const []const u8) []const u8 {
+        return all[prng.uintLessThan(usize, all.len)];
+    }
+
+    /// In the middle of nothing, where rounding would choose. Further away it would scroll.
+    fn place(prng: std.Random) platform.Point {
+        return .{
+            .x = @as(f32, @floatFromInt(prng.uintLessThan(u32, columns * letter_width))) + 0.2,
+            .y = @as(f32, @floatFromInt(prng.uintLessThan(u32, rows_seen * row_height))) + 0.2,
+        };
+    }
+};
+
+/// Does the same in the area and in the model.
+fn take(case: *Case, model: *Model, turn: Turn, prng: std.Random) !void {
+    switch (turn) {
+        .keys => |keys| {
+            const actions = keys.all[0..keys.count];
+            try case.run(actions, prng);
+            for (actions) |action| model.act(action);
+        },
+        .pointer => |gesture| try point(case, model, gesture),
+        .undo, .redo => {
+            try case.strikes(if (turn == .undo) "primary+z" else redo);
+            const editor = case.editor();
+            const way: model_zig.Way = if (turn == .undo) .undo else .redo;
+            try model.go(way, editor.bytes(), editor.cursor, editor.anchor);
+        },
+        .copy => {
+            try case.strikes("primary+c");
+            model.copy();
+        },
+        .cut => {
+            try case.strikes("primary+x");
+            model.copy();
+            if (model.selection() != null) model.act(.backspace) else model.goal = null;
+        },
+        .paste => {
+            try case.strikes("primary+v");
+            model.paste();
+        },
+        .other_copies => |bytes| {
+            try case.app.clipboard().write(.clipboard, bytes);
+            model.keep(bytes);
+        },
+        .app_sets => |bytes| {
+            {
+                var lease = case.ui.lease(case.area).?;
+                defer lease.release();
+                try lease.value.set_text(&lease.context, bytes);
+            }
+            try case.does(&.{});
+            model.set(bytes);
+        },
+        .app_marks => |mark| {
+            const is_done = is_done: {
+                var lease = case.ui.lease(case.area).?;
+                defer lease.release();
+                lease.value.surround(&lease.context, mark) catch break :is_done false;
+                break :is_done true;
+            };
+            try case.does(&.{});
+            const should_be = if (model.surround(mark)) true else |_| false;
+            if (is_done != should_be) return error.MarkDiffers;
+        },
+    }
+}
+
+fn point(case: *Case, model: *Model, gesture: Turn.Gesture) !void {
+    var inputs: [16]platform.Input = undefined;
+    var count: u32 = 0;
+    inputs[0] = .{ .pointer_entered = gesture.from };
+    inputs[1] = .{ .modifiers_changed = .{ .shift = gesture.extends } };
+    count = 2;
+    const times = @as(u32, @backingInt(gesture.presses)) + 1;
+    for (0..times) |time| {
+        if (time > 0) {
+            inputs[count] = .{ .button_released = .left };
+            count += 1;
+        }
+        inputs[count] = .{ .button_pressed = .left };
+        count += 1;
+    }
+    for (gesture.to[0..gesture.drags]) |to| {
+        inputs[count] = .{ .pointer_moved = to };
+        count += 1;
+    }
+    inputs[count] = .{ .button_released = .left };
+    inputs[count + 1] = .{ .modifiers_changed = .{} };
+    count += 2;
+    var top: u32 = @trunc(case.scrolled());
+    try case.does(inputs[0..count]);
+    const from = gesture.from;
+    for (0..times) |time| {
+        const presses: Presses = @fromBackingInt(@intCast(time));
+        model.press(from.x, from.y + @as(f32, @floatFromInt(top)), presses, gesture.extends);
+        top = model.revealed(top);
+    }
+    for (gesture.to[0..gesture.drags]) |to| {
+        model.drag(to.x, to.y + @as(f32, @floatFromInt(top)));
+        top = model.revealed(top);
+    }
+}
+
+const Failure = error{ TextDiffers, CaretDiffers, CaretNotSeen };
 
 fn check(case: *Case, model: *const Model) Failure!void {
     const editor = case.editor();
@@ -405,54 +390,37 @@ fn check(case: *Case, model: *const Model) Failure!void {
     }
 }
 
-fn run_seed(allocator: std.mem.Allocator, seed: u64) !void {
+fn run_seed(allocator: std.mem.Allocator, model: *Model, seed: u64) !void {
     var case: Case = undefined;
     try case.init(allocator);
     defer case.app.deinit(allocator);
     defer case.ui.deinit(allocator);
-    var model: Model = .{};
+    model.kept_size = 0;
+    model.set("");
     var source: std.Random.DefaultPrng = .init(seed);
     const prng = source.random();
     var done: u32 = 0;
-    while (done < actions_per_seed) {
-        var actions: [8]Action = undefined;
-        var count = 1 + prng.uintLessThan(u32, actions.len);
-        for (actions[0..count], 0..) |*action, index| {
-            action.* = Action.random(prng);
-            // Its text is compared with the one at the end of the turn.
-            if (action.* != .undo_redo) continue;
-            count = @intCast(index + 1);
-            break;
-        }
-        try case.run(actions[0..count], prng);
-        for (actions[0..count]) |action| {
-            if (action != .undo_redo) {
-                model.act(action);
-                continue;
-            }
-            // What is undone and done again is the same text. Where the caret is after it,
-            // the editor tests say.
-            const editor = case.editor();
-            if (!std.mem.eql(u8, editor.bytes(), model.text())) return error.UndoChangedText;
-            model.cursor = editor.cursor;
-            model.anchor = editor.anchor;
-            model.goal = null;
-        }
-        check(&case, &model) catch |failure| {
+    while (done < actions_per_seed - 8) {
+        const turn: Turn = .random(prng);
+        const before = .{ .size = model.size, .anchor = model.anchor, .cursor = model.cursor };
+        const both = take(&case, model, turn, prng);
+        (if (both) check(&case, model) else |failure| failure) catch |failure| {
             std.debug.print("text_area: seed {d}, after {d} actions: {s}\n", .{
-                seed, done + count, @errorName(failure),
+                seed, done, @errorName(failure),
             });
-            std.debug.print("  model {any} {d}..{d}\n", .{
-                model.text(), model.anchor, model.cursor,
+            std.debug.print("  model \"{f}\" {d}..{d}\n", .{
+                std.zig.fmtString(model.text()), model.anchor, model.cursor,
             });
             const editor = case.editor();
-            std.debug.print("  area  {any} {d}..{d}, scrolled {d}\n", .{
-                editor.bytes(), editor.anchor, editor.cursor, case.scrolled(),
+            std.debug.print("  area  \"{f}\" {d}..{d}, scrolled {d}\n", .{
+                std.zig.fmtString(editor.bytes()), editor.anchor, editor.cursor, case.scrolled(),
             });
-            std.debug.print("  last actions {any}\n", .{actions[0..count]});
+            std.debug.print("  it was of {d} bytes, {d}..{d}, and then {any}\n", .{
+                before.size, before.anchor, before.cursor, turn,
+            });
             return failure;
         };
-        done += count;
+        done += if (turn == .keys) turn.keys.count else 1;
     }
 }
 
@@ -477,7 +445,9 @@ pub fn main(init: std.process.Init) !void {
     }
     var gpa: std.heap.DebugAllocator(.{}) = .init;
     defer assert(gpa.deinit() == .ok);
-    for (seed..seed + seeds) |each| try run_seed(gpa.allocator(), each);
+    const model = try arena.create(Model);
+    model.* = .{};
+    for (seed..seed + seeds) |each| try run_seed(gpa.allocator(), model, each);
     std.debug.print("text_area: {d} seeds of {d} actions agree with the model\n", .{
         seeds, actions_per_seed,
     });

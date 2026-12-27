@@ -12,6 +12,7 @@ const registry = @import("registry.zig");
 
 const file_size_max = 1 << 24;
 const requirements_path = "plan/requirements.zon";
+const ledger_away = @import("ledger.zig").away;
 const bugs_path = "tests/bugs.zon";
 
 const Repository = struct {
@@ -100,6 +101,8 @@ fn report(input: plan_rules.Input, result: plan_rules.Result, is_release: bool) 
 fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rules.Input {
     if (arguments.len % 2 != 0) return error.MissingValue;
     var ledger: std.ArrayList([]const u8) = .empty;
+    var away: std.ArrayList([]const u8) = .empty;
+    try append_away(repository, &away);
     for (0..arguments.len / 2) |pair| {
         const is_elsewhere = std.mem.eql(u8, arguments[pair * 2], "--elsewhere");
         const is_ledger = std.mem.eql(u8, arguments[pair * 2], "--ledger");
@@ -107,7 +110,12 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
         const text = try repository.read(arguments[pair * 2 + 1]);
         const before = ledger.items.len;
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |line| try ledger.append(repository.arena, line);
+        while (lines.next()) |line| {
+            // What this computer cannot do, such as to count instructions.
+            if (std.mem.cutPrefix(u8, line, ledger_away)) |name| {
+                try away.append(repository.arena, name);
+            } else try ledger.append(repository.arena, line);
+        }
         if (is_elsewhere) std.debug.print("plan: {d} checks did not run here: another computer " ++
             "has to run them\n", .{ledger.items.len - before});
     }
@@ -119,7 +127,8 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
         .decisions = try read_decisions(repository),
         .evidence = try read_evidence(repository),
         .bugs = bugs.fixed,
-        .away = try read_away(repository),
+        .bugs_before_general = bugs.before_general,
+        .away = away.items,
         .subjects = try read_subjects(repository, bugs.since),
         .source_digest = try source_digest(repository),
     };
@@ -136,8 +145,7 @@ fn read_decisions(repository: Repository) ![]const plan_rules.Decision {
     return decisions.items;
 }
 
-fn read_away(repository: Repository) ![]const []const u8 {
-    var names: std.ArrayList([]const u8) = .empty;
+fn append_away(repository: Repository, names: *std.ArrayList([]const u8)) !void {
     const systems = [_][2][]const u8{ .{ "windows", "windows_test" }, .{ "macos", "mac_test" } };
     for (systems) |system| {
         var paths: std.ArrayList([]const u8) = .empty;
@@ -157,7 +165,6 @@ fn read_away(repository: Repository) ![]const []const u8 {
             }
         }
     }
-    return names.items;
 }
 
 fn read_evidence(repository: Repository) ![]const plan_rules.Evidence {

@@ -3,6 +3,9 @@
 
 const std = @import("std");
 
+/// Before the name of a check that this computer cannot do. Another one has to.
+pub const away = "away ";
+
 pub fn write(io: std.Io, path: []const u8, checks: []const []const u8) !void {
     const file = try std.Io.Dir.cwd().createFile(io, path, .{});
     defer file.close(io);

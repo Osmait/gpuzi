@@ -37,6 +37,11 @@ Until 1.0, a new middle number may break an app and a new last number never does
   a `;` in the name of an app is only a `;`.
 - A frame that does not fit, a window that closes or a pointer that leaves no longer loses the end of a press of the
   trackpad, nor tells the wrong element that the focus left it.
+- An arrow or a click in a very long paragraph takes as long as in a short one, also with an accent after every
+  letter.
+- Copying while the cursor goes up or down keeps its column.
+- A menu that is opened again from the one outside closes those that were open inside of it.
+- A photo whose pieces are larger than `upload_bytes` is named in the log, and the app rests.
 - Two entities that destroy each other in `before_destroy` no longer end the app.
 - What is cut, scrolled away or leaving is not found by a screen reader at a point, nor read as a part of a name.
 - SVG: a line that is turned and then flattened has all of its corners.
@@ -71,6 +76,10 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A packed app has the licenses of what is inside of it.
 - `testing.Person` writes any text, however long. `clicks` presses the middle of what is seen of something, and gives
   `error.NotSeen` when it is cut, scrolled away or covered.
+- `HeadlessApp` takes `glyphs`, the same limits of letters and pictures as `App`.
+- Each error that is fixed says which check looks for others like it, and there are new ones: what things cost with
+  eight times the content, models of the controls, and whole apps with hardly any room
+  ([ADR 0146](docs/adr/0146-an-error-looks-for-its-family.md)).
 - `zig build check` is what to run after each change of gpuzi, and whole apps are used at random
   ([ADR 0144](docs/adr/0144-the-checks-guard-the-code-and-not-the-plan.md)).
 

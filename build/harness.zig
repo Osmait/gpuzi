@@ -18,6 +18,8 @@ const faults: []const registry.Fault = @import("../tests/faults.zon");
 
 /// The system of a fault that a whole app has to notice starts so, and ends with its name.
 const whole_app = "whole_app.";
+const tight = "tight.";
+const controls = "controls.";
 
 const Mistake = struct { name: []const u8, message: ?[]const u8 };
 /// Programs that must not compile, and what the compiler has to say.
@@ -652,7 +654,7 @@ pub const Harness = struct {
     }
 
     /// The example of a Mac, used in a real window that closes by itself.
-    /// The whole app or the absurd values with a mistake inside, in the mode that compiles sooner.
+    /// A program that uses gpuzi at random with a mistake inside, in the mode that compiles sooner.
     /// Null when it is for the simulator.
     fn create_app_with(
         harness: *Harness,
@@ -661,7 +663,12 @@ pub const Harness = struct {
     ) ?*Step.Compile {
         const module = if (std.mem.eql(u8, fault.system, "misuse"))
             harness.create_misuse(.debug, replacement)
-        else if (std.mem.startsWith(u8, fault.system, whole_app))
+        else if (std.mem.eql(u8, fault.system, "text_area"))
+            harness.create_text_area(.debug, replacement)
+        else if (std.mem.startsWith(u8, fault.system, controls))
+            harness.create_controls(.debug, replacement)
+        else if (std.mem.startsWith(u8, fault.system, whole_app) or
+            std.mem.startsWith(u8, fault.system, tight))
             harness.create_whole_app(.debug, replacement)
         else
             return null;
@@ -683,6 +690,12 @@ pub const Harness = struct {
         run.addArtifactArg(program);
         if (std.mem.startsWith(u8, fault.system, whole_app)) {
             run.addArgs(&.{ "--app", fault.system[whole_app.len..], "--seed", "1000" });
+        }
+        if (std.mem.startsWith(u8, fault.system, tight)) {
+            run.addArgs(&.{ "--app", fault.system[tight.len..], "--room", "tight" });
+        }
+        if (std.mem.startsWith(u8, fault.system, controls)) {
+            run.addArgs(&.{ "--only", fault.system[controls.len..] });
         }
         run.addArgs(&.{ "--seeds", "300" });
         return run;
@@ -824,17 +837,57 @@ pub const Harness = struct {
 
     pub fn add_text_area(harness: *Harness) void {
         const b = harness.b;
-        const imports = harness.create_layers(.safe, null);
-        const root = b.path("tests/text_area/text_area.zig");
-        const module = harness.create_module(root, .safe, imports);
-        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
-        module.addImport("ledger", ledger);
+        const module = harness.create_text_area(.safe, null);
         const program = b.addExecutable(.{ .name = "text_area", .root_module = module });
         const check = modules.run_here(b, program);
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("text_area"));
         b.step("text_area", "Check the text area with random keys against a model")
             .dependOn(&check.step);
+    }
+
+    fn create_text_area(
+        harness: *Harness,
+        optimize: Optimize,
+        replacement: ?modules.Replacement,
+    ) *Module {
+        const b = harness.b;
+        const imports = harness.create_layers(optimize, replacement);
+        const root = b.path("tests/text_area/text_area.zig");
+        const module = harness.create_module(root, optimize, imports);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
+        module.addImport("ledger", ledger);
+        return module;
+    }
+
+    /// The select, the slider and the menus, at random against a model of each one.
+    pub fn add_controls(harness: *Harness) void {
+        const b = harness.b;
+        const program = b.addExecutable(.{
+            .name = "controls",
+            .root_module = harness.create_controls(.safe, null),
+        });
+        const check = modules.run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("controls"));
+        const run = modules.run_here(b, program);
+        run.addPassthruArgs();
+        const help = "Use each control at random: -- --only menu --seed 1 --seeds 100";
+        b.step("controls", help).dependOn(&run.step);
+    }
+
+    fn create_controls(
+        harness: *Harness,
+        optimize: Optimize,
+        replacement: ?modules.Replacement,
+    ) *Module {
+        const b = harness.b;
+        const imports = harness.create_layers(optimize, replacement);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
+        return harness.create_module(b.path("tests/controls/controls.zig"), optimize, &.{
+            .{ .name = "gpuzi", .module = harness.create_public(optimize, imports) },
+            .{ .name = "ledger", .module = ledger },
+        });
     }
 
     /// Whole apps, used at random, in both modes (ADR 0144).
@@ -857,6 +910,11 @@ pub const Harness = struct {
                 const long = modules.run_here(b, program);
                 long.addArgs(&.{ "--app", app, "--seed", "1000", "--seeds", "400", "--ledger" });
                 harness.record(long.addOutputFileArg(app));
+                // The same with hardly any room (ADR 0146).
+                const narrow = modules.run_here(b, program);
+                narrow.addArgs(&.{ "--app", app, "--room", "tight", "--seed", "1000" });
+                narrow.addArgs(&.{ "--seeds", "200", "--ledger" });
+                harness.record(narrow.addOutputFileArg(app));
             }
             const manual = modules.run_here(b, program);
             manual.addPassthruArgs();
@@ -1461,6 +1519,31 @@ pub const Harness = struct {
         run.has_side_effects = true;
         run.addPassthruArgs();
         step.dependOn(&run.step);
+    }
+
+    /// What each thing costs with eight times the content, also counted.
+    pub fn add_growth(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.fast, null);
+        const written = harness.create_module(b.path("tools/ledger.zig"), .fast, &.{});
+        const counter = harness.create_module(b.path("tools/instructions.zig"), .fast, &.{});
+        const module = harness.create_module(b.path("tests/growth/growth.zig"), .fast, &.{
+            .{ .name = "gpuzi", .module = harness.create_public(.fast, imports) },
+            .{ .name = "ledger", .module = written },
+            .{ .name = "instructions", .module = counter },
+        });
+        for (imports) |each| if (std.mem.eql(u8, each.name, "scene")) {
+            module.addImport(each.name, each.module);
+        };
+        modules.share_test_fonts(module, imports);
+        const program = b.addExecutable(.{ .name = "growth", .root_module = module });
+        const check = modules.run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("growth"));
+        const run = modules.run_here(b, program);
+        run.addPassthruArgs();
+        const help = "Compare what things cost with more content: -- --only TEXT";
+        b.step("growth", help).dependOn(&run.step);
     }
 
     pub fn add_comparison(harness: *Harness) void {

@@ -21,8 +21,12 @@ the second sixth of them ([ADR 0145](adr/0145-several-computers-share-the-checks
     .class = .limit,
     .checks = .{"test.runtime.menus: a submenu deeper than the popups of a window stays closed"},
     .elsewhere = "Where else the same mistake was looked for, and what was found",
+    .general = .{ .check = "controls.menu" },
 },
 ```
+
+`.general` is the check that would find another error like this one, which is never a unit test: those only know
+the case that they were written for (ADR 0146). When there can be none it is `.{ .none = "why" }`.
 
 `zig build ci` fails when one of those checks did not run, and when a commit names an issue that has no
 entry. The class says where errors come from: `combination`, `misuse`, `platform`, `limit`, `speed`,
@@ -63,6 +67,9 @@ the evidence that is of older code, and fails until there is none: that is 1.0.
 | Compile errors | Wrong uses that the compiler can see do not compile, and the error names them |
 | Simulation | 10,000 seeds of 1,000 events of each system, in four processes, against an independent model |
 | Whole apps | The gallery, the notes, the chat and an app with every kind of control and window, used at random by somebody who presses anything: 400 seeds each. Nothing stops them, they rest when nobody touches them, they look as if every view were described again, and a screen reader can read all of it |
+| Hardly any room | The same person uses the same apps, 200 seeds each, with limits near what they took or below. Until something is refused both show the same. After that the app goes on and rests |
+| Growth | What each key, each use of the mouse and each kind of file costs with eight times the content, in instructions. What touches what is seen may not cost more, and nothing grows faster than the content |
+| Models of the controls | An area, a select, a slider and a tree of menus, used at random by hand and by the app, do as a plain model of each one |
 | Misuse | 300 apps that say absurd values in every part of the interface: numbers that are none, bytes that are no text, lists without anything. A frame may be refused. The app goes on, and the next right view looks right |
 | Limits | The instructions of twelve steps in the app of gui-bench and of changing one row of 3,000, within 10%, and the memory that it asks for, within 2%. Less is also a failure, until the file says so. Where nobody counts instructions, only the memory is compared, and it says so |
 | Same in both modes | Debug and safe builds observe exactly the same, in the simulator and in whole apps |
@@ -101,6 +108,20 @@ zig build misuse -- --seed 1 --seeds 100
 A failure prints the words that repeat it. A new control or a new kind of window goes in
 `tests/whole_app/mixed.zig`, which also demands that somebody got to it. A new part of the interface goes in
 `tests/misuse/misuse.zig`.
+
+With `--room tight` the apps have hardly any room. A new limit of a window is chosen there by its name, and one
+that nobody can count from outside needs a guess in `tests/whole_app/tight.zig`.
+
+## What grows, and the models of the controls
+
+```sh
+zig build growth -- --only "at the end"
+zig build text_area -- --seed 1 --seeds 100
+zig build controls -- --only slider --seed 1 --seeds 100
+```
+
+A new action of an area goes to `tests/growth/writing.zig` and to the model in `tests/text_area`. A new control
+that keeps something has a model of its own in `tests/controls`.
 
 ## What things cost
 

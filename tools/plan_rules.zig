@@ -35,6 +35,8 @@ pub const Input = struct {
     decisions: []const Decision,
     evidence: []const Evidence,
     bugs: []const registry.Bug,
+    /// How many of them, the first ones, need no `general`.
+    bugs_before_general: u32 = 0,
     /// The tests that only Windows or a Mac can run, as `windows_test.NAME` and `mac_test.NAME`.
     away: []const []const u8 = &.{},
     /// The subjects of the commits since the one that `bugs.zon` names, or null when nobody knows.
@@ -186,10 +188,33 @@ fn check_bugs(judge: *Judge) !void {
             if (ran(judge.input.ledger, name) or is_away(judge.input.away, name)) continue;
             try judge.problem("{s}: `{s}` did not run", .{ id, name });
         }
+        if (index >= judge.input.bugs_before_general) try check_general(judge, id, bug.general);
         for (judge.input.bugs[0..index]) |earlier| {
             if (bug.issue == null or earlier.issue != bug.issue) continue;
             try judge.problem("{s}: is twice in tests/bugs.zon", .{id});
         }
+    }
+}
+
+/// A test of one example does not notice the next error of its kind.
+fn check_general(judge: *Judge, id: []const u8, general: ?registry.Bug.General) !void {
+    const said = general orelse {
+        return judge.problem("{s}: say which general check looks for others like it, or why " ++
+            "there can be none", .{id});
+    };
+    switch (said) {
+        .none => |why| if (why.len < words_min) {
+            try judge.problem("{s}: say why no general check can look for others like it", .{id});
+        },
+        .check => |name| {
+            if (std.mem.startsWith(u8, name, "test.")) {
+                try judge.problem("{s}: `{s}` is a unit test, which tries its examples", .{
+                    id, name,
+                });
+            } else if (!ran(judge.input.ledger, name) and !is_away(judge.input.away, name)) {
+                try judge.problem("{s}: `{s}` did not run", .{ id, name });
+            }
+        },
     }
 }
 

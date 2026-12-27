@@ -65,6 +65,7 @@ pub fn build(b: *std.Build) void {
     harness.add_images();
     harness.add_animation();
     harness.add_text_area();
+    harness.add_controls();
     harness.add_used_examples();
     harness.add_portals();
     harness.add_clipboard();
@@ -84,6 +85,7 @@ pub fn build(b: *std.Build) void {
     harness.add_measurements();
     harness.add_comparison();
     harness.add_limits();
+    harness.add_growth();
     harness.add_plan();
 }
 

@@ -44,7 +44,8 @@ the number that the build ends with: `echo $?` says 0 when everything passed.
 
 1. **Start with a check that fails.** For an error, the shortest thing that shows it.
 2. **Make it pass,** and look for the same mistake elsewhere.
-3. **An error gets its entry in `tests/bugs.zon`,** with the check that notices it.
+3. **An error gets its entry in `tests/bugs.zon`,** with the check that notices it and the one
+   that looks for others like it.
 4. **A change that breaks an app** goes to [docs/migrating.md](docs/migrating.md) too.
 5. **Send one thing in each pull request,** with a message that says why and not only what.
 

@@ -3,6 +3,8 @@
 .{
     // The end of version 0.8.0. The ones before are in the history and in the issues.
     .since = "0bc1e38",
+    // Each one after these says which check looks for others of its kind (ADR 0146).
+    .before_general = 139,
     .fixed = .{
         .{
             .what = "A slider whose ends or step are no numbers, or are too far apart, stopped the app",
@@ -1293,6 +1295,44 @@
                 "test.notes_book.notes_book: the same notes are the same bytes, whatever was written before",
             },
             .elsewhere = "The fields, the areas and the chat of the examples, which write only what is used",
+        },
+        .{
+            .what = "An arrow, a click or a frame in a very long paragraph went over all of it",
+            .class = .speed,
+            .checks = .{ "growth.writing", "growth.reading" },
+            .elsewhere = "Every key and every use of the mouse, in texts with and without paragraphs, words and spaces",
+            .general = .{ .check = "growth.writing" },
+        },
+        .{
+            .what = "With an accent of its own after every letter, left and up read the line from its start",
+            .class = .speed,
+            .checks = .{ "test.text.grapheme: a long text is read from near the place, and it finds the same", "growth.writing" },
+            .elsewhere = "The marks of Devanagari, the joiners of emoji and the pairs of flags, which do depend on what is before",
+            .general = .{ .check = "growth.writing" },
+        },
+        .{
+            .what = "Copying in the middle of going up or down forgot the column of the cursor",
+            .class = .combination,
+            .checks = .{"text_area.random"},
+            .elsewhere = "Every other key of an area, also after the mouse, undoing, pasting and what the app sets",
+            .general = .{ .check = "text_area.random" },
+        },
+        .{
+            .what = "A menu that was chosen again from the one outside started at its first entry with a deeper one still open",
+            .class = .combination,
+            .checks = .{"controls.menu"},
+            .elsewhere = "The menu of a click with the right button, which is the same one, the select and the slider",
+            .general = .{ .check = "controls.menu" },
+        },
+        .{
+            .what = "With `upload_bytes` smaller than a piece of a photo, the photo was missing, nobody said so, and the app drew for ever",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.images: one whose pieces are more than a frame brings is told, and the app rests",
+                "tight.chat",
+            },
+            .elsewhere = "The letters and the shapes of drawings, which were told already, and the pieces of a large emoji",
+            .general = .{ .check = "tight.chat" },
         },
     },
 }

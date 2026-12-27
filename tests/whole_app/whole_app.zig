@@ -11,6 +11,7 @@
 //! - Doing the same again shows the same, also in another build mode.
 //!
 //! whole_app [--app NAME] [--seed N] [--seeds M] [--actions N] [--digest FILE] [--ledger FILE]
+//! [--room tight]
 
 const std = @import("std");
 const core = @import("core");
@@ -21,11 +22,17 @@ const chat_view = @import("chat_view");
 const gallery_view = @import("gallery_view");
 const notes_view = @import("notes_view");
 const mixed = @import("mixed.zig");
+const tight = @import("tight.zig");
 const Person = @import("person.zig").Person;
 const Targets = @import("person.zig").Targets;
 
 /// For whoever reads that it stopped.
-var trying: struct { app: []const u8 = "", seed: u64 = 0, actions: u32 = 0 } = .{};
+var trying: struct {
+    app: []const u8 = "",
+    seed: u64 = 0,
+    actions: u32 = 0,
+    room: []const u8 = "",
+} = .{};
 
 pub const panic = std.debug.FullPanic(on_panic);
 
@@ -36,9 +43,8 @@ fn on_panic(message: []const u8, address: ?usize) noreturn {
 }
 
 fn say_how_to_repeat() void {
-    std.debug.print("whole_app: to do it again: --app {s} --seed {d} --seeds 1 --actions {d}\n", .{
-        trying.app, trying.seed, trying.actions,
-    });
+    std.debug.print("whole_app: to do it again: --app {s} --seed {d} --seeds 1 " ++
+        "--actions {d}{s}\n", .{ trying.app, trying.seed, trying.actions, trying.room });
 }
 
 const Primitive = gpuzi.testing.Primitive;
@@ -52,6 +58,7 @@ const Gallery = struct {
 
     fn open(gpa: std.mem.Allocator) !Opened {
         var options = gallery_view.options;
+        tight.prepare(&options);
         options.fonts = .{ .families = &.{latin} };
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
@@ -67,6 +74,7 @@ const Notes = struct {
     fn open(gpa: std.mem.Allocator) !Opened {
         const room: notes_view.Room = .{ .notes_max = 8, .note_bytes_max = 4 << 10 };
         var options = notes_view.options(room);
+        tight.prepare(&options);
         options.fonts = .{ .families = &.{ latin, latin, latin, latin } };
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
@@ -86,6 +94,7 @@ const Chat = struct {
 
     fn open(gpa: std.mem.Allocator) !Opened {
         var options = chat_view.options(.{});
+        tight.prepare(&options);
         options.fonts = .{ .families = &.{latin} };
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
@@ -104,6 +113,7 @@ const Mixed = struct {
 
     fn open(gpa: std.mem.Allocator) !Opened {
         var options = mixed.options;
+        tight.prepare(&options);
         options.fonts = .{ .families = &.{latin} };
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
@@ -121,6 +131,8 @@ const Arguments = struct {
     actions: u32 = 240,
     digest: ?[]const u8 = null,
     ledger: ?[]const u8 = null,
+    /// With hardly any room instead of what the app says.
+    is_tight: bool = false,
 };
 
 /// Then it looks again at what there is.
@@ -145,18 +157,29 @@ pub fn main(init: std.process.Init) !void {
     inline for (apps) |App| {
         if (arguments.app.len == 0 or std.mem.eql(u8, arguments.app, App.name)) {
             for (arguments.seed..arguments.seed + arguments.seeds) |seed| {
-                trying = .{ .app = App.name, .seed = seed, .actions = arguments.actions };
+                trying = .{
+                    .app = App.name,
+                    .seed = seed,
+                    .actions = arguments.actions,
+                    .room = if (arguments.is_tight) " --room tight" else "",
+                };
                 errdefer say_how_to_repeat();
-                const digest = try try_seed(App, debug.allocator(), moments, seed);
+                const digest = if (arguments.is_tight)
+                    try try_tight(App, debug.allocator(), moments, seed)
+                else
+                    try try_seed(App, debug.allocator(), moments, seed);
                 hasher.update(std.mem.asBytes(&digest));
             }
             std.debug.print("whole_app: {s} goes on after {d} seeds of {d} actions\n", .{
                 App.name, arguments.seeds, arguments.actions,
             });
-            try checks.append(arena, "whole_app." ++ App.name);
+            const name = if (arguments.is_tight) "tight." else "whole_app.";
+            try checks.append(arena, try std.mem.concat(arena, u8, &.{ name, App.name }));
         }
     }
     if (checks.items.len == 0) return error.NoSuchApp;
+    if (arguments.is_tight) std.debug.print("whole_app: {d} of them were refused something, and " ++
+        "{d} had enough\n", .{ refused_seeds, enough_seeds });
     const is_mixed = arguments.app.len == 0 or std.mem.eql(u8, arguments.app, Mixed.name);
     if (is_mixed and arguments.seeds >= seeds_to_reach_all) try check_reached();
     if (debug.deinit() == .leak) return error.MemoryLeaked;
@@ -192,6 +215,7 @@ fn read_arguments(words: []const []const u8) !Arguments {
             @"--actions",
             @"--digest",
             @"--ledger",
+            @"--room",
         };
         const name = std.meta.stringToEnum(Name, words[index]) orelse return error.WrongArguments;
         switch (name) {
@@ -201,6 +225,10 @@ fn read_arguments(words: []const []const u8) !Arguments {
             .@"--actions" => arguments.actions = try std.fmt.parseInt(u32, value, 10),
             .@"--digest" => arguments.digest = value,
             .@"--ledger" => arguments.ledger = value,
+            .@"--room" => {
+                if (!std.mem.eql(u8, value, "tight")) return error.WrongArguments;
+                arguments.is_tight = true;
+            },
         }
     }
     return arguments;
@@ -220,7 +248,59 @@ fn try_seed(
     return first.digest;
 }
 
-const Used = struct { digest: u64, frames: u32 };
+/// Of the ones with hardly any room.
+var refused_seeds: u32 = 0;
+var enough_seeds: u32 = 0;
+
+fn try_tight(
+    comptime App: type,
+    gpa: std.mem.Allocator,
+    moments: []gpuzi.testing.Moment,
+    seed: u64,
+) !u64 {
+    var source: std.Random.DefaultPrng = .init(seed);
+    const prng = source.random();
+    tight.limits = null;
+    var peak: tight.Peak = .{};
+    var usual: core.FrameLimits = undefined;
+    const roomy = try use_with(App, gpa, moments, seed, .{ .peak = &peak, .limits = &usual });
+    // The letters that are not there yet are left out, so then nothing says what has to be seen.
+    const glyphs = tight.choose_glyphs(prng);
+    const has_usual_glyphs = std.meta.eql(glyphs, .{});
+    tight.limits = if (has_usual_glyphs or prng.boolean())
+        tight.choose(prng, usual, peak)
+    else
+        usual;
+    errdefer std.debug.print("whole_app: with {any}\n{any}\nrefused {d}, the last {any}\n", .{
+        tight.limits.?, glyphs, tight.refused_count, tight.refused_last,
+    });
+    tight.refused_count = 0;
+    const first = try use_with(App, gpa, moments, seed, .{ .glyphs = glyphs });
+    const count = tight.refused_count;
+    const longer = try use_with(App, gpa, moments, seed, .{
+        .glyphs = glyphs,
+        .rest_ms = rest_ms * 2,
+    });
+    if (first.digest != longer.digest) return error.ShowsSomethingElseTheSecondTime;
+    if (first.frames != longer.frames) return error.NeverRests;
+    (if (count > 0) &refused_seeds else &enough_seeds).* += 1;
+    // The person looks for what to press in the same place as a screen reader.
+    const does_the_same = first.is_read_whole and tight.limits.?.said == usual.said;
+    if (count == 0 and has_usual_glyphs and does_the_same and first.digest != roomy.digest) {
+        return error.ShowsSomethingElseWithoutRefusing;
+    }
+    return first.digest;
+}
+
+const Used = struct { digest: u64, frames: u32, is_read_whole: bool };
+
+const Manner = struct {
+    rest_ms: u32 = rest_ms,
+    glyphs: @FieldType(gpuzi.testing.HeadlessApp.Options, "glyphs") = .{},
+    peak: ?*tight.Peak = null,
+    /// Where to say what the app asks for.
+    limits: ?*core.FrameLimits = null,
+};
 
 fn use(
     comptime App: type,
@@ -228,6 +308,16 @@ fn use(
     moments: []gpuzi.testing.Moment,
     seed: u64,
     rest_at_end_ms: u32,
+) !Used {
+    return use_with(App, gpa, moments, seed, .{ .rest_ms = rest_at_end_ms });
+}
+
+fn use_with(
+    comptime App: type,
+    gpa: std.mem.Allocator,
+    moments: []gpuzi.testing.Moment,
+    seed: u64,
+    manner: Manner,
 ) !Used {
     var opened = try App.open(gpa);
     const ui = &opened.ui;
@@ -237,6 +327,7 @@ fn use(
         .windows = opened.windows,
         .open_at_start = 0,
         .has_popups = seed % 2 == 0,
+        .glyphs = manner.glyphs,
     });
     defer app.deinit(gpa);
     var source: std.Random.DefaultPrng = .init(seed);
@@ -244,6 +335,7 @@ fn use(
     var now_ns: u64 = std.time.ns_per_ms;
     try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 }, .{ .time_ns = now_ns } });
     const rounds = trying.actions / actions_per_look;
+    var is_read_whole = is_whole(ui, &app);
     for (0..rounds) |round| {
         // What it did may have opened a menu, and now that is what there is to press.
         const targets = find_targets(ui, &app);
@@ -259,15 +351,42 @@ fn use(
         if (round % looks_until_it_leaves == 0) person.comes();
         person.acts(actions_per_look);
         if (is_last or round % looks_until_it_leaves == looks_until_it_leaves - 1) person.leaves();
-        person.waits(if (is_last) rest_at_end_ms else 20);
+        person.waits(if (is_last) manner.rest_ms else 20);
         now_ns = person.now_ns;
         try app.run(ui.view(), person.moments[0..person.count]);
         try check_reading(ui, &app);
+        is_read_whole = is_read_whole and is_whole(ui, &app);
+        if (manner.peak) |peak| peak.note(ui, &app);
         hasher.update(std.mem.asBytes(&digest_of(&app)));
     }
     const frames = app.frame_count;
+    if (manner.limits) |limits| limits.* = ui.inner.frame_of(.main).limits;
     try check_described_again(App, gpa, ui, &app, now_ns);
-    return .{ .digest = hasher.final(), .frames = frames };
+    return .{ .digest = hasher.final(), .frames = frames, .is_read_whole = is_read_whole };
+}
+
+/// Whether there was room to read all of what each window shows.
+fn is_whole(ui: *gpuzi.Ui, app: *const gpuzi.testing.HeadlessApp) bool {
+    for (0..app.others.len + 1) |index| {
+        const window: gpuzi.WindowIndex = .of(index);
+        if (!is_open(app, window)) continue;
+        const reading = ui.reading(window) orelse continue;
+        if (!reading.is_whole) return false;
+    }
+    return true;
+}
+
+/// Whether a window shows what it was before, because what it is now did not fit. Or letters or
+/// pictures are missing: which ones came first is up to all that it showed before.
+fn is_refused(ui: *gpuzi.Ui, app: *const gpuzi.testing.HeadlessApp) bool {
+    for (0..app.others.len + 1) |index| {
+        const window: gpuzi.WindowIndex = .of(index);
+        if (!is_open(app, window)) continue;
+        if (ui.inner.frame_of(window).refusal != null) return true;
+        const now = &ui.inner.windows[index].now;
+        if (now.was_letters_full or now.was_atlas_full) return true;
+    }
+    return false;
 }
 
 fn is_open(app: *const gpuzi.testing.HeadlessApp, window: gpuzi.WindowIndex) bool {
@@ -364,8 +483,11 @@ fn check_described_again(
     var before: Pictures = try .take(gpa, app);
     defer before.deinit(gpa);
     ui.inner.store.start_again();
+    const was_refused = is_refused(ui, app);
     for (&quiet) |*moment| moment.time_ns += quiet.len * step;
     try app.run(ui.view(), &quiet);
+    // To describe all at once takes more than what changed, and what was refused is not shown.
+    if (was_refused or is_refused(ui, app)) return;
     var after: Pictures = try .take(gpa, app);
     defer after.deinit(gpa);
     for (before.windows, after.windows, 0..) |old, new, index| {

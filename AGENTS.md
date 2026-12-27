@@ -10,7 +10,9 @@ For people and for coding agents alike.
 3. **For an error, look for the same mistake elsewhere:** in the other systems, in the controls that look
    like this one, in the other end of the same limit. Then add its entry to `tests/bugs.zon`, with what was
    seen, its class, the checks that notice it, and where else you looked.
-4. If the class of the error already has several entries, think of a check for all of them at once.
+4. **Say in `.general` which check looks for others like it** (ADR 0146): growth, a model of a control, whole
+   apps, hardly any room, absurd values, a simulation. If that check did not see the error, teach it to first. If
+   there can be none, say why.
 5. If the check is a simulation, a whole app or an absurd value, add a mistake to `tests/faults.zon` that it
    must notice.
 6. Run `zig build ci` before `main`. Nothing is finished while it fails.
@@ -42,5 +44,6 @@ For people and for coding agents alike.
 
 Useful while working: `zig build test -Dmodule=runtime`, and with `-Donly="dialog:"` only those tests of it;
 `zig build tidy`, `zig build limits`, `zig build simulate -- run --seed 1 --seeds 1000`,
-`zig build whole-app -- --app mixed --seeds 50`.
+`zig build whole-app -- --app mixed --seeds 50`, and with `--room tight` the same with hardly any room;
+`zig build growth`, `zig build text_area -- --seeds 100`, `zig build controls -- --only menu --seeds 100`.
 `zig build release` lists what 1.0 still needs.
