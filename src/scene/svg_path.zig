@@ -393,8 +393,14 @@ pub const Outline = struct {
         try outline.close();
     }
 
-    /// The attribute `points`. As with `d`, what comes before a mistake is drawn.
+    /// The attribute `points`. With a mistake in it the browsers draw nothing, unless it is only a
+    /// last number without another.
     pub fn polygon(outline: *Outline, value: []const u8, is_closed: bool) Error!void {
+        var before: Scanner = .{ .bytes = value };
+        while (!before.is_done()) {
+            if (before.number() == null) return;
+            before.skip_comma();
+        }
         var scanner: Scanner = .{ .bytes = value };
         while (!scanner.is_done()) {
             const point = pair(&scanner) catch break;

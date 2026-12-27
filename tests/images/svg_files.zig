@@ -122,8 +122,9 @@ fn refusals(room: *const Room) !void {
         .{ error.NotSvg, "" },
         .{ error.NotSvg, "<html/>" },
         .{ error.Damaged, "<svg width='9' height='9'><g></svg>" },
-        .{ error.Damaged, "<svg width='9' height='9' viewBox='0 0 9'/>" },
-        .{ error.Damaged, start ++ "<g transform='turn(9)'/></svg>" },
+        // The number of a letter, which would have to be copied to be read.
+        .{ error.Unsupported, start ++ "<g fill='&#35;f00'/></svg>" },
+        .{ error.Unsupported, start ++ "<g fill='&#x23;f00'/></svg>" },
         // Without a size, there is nothing to say how large it is.
         .{ error.Unsupported, "<svg/>" },
         .{ error.Unsupported, start ++ "<text>a</text></svg>" },

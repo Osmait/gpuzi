@@ -263,7 +263,7 @@ pub fn Edges(comptime Sink: type) type {
 
             fn end_part(stroke: *Stroke, start: Point) void {
                 stroke.end();
-                if (stroke.opening) |opening| stroke.finish(opening.at, minus(opening.side));
+                if (stroke.opening) |opening| stroke.finish(opening.at, opposite(opening.side));
                 stroke.opening = null;
                 // A line without any length is only its two ends.
                 if (!stroke.has_moved) stroke.dot(start, .{ .x = 0, .y = stroke.half });
@@ -274,7 +274,7 @@ pub fn Edges(comptime Sink: type) type {
                 const first = if (last.is_opening) last else stroke.opening orelse return;
                 const shortest = @min(stroke.length, first.length);
                 stroke.joint(start, stroke.side, first.side, shortest, stroke.shape.join);
-                if (!last.is_opening) stroke.finish(last.at, minus(last.side));
+                if (!last.is_opening) stroke.finish(last.at, opposite(last.side));
                 stroke.opening = null;
                 stroke.first = null;
             }
@@ -289,11 +289,35 @@ pub fn Edges(comptime Sink: type) type {
                     place.apply(d),
                     stroke.edges.tolerance,
                 );
+                const join = stroke.shape.join;
+                const is_turned = stroke.turn(&.{ toward(a, b), toward(a, c), toward(a, d) }, join);
                 for (1..count + 1) |index| {
                     const t = ratio(index, count);
                     const to = if (index == count) d else path.point_of(a, b, c, d, t);
-                    stroke.piece(to, if (index == 1) stroke.shape.join else .round);
+                    stroke.piece(to, if (index == 1 and !is_turned) join else .round);
                 }
+                _ = stroke.turn(&.{ toward(c, d), toward(b, d), toward(a, d) }, .round);
+            }
+
+            /// To where a curve goes at one of its ends, which is not where its first or last
+            /// piece does: how a corner is depends on it. It is the first of these that is long
+            /// enough to say it. False when nothing is drawn here.
+            fn turn(stroke: *Stroke, ways: []const Point, join: Join) bool {
+                if (stroke.shape.dashes.len > 0) {
+                    if (stroke.dash % 2 == 1 or stroke.dash_left <= 0) return false;
+                }
+                const half = stroke.half;
+                for (ways) |long| {
+                    const length = std.math.hypot(long.x, long.y);
+                    if (!(length > half * 1e-3)) continue;
+                    const side: Point = .{
+                        .x = -long.y / length * half,
+                        .y = long.x / length * half,
+                    };
+                    stroke.box(stroke.at, side, 0, join);
+                    return true;
+                }
+                return false;
             }
 
             fn piece(stroke: *Stroke, to: Point, join: Join) void {
@@ -398,7 +422,7 @@ pub fn Edges(comptime Sink: type) type {
                     stroke.joint(at, stroke.side, side, @min(stroke.length, length), join);
                 }
                 stroke.edge(plus(at, side), plus(to, side));
-                stroke.edge(plus(to, minus(side)), plus(at, minus(side)));
+                stroke.edge(plus(to, opposite(side)), plus(at, opposite(side)));
                 stroke.side = side;
                 stroke.length = length;
                 stroke.at = to;
@@ -410,7 +434,7 @@ pub fn Edges(comptime Sink: type) type {
                 if (first.is_opening) {
                     stroke.opening = first;
                 } else {
-                    stroke.finish(first.at, minus(first.side));
+                    stroke.finish(first.at, opposite(first.side));
                 }
                 stroke.first = null;
             }
@@ -418,15 +442,15 @@ pub fn Edges(comptime Sink: type) type {
             fn dot(stroke: *const Stroke, at: Point, side: Point) void {
                 if (stroke.shape.cap == .butt) return;
                 stroke.finish(at, side);
-                stroke.finish(at, minus(side));
+                stroke.finish(at, opposite(side));
             }
 
             /// From one side to the other, around the end.
             fn finish(stroke: *const Stroke, at: Point, side: Point) void {
-                const last = plus(at, minus(side));
+                const last = plus(at, opposite(side));
                 switch (stroke.shape.cap) {
                     .butt => stroke.edge(plus(at, side), last),
-                    .round => stroke.arc(at, side, minus(side), std.math.pi),
+                    .round => stroke.arc(at, side, opposite(side), std.math.pi),
                     .square => {
                         const ahead: Point = .{ .x = side.y, .y = -side.x };
                         const a = plus(plus(at, side), ahead);
@@ -455,9 +479,9 @@ pub fn Edges(comptime Sink: type) type {
                     a.x * b.x + a.y * b.y >= 0;
                 if (across >= 0) {
                     stroke.inside(plus(at, a), at, plus(at, b), is_covered);
-                    stroke.corner(at, minus(b), minus(a), join);
+                    stroke.corner(at, opposite(b), opposite(a), join);
                 } else {
-                    stroke.inside(plus(at, minus(b)), at, plus(at, minus(a)), is_covered);
+                    stroke.inside(plus(at, opposite(b)), at, plus(at, opposite(a)), is_covered);
                     stroke.corner(at, a, b, join);
                 }
             }
@@ -531,6 +555,11 @@ fn plus(a: Point, b: Point) Point {
     return .{ .x = a.x + b.x, .y = a.y + b.y };
 }
 
-fn minus(a: Point) Point {
+fn opposite(a: Point) Point {
     return .{ .x = -a.x, .y = -a.y };
+}
+
+/// From one to the other.
+fn toward(from: Point, to: Point) Point {
+    return .{ .x = to.x - from.x, .y = to.y - from.y };
 }

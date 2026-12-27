@@ -22,22 +22,28 @@ These are the new general checks. They run in `zig build ci`:
 - **Hardly any room.** The four apps of `tests/whole_app` are used again by the same person with limits near what
   they took, or below. Until something is refused both show the same. After that the app goes on and rests.
 
+- **Drawings as others draw them.** `tests/svg_cases.zon` has 780 small SVG files, and how at least two of Firefox,
+  resvg and librsvg draw each one. gpuzi has to draw the same, or be written there as refusing it.
+
 ## Why
 
 Of 410 issues, some 70 were about time that grew with the content, 60 about texts and controls, 90 about one
 system that did not do as the others, 85 about limits and several windows, and 25 about images and SVG. Each one
 got its own test, and the next one was found again by a person, because its test only knew that one case.
 
-Their first run found five errors that nobody had seen: an arrow in a long paragraph read all of it, an accent
-after every letter made a line be read from its start, copying forgot the column of the cursor, a menu that was
-opened again kept the deeper ones open, and an app drew for ever when a piece of a photo was larger than what a
-frame may bring.
+Their first run found many errors that nobody had seen. The drawings found fourteen, such as a transform with a
+mistake that made the whole file be refused. The others found five: an arrow in a long paragraph read all of it,
+an accent after every letter made a line be read from its start, copying forgot the column of the cursor, a menu
+that was opened again kept the deeper ones open, and an app drew for ever when a piece of a photo was larger
+than what a frame may bring.
 
 ## Consequences
 
 - `zig build check` stays about a minute. These checks take some minutes more of `zig build ci`.
 - Where nobody counts instructions, `growth` compares nothing and says so. The verifier takes its names as
   something that another computer has to run, as it does with the tests of a Mac.
+- The drawings are kept as numbers, so nobody needs those programs to run the check. Where the three do not agree
+  there is no case.
 - Some things do go through all of the content, and `growth` has a list of them with the reason. A new one in
   that list has to be worth it.
 - Each model is written without looking at the code that it checks, and says which mistake it must notice in

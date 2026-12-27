@@ -37,17 +37,40 @@ pub const Tag = struct {
         return null;
     }
 
-    /// Whether something here is said in another place, with a name that the file made up. Those of
-    /// its spaces do not count: nothing here reads them.
+    /// Whether something here is said in another place, with a name that the file made up, or with
+    /// the number of a letter. Nothing here is copied, so neither can be read. Those of its spaces
+    /// and of what is only for people do not count.
     pub fn has_own_reference(tag: Tag) bool {
         var attributes: Attributes = .{ .bytes = tag.attributes };
         while (attributes.next() catch unreachable) |attribute| {
             if (std.mem.startsWith(u8, attribute.name, "xmlns")) continue;
+            const is_read = !is_for_people(attribute.name);
             var parts = std.mem.splitScalar(u8, attribute.value, '&');
             _ = parts.next();
-            while (parts.next()) |part| if (!is_known(part)) return true;
+            while (parts.next()) |part| {
+                if (!is_known(part) or (is_read and is_letter(part))) return true;
+            }
         }
         return false;
+    }
+
+    fn is_for_people(name: []const u8) bool {
+        if (std.mem.indexOfScalar(u8, name, ':') != null) return true;
+        for ([_][]const u8{ "aria-", "data-", "id", "class", "title" }) |known| {
+            if (std.mem.startsWith(u8, name, known)) return true;
+        }
+        return false;
+    }
+
+    /// Whether it is the number of a letter, a digit or a sign that a number or a color may have.
+    fn is_letter(reference: []const u8) bool {
+        const end = std.mem.indexOfScalar(u8, reference, ';') orelse return false;
+        if (end < 2 or reference[0] != '#') return false;
+        const is_hexadecimal = reference[1] == 'x';
+        const digits = reference[if (is_hexadecimal) 2 else 1..end];
+        const base: u8 = if (is_hexadecimal) 16 else 10;
+        const code = std.fmt.parseInt(u32, digits, base) catch return false;
+        return code > ' ' and code < 0x7f;
     }
 
     fn is_known(reference: []const u8) bool {
@@ -347,10 +370,10 @@ pub const Scanner = struct {
             .{ "", 1 },             .{ "px", 1 },           .{ "pt", 96.0 / 72.0 },
             .{ "pc", 16 },          .{ "mm", 96.0 / 25.4 }, .{ "cm", 96.0 / 2.54 },
             .{ "in", 96 },          .{ "em", 16 },          .{ "rem", 16 },
-            .{ "Q", 96.0 / 101.6 },
+            .{ "q", 96.0 / 101.6 },
         };
         for (units) |known| {
-            if (std.mem.eql(u8, unit, known[0])) return value * known[1];
+            if (std.ascii.eqlIgnoreCase(unit, known[0])) return value * known[1];
         }
         scanner.at = start;
         return null;

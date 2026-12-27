@@ -42,6 +42,10 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Copying while the cursor goes up or down keeps its column.
 - A menu that is opened again from the one outside closes those that were open inside of it.
 - A photo whose pieces are larger than `upload_bytes` is named in the log, and the app rests.
+- SVG: a transform, a `viewBox`, points or a sheet that are not right are taken as browsers take them, instead of
+  refusing the file. So are units in capitals, `initial` and a focus out of its circle. A color written with the
+  number of a letter is refused, and not black.
+- Where a curve meets another line, the corner is as sharp as the curve and not as its first piece.
 - Two entities that destroy each other in `before_destroy` no longer end the app.
 - What is cut, scrolled away or leaving is not found by a screen reader at a point, nor read as a part of a name.
 - SVG: a line that is turned and then flattened has all of its corners.

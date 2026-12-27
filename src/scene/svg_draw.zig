@@ -375,24 +375,37 @@ const Brush = union(enum) {
             },
             .radial => |radial| {
                 const point = radial.matrix.apply(place);
-                const t = along_circles(point, radial.focus, radial.inner);
+                const t = along_circles(point, radial.focus, radial.inner) orelse
+                    return @splat(0);
                 return color_at(radial.stops, folded(t, radial.spread));
             },
         }
     }
 };
 
-/// How far a place is between the inner circle and the one of radius one.
-fn along_circles(place: Point, focus: Point, inner: f32) f32 {
+/// How far a place is between the inner circle and the one of radius one. When the inner one is not
+/// inside of the other they make a cone, and null is what is out of it.
+fn along_circles(place: Point, focus: Point, inner: f32) ?f32 {
     const x = place.x - focus.x;
     const y = place.y - focus.y;
     const grown = 1 - inner;
-    // Below zero, because the inner circle is inside of the other.
+    // Below zero when the inner circle is inside of the other.
     const a = focus.x * focus.x + focus.y * focus.y - grown * grown;
     const b = -(x * focus.x + y * focus.y) + inner * grown;
     const c = x * x + y * y - inner * inner;
-    if (a >= 0) return 1;
-    return (b - @sqrt(@max(0, b * b - a * c))) / a;
+    if (a < -1e-6) return (b - @sqrt(@max(0, b * b - a * c))) / a;
+    if (a <= 1e-6) {
+        if (b == 0) return 1;
+        const only = c / (2 * b);
+        return if (inner + only * grown >= 0) only else null;
+    }
+    const square = b * b - a * c;
+    if (square < 0) return null;
+    // Of the two circles that pass through there, the last one covers the other.
+    for ([2]f32{ (b + @sqrt(square)) / a, (b - @sqrt(square)) / a }) |t| {
+        if (inner + t * grown >= 0) return t;
+    }
+    return null;
 }
 
 fn folded(t: f32, spread: read_zig.Spread) f32 {
@@ -648,4 +661,43 @@ test "svg_draw: only the pixels with an edge, and one after them, are added up" 
     for (3..6) |x| try std.testing.expectEqual(0.75, covering.next(x));
     try std.testing.expectEqual(0.25, covering.next(6));
     try std.testing.expectEqual(0, covering.next(7));
+}
+
+test "svg_draw: a corner has a tip or not by where its curves go, and not their pieces" {
+    const side = 64;
+    // The angle at the start is a little over the one that is cut, and the one of the first piece
+    // of the curve is a little under it.
+    for ([_]struct { []const u8, u32, u32, u8 }{
+        .{ "M18 58C16 33 8 50 35 49S41 53 7 16z' transform='skewX(4) scale(0.9)", 2, 6, 0 },
+        .{ "M46 30C37 35 29 1 1 34S24 60 14 29z", 54, 27, 255 },
+    }) |case| {
+        var file: [256]u8 = undefined;
+        const form = "<svg width='64' height='64'><path fill='none' stroke='red' " ++
+            "stroke-width='7' d='{s}'/></svg>";
+        const bytes = try std.fmt.bufPrint(&file, form, .{case[0]});
+        var words_room: [512]u32 = undefined;
+        var words: path.Words = .{ .all = &words_room };
+        _ = try read_zig.read(bytes, &words);
+        var room: [room_size(side)]u32 = undefined;
+        var pixels: [side * side * 4]u8 = undefined;
+        draw(words.all[0..words.used], &room, &pixels, side, side);
+        try std.testing.expectEqual(case[3], pixels[(case[2] * side + case[1]) * 4 + 3]);
+    }
+}
+
+test "svg_draw: with its focus out of its circle, a radial gradient is a cone" {
+    // From the focus on, the circles grow until the one of radius one.
+    const focus: Point = .{ .x = -2, .y = 0 };
+    try std.testing.expectEqual(null, along_circles(.{ .x = -3, .y = 0 }, focus, 0));
+    try std.testing.expectEqual(null, along_circles(.{ .x = -2, .y = 1 }, focus, 0));
+    for ([_]f32{ 0.25, 0.5, 1, 1.5 }) |t| {
+        // The far end of the circle of `t`, whose middle is on the way to the one of radius one.
+        const place: Point = .{ .x = focus.x * (1 - t) + t, .y = 0 };
+        const found = along_circles(place, focus, 0) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(found >= t - 1e-5);
+    }
+    // With the focus on the circle itself there is one circle for each place.
+    const on: Point = .{ .x = -1, .y = 0 };
+    const middle = along_circles(.{ .x = 0, .y = 0 }, on, 0) orelse 0;
+    try std.testing.expectApproxEqAbs(0.5, middle, 1e-6);
 }

@@ -255,7 +255,7 @@ const Reader = struct {
     }
 
     fn open_root(reader: *Reader, root: Tag) Error!Size {
-        const box = try view_box(root.get("viewBox"));
+        const box = view_box(root.get("viewBox"));
         const whole: f32 = if (box) |found| found[2] else 0;
         const tall: f32 = if (box) |found| found[3] else 0;
         const width = text.length_of(root.get("width"), whole);
@@ -603,8 +603,8 @@ const Reader = struct {
                     .y = number(tag, "height", tall),
                 };
                 if (size.x <= 0 or size.y <= 0) return;
-                const rx = text.length_of(tag.get("rx"), wide);
-                const ry = text.length_of(tag.get("ry"), tall);
+                const rx = radius_of(tag, "rx", wide);
+                const ry = radius_of(tag, "ry", tall);
                 try outline.rectangle(corner, size, rx orelse ry orelse 0, ry orelse rx orelse 0);
             },
             .circle => {
@@ -612,8 +612,8 @@ const Reader = struct {
                 if (radius > 0) try outline.ellipse(center, radius, radius);
             },
             .ellipse => {
-                const rx = text.length_of(tag.get("rx"), wide);
-                const ry = text.length_of(tag.get("ry"), tall);
+                const rx = radius_of(tag, "rx", wide);
+                const ry = radius_of(tag, "ry", tall);
                 const x = rx orelse ry orelse 0;
                 const y = ry orelse rx orelse 0;
                 if (x > 0 and y > 0) try outline.ellipse(center, x, y);
@@ -678,6 +678,7 @@ const Reader = struct {
         var scanner: text.Scanner = .{ .bytes = style.dash };
         var count: u32 = 0;
         var sum: f32 = 0;
+        var gaps: f32 = 0;
         while (!scanner.is_done()) {
             const dash = scanner.length(reader.view.diagonal()) orelse break;
             if (!(dash >= 0 and dash <= 1e9)) break;
@@ -685,10 +686,13 @@ const Reader = struct {
             try words.put_float(dash);
             count += 1;
             sum += dash;
+            if (count % 2 == 0) gaps += dash;
             scanner.skip_comma();
         }
-        // One that is not right, or that is all nothing, is a whole line.
-        if (!scanner.is_done() or sum == 0) {
+        // With an odd count they are read twice, so each one is also a gap.
+        if (count % 2 == 1) gaps = sum;
+        // One that is not right, or without any gap, is a whole line.
+        if (!scanner.is_done() or gaps == 0) {
             words.used = count_at + 1;
             return 0;
         }
@@ -714,7 +718,7 @@ const Reader = struct {
         if (paint == .server) {
             if (try reader.find(paint.server.name)) |tag| {
                 if (kinds.get(tag.name) == .gradient) {
-                    return reader.put_gradient(tag, opacity, outline);
+                    return reader.put_gradient(tag, style.color_of(paint), opacity, outline);
                 }
                 // A pattern, or a kind of paint that is newer than this.
                 return error.Unsupported;
@@ -749,6 +753,8 @@ const Reader = struct {
         var next: ?Tag = first;
         while (next) |tag| {
             if (kinds.get(tag.name) != .gradient) break;
+            // One that names itself, also through others, takes nothing more.
+            for (chain.tags[0..chain.count]) |known| if (known.end == tag.end) return chain;
             if (chain.count == chain_max) return error.TooLarge;
             chain.tags[chain.count] = tag;
             chain.count += 1;
@@ -757,9 +763,11 @@ const Reader = struct {
         return chain;
     }
 
+    /// `otherwise` is the color for when there is nothing to turn into a gradient.
     fn put_gradient(
         reader: *Reader,
         tag: Tag,
+        otherwise: ?style_zig.Color,
         opacity: f32,
         outline: *const Outline,
     ) Error!void {
@@ -776,10 +784,10 @@ const Reader = struct {
             matrix = matrix.over(.{ .a = size.x, .d = size.y, .e = box.left, .f = box.top });
         }
         if (chain.get("gradientTransform")) |value| {
-            matrix = matrix.over(path.parse_transform(value) orelse return error.Damaged);
+            matrix = matrix.over(path.parse_transform(value) orelse .{});
         }
         // A box without width or height has no gradient.
-        const back = matrix.inverse() orelse return reader.put_color(null, 1);
+        const back = matrix.inverse() orelse return reader.put_color(otherwise, opacity);
         const is_flat = if (std.mem.eql(u8, tag.name, "linearGradient"))
             try reader.put_linear(&chain, view, back)
         else
@@ -837,19 +845,12 @@ const Reader = struct {
         const unit: Matrix = .{ .a = 1 / r, .d = 1 / r, .e = -cx / r, .f = -cy / r };
         const matrix = unit.over(back);
         if (r <= 0 or !matrix.is_finite()) return true;
-        var focus = unit.apply(.{
+        const focus = unit.apply(.{
             .x = chain.length("fx", view.width) orelse cx,
             .y = chain.length("fy", view.height) orelse cy,
         });
         const inner = std.math.clamp((chain.length("fr", view.diagonal()) orelse 0) / r, 0, 1);
         if (!std.math.isFinite(focus.x) or !std.math.isFinite(focus.y)) return true;
-        // It has to start inside of where it ends.
-        const away = std.math.hypot(focus.x, focus.y);
-        const away_max = @max(0, 0.999 - inner);
-        if (away > away_max) {
-            const part = away_max / away;
-            focus = .{ .x = focus.x * part, .y = focus.y * part };
-        }
         try reader.words.put_floats(&matrix.numbers());
         try reader.words.put_floats(&.{ focus.x, focus.y, inner });
         return false;
@@ -935,22 +936,30 @@ fn number(tag: Tag, name: []const u8, per_cent: f32) f32 {
     return text.length_of(tag.get(name), per_cent) orelse 0;
 }
 
+/// Below nothing it is not right, and then it is as the other one.
+fn radius_of(tag: Tag, name: []const u8, per_cent: f32) ?f32 {
+    const radius = text.length_of(tag.get(name), per_cent) orelse return null;
+    return if (radius >= 0) radius else null;
+}
+
+/// A transform that is not right moves nothing, as in every other program.
 fn place_of(tag: Tag, style: *const Style, outer: Matrix) Error!Matrix {
     if (style.own.moves == .none) return outer;
     const value = tag.get("transform") orelse return outer;
-    const matrix = outer.over(path.parse_transform(value) orelse return error.Damaged);
+    const matrix = outer.over(path.parse_transform(value) orelse return outer);
     return if (matrix.is_finite()) matrix else error.TooLarge;
 }
 
-fn view_box(value: ?[]const u8) Error!?[4]f32 {
+/// Null also when it is not right, which is as if nobody had said it.
+fn view_box(value: ?[]const u8) ?[4]f32 {
     var scanner: text.Scanner = .{ .bytes = value orelse return null };
     var box: [4]f32 = undefined;
     for (&box) |*side| {
         scanner.skip_comma();
-        side.* = scanner.number() orelse return error.Damaged;
-        if (!std.math.isFinite(side.*)) return error.TooLarge;
+        side.* = scanner.number() orelse return null;
+        if (!std.math.isFinite(side.*)) return null;
     }
-    if (!scanner.is_done() or box[2] < 0 or box[3] < 0) return error.Damaged;
+    if (!scanner.is_done() or box[2] < 0 or box[3] < 0) return null;
     return box;
 }
 

@@ -216,6 +216,15 @@ pub const Style = struct {
         break :pairs pairs;
     });
 
+    /// What may be said of any property.
+    const whole_words: std.StaticStringMapWithEql(
+        enum { inherit, initial, unset },
+        std.ascii.eqlIgnoreCase,
+    ) = .initComptime(.{
+        .{ "inherit", .inherit }, .{ "initial", .initial },    .{ "unset", .unset },
+        .{ "revert", .unset },    .{ "revert-layer", .unset },
+    });
+
     /// A value that is not understood leaves what there was, as style sheets ask, and then this
     /// is false.
     fn set(
@@ -226,8 +235,16 @@ pub const Style = struct {
         view: View,
     ) bool {
         const value = text.trim(raw);
-        if (std.mem.eql(u8, value, "inherit")) {
-            style.inherit(property, outer);
+        if (whole_words.get(value)) |word| {
+            // What a tag has before it says anything.
+            var fresh = outer.*;
+            fresh.own = .{};
+            style.inherit(property, switch (word) {
+                .inherit => outer,
+                .initial => &.{},
+                .unset => &fresh,
+            });
+            if (property == .transform and word != .inherit) style.own.moves = .none;
             return true;
         }
         const is_none = std.mem.eql(u8, value, "none");
@@ -251,7 +268,8 @@ pub const Style = struct {
             },
             .@"stroke-miterlimit" => {
                 const limit = text.length_of(value, 1) orelse return false;
-                if (!(limit >= 1)) return false;
+                // Below one every corner is cut, as in all the browsers.
+                if (!(limit >= 0)) return false;
                 style.miter = limit;
             },
             .@"stroke-dasharray" => style.dash = if (is_none) "" else value,
@@ -720,6 +738,8 @@ const Named = struct { name: []const u8, id: ?[]const u8, classes: []const u8 };
 const Rules = struct {
     bytes: []const u8,
     at: u32 = 0,
+    /// What is between those marks is not XML.
+    is_in_data: bool = false,
     /// How many bytes were looked at to find where each rule ends. Only the tests ask for it.
     looked: u64 = 0,
 
@@ -738,21 +758,26 @@ const Rules = struct {
                     rules.at += @intCast(end + 1);
                     continue;
                 }
-                if (open == rest.len) return error.Damaged;
+                if (open == rest.len) return rules.leave();
                 // What is said for some screens or for letters changes nothing here.
                 try rules.skip_block(rules.at + open);
                 continue;
             }
-            if (open == rest.len) return error.Damaged;
+            // A style sheet that is cut short ends there: what is open is closed.
+            if (open == rest.len) return rules.leave();
             const end = try end_of(rest, open, '}');
-            if (end == rest.len) return error.Damaged;
-            rules.at += @intCast(end + 1);
+            rules.at += @intCast(@min(end + 1, rest.len));
             return .{ .selectors = rest[0..open], .body = rest[open + 1 .. end] };
         }
         return null;
     }
 
-    /// Spaces, comments, and what hides a sheet from XML. False at the end.
+    fn leave(rules: *Rules) ?Found {
+        rules.at = @intCast(rules.bytes.len);
+        return null;
+    }
+
+    /// Spaces and comments, of both kinds. False at the end.
     fn skip(rules: *Rules) Error!bool {
         scan: while (rules.at < rules.bytes.len) {
             const rest = rules.bytes[rules.at..];
@@ -760,8 +785,14 @@ const Rules = struct {
                 rules.at += 1;
                 continue;
             }
-            for ([_][]const u8{ "<![CDATA[", "]]>", "<!--", "-->" }) |mark| {
+            if (!rules.is_in_data and std.mem.startsWith(u8, rest, "<!--")) {
+                const end = std.mem.indexOf(u8, rest, "-->") orelse return error.Damaged;
+                rules.at += @intCast(end + "-->".len);
+                continue;
+            }
+            for ([_][]const u8{ "<![CDATA[", "]]>", "<!--", "-->" }, 0..) |mark, index| {
                 if (!std.mem.startsWith(u8, rest, mark)) continue;
+                if (index < 2) rules.is_in_data = index == 0;
                 rules.at += @intCast(mark.len);
                 continue :scan;
             }
@@ -787,7 +818,7 @@ const Rules = struct {
             rules.at = @intCast(at + 1);
             return;
         }
-        return error.Damaged;
+        rules.at = @intCast(rules.bytes.len);
     }
 };
 
@@ -1104,8 +1135,45 @@ test "svg_style: what is not drawn here is told, and what is not understood is l
         "<g style='transform:scale(2)'/>",
     }) |other| try std.testing.expect((try test_style("", other)).own.is_beyond());
     try std.testing.expectError(error.Unsupported, test_style("g > g{fill:red}", "<g/>"));
-    for ([_][]const u8{ "g {", "g", "/*", "@media {", "{}" }) |sheet|
+    for ([_][]const u8{ "/*", "{}" }) |sheet|
         try std.testing.expectError(error.Damaged, test_style(sheet, "<g/>"));
+}
+
+test "svg_style: a sheet that is cut short says what it had said" {
+    const red: Color = .{ 255, 0, 0, 255 };
+    for ([_][]const u8{
+        "g{fill:red",        "g{fill:red}g",                     "g{fill:red}g{",
+        "g{fill:red}@page",  "g{fill:red}@page x",               "g{fill:red;stroke:",
+        "g{fill:red}@page{", "g{fill:red}@media x{g{fill:lime}",
+    }) |sheet| {
+        errdefer std.debug.print("{s}\n", .{sheet});
+        try std.testing.expectEqual(red, (try test_style(sheet, "<g/>")).fill.color);
+    }
+}
+
+test "svg_style: a comment of XML hides what is inside, and those of data do not" {
+    const red: Color = .{ 255, 0, 0, 255 };
+    for ([_][]const u8{
+        "<!-- g{fill:lime} -->g{fill:red}",
+        "g{fill:red}<!--g{fill:lime}-->",
+        "<![CDATA[<!-- g{fill:red} -->]]>",
+        "<![CDATA[g{fill:lime}]]><!-- g{fill:lime} --> g{fill:red}",
+    }) |sheet| {
+        errdefer std.debug.print("{s}\n", .{sheet});
+        try std.testing.expectEqual(red, (try test_style(sheet, "<g/>")).fill.color);
+    }
+}
+
+test "svg_style: any property may go back to where it started" {
+    var sheet: Sheet = .{};
+    const outer: Style = .{ .fill = .none, .stroke_width = 7, .own = .{ .opacity = 0.5 } };
+    const file = "<g fill='INITIAL' stroke-width='unset' opacity='initial' style='opacity:unset'/>";
+    var tags: text.Tags = .{ .bytes = file };
+    const tag = (try tags.next()).?.open;
+    const style: Style = try .of(tag, &outer, &sheet, .{ .width = 1, .height = 1 });
+    try std.testing.expectEqual(black, style.fill.color);
+    try std.testing.expectEqual(7, style.stroke_width);
+    try std.testing.expectEqual(1, style.own.opacity);
 }
 
 test "svg_style: with more selectors than are kept, a tag gets the same" {
@@ -1163,7 +1231,7 @@ test "svg_style: a rule with an @ is passed over without looking at all that fol
     }
     for ([_][]const u8{ "@a", "@a b", "@a/*;*/", "@a{" }) |cut| {
         var rules: Rules = .{ .bytes = cut };
-        try std.testing.expectError(error.Damaged, rules.next());
+        try std.testing.expectEqual(null, try rules.next());
     }
 }
 
@@ -1200,7 +1268,7 @@ test "svg_style: comments, what is important, and the states of a tag" {
     // What is not understood, for something that is not drawn anyway.
     const moving = "rect{fill:red}rect:nth-child(2){animation-delay:1s}g > rect{cursor:help}";
     try std.testing.expectEqual(red, (try test_style(moving, tag)).fill.color);
-    for ([_][]const u8{ ".a{fill:red/*}", ".a{/*}*/", "@media print{/*}" }) |sheet|
+    for ([_][]const u8{ ".a{fill:red/*}", "@media print{/*}" }) |sheet|
         try std.testing.expectError(error.Damaged, test_style(sheet, tag));
 }
 

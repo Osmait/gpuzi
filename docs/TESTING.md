@@ -70,6 +70,7 @@ the evidence that is of older code, and fails until there is none: that is 1.0.
 | Hardly any room | The same person uses the same apps, 200 seeds each, with limits near what they took or below. Until something is refused both show the same. After that the app goes on and rests |
 | Growth | What each key, each use of the mouse and each kind of file costs with eight times the content, in instructions. What touches what is seen may not cost more, and nothing grows faster than the content |
 | Models of the controls | An area, a select, a slider and a tree of menus, used at random by hand and by the app, do as a plain model of each one |
+| Drawings | 780 small SVG files look as Firefox, resvg and librsvg draw them, within 12 of 255 in each 8 by 8 pixels. What gpuzi refuses is written there |
 | Misuse | 300 apps that say absurd values in every part of the interface: numbers that are none, bytes that are no text, lists without anything. A frame may be refused. The app goes on, and the next right view looks right |
 | Limits | The instructions of twelve steps in the app of gui-bench and of changing one row of 3,000, within 10%, and the memory that it asks for, within 2%. Less is also a failure, until the file says so. Where nobody counts instructions, only the memory is compared, and it says so |
 | Same in both modes | Debug and safe builds observe exactly the same, in the simulator and in whole apps |

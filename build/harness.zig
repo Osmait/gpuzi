@@ -807,6 +807,9 @@ pub const Harness = struct {
         });
         const samples = harness.create_module(b.path("tests/svg_samples.zig"), .safe, &.{});
         module.addImport("svg_samples", samples);
+        module.addAnonymousImport("svg_cases", .{
+            .root_source_file = b.path("tests/svg_cases.zon"),
+        });
         const images = b.addExecutable(.{ .name = "images", .root_module = module });
         const check = modules.run_here(b, images);
         // PngSuite and others (ADR 0040). The build does not see what is in a directory.

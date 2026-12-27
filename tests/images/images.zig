@@ -10,6 +10,7 @@ const ledger = @import("ledger");
 const photo_files = @import("photo_files.zig");
 const profile_files = @import("profile_files.zig");
 const scene = @import("scene");
+const svg_cases = @import("svg_cases.zig");
 const svg_files = @import("svg_files.zig");
 const stdx = @import("stdx");
 const png = scene.png;
@@ -54,6 +55,11 @@ pub fn main(init: std.process.Init) !void {
         drawings.refused,
         drawings.read,
     });
+    const drawn = try svg_cases.every_case(arena);
+    std.debug.print("images: {d} drawings as other programs draw them, {d} refused\n", .{
+        drawn.same,
+        drawn.refused,
+    });
     const photos = try photo_files.every_file(arena, init.io, words[2]);
     std.debug.print("images: {d} photos read as other programs read them\n", .{photos.files});
     std.debug.print("images: damaged photos, {d} refused and {d} read, none crashed\n", .{
@@ -67,9 +73,8 @@ pub fn main(init: std.process.Init) !void {
         profiles.read,
     });
     const checks = [_][]const u8{
-        "faults.images",      "faults.svg",      "faults.photos",
-        "images.photos",      "images.profiles", "images.png_suite",
-        "images.other_kinds",
+        "images.drawings", "faults.images",   "faults.svg",       "faults.photos",
+        "images.photos",   "images.profiles", "images.png_suite", "images.other_kinds",
     };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }
