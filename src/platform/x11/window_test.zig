@@ -29,6 +29,7 @@ pub const Fixture = struct {
             .size = .{ .width = 400, .height = 300 },
             .clipboard = &fixture.memory,
         }, .{ .server = pretended.start() });
+        try fixture.hear();
         fixture.forget();
     }
 
@@ -495,4 +496,62 @@ test "x11: a server that ends is an error with a name" {
     defer fixture.deinit();
     pretended.end();
     try std.testing.expectError(error.ConnectionLost, fixture.hear());
+}
+
+test "x11: how long a text may be says nothing of how many names it has" {
+    var queue: EventQueue = try .init(std.testing.allocator, 64);
+    defer queue.deinit(std.testing.allocator);
+    var memory: ClipboardMemory = try .init(std.testing.allocator, .{ .text_bytes_max = 32 });
+    defer memory.deinit(std.testing.allocator);
+    var window: X11Window = undefined;
+    try window.init_with(&queue, .{
+        .title = "a test",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 400, .height = 300 },
+        .clipboard = &memory,
+    }, .{ .server = pretended.start() });
+    defer window.deinit();
+    while (queue.pop()) |_| {}
+    const own = window.clipboard.?.window;
+    const transfer = window.server.atom(.GPUZI_TRANSFER);
+    const selection_notify = 31;
+    pretended.owner = 9000;
+    var names: [12]u32 = @splat(77);
+    names[11] = window.server.atom(.UTF8_STRING);
+    for ([_][]const u8{ std.mem.sliceAsBytes(&names), "short" }, [_]u8{ 32, 8 }) |bytes, bits| {
+        pretended.properties[0] = .{
+            .window = own,
+            .name = transfer,
+            .bits = bits,
+            .bytes = bytes,
+        };
+        if (bits == 32) try std.testing.expect(window.clipboard_access().read(.clipboard));
+        pretended.say_numbers(selection_notify, &.{
+            .{ 8, own }, .{ 12, window.server.atom(.CLIPBOARD) }, .{ 20, transfer },
+        });
+        try window.wait(.{ .timeout_ms = 0 });
+    }
+    const answer = while (queue.pop()) |entry| {
+        if (entry.event == .clipboard) break entry.event.clipboard;
+    } else return error.NotAnswered;
+    try std.testing.expect(answer.result == .text);
+    try std.testing.expectEqualStrings("short", answer.result.text);
+}
+
+test "x11: the old name of a text is given and taken" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    fixture.window.pointer.time = 5;
+    const access = fixture.window.clipboard_access();
+    try access.write(.clipboard, "plain");
+    const old = fixture.atom(.STRING);
+    pretended.say_numbers(selection_asked, &.{
+        .{ 4, 5 },                         .{ 8, fixture.id() }, .{ 12, 9000 },
+        .{ 16, fixture.atom(.CLIPBOARD) }, .{ 20, old },         .{ 24, 9001 },
+    });
+    try fixture.hear();
+    const send_event = 25;
+    // The event starts at 12, and says at 20 where the text is. Zero is for none.
+    try std.testing.expectEqual(9001, pretended.last(send_event).?.read(u32, 32));
 }

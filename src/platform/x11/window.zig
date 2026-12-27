@@ -60,6 +60,9 @@ pub const X11Window = struct {
     clipboard: ?X11Clipboard = null,
     /// What this desktop does. It may start after the app.
     desktop: struct { is_there: bool = false, tells_frame: bool = false } = .{},
+    /// Who has the keyboard, and how many times it went to a window.
+    focused: ?WindowIndex = null,
+    focus_count: u64 = 0,
 
     pub const Options = window_options.Options;
     pub const WindowOptions = window_options.WindowOptions;
@@ -123,6 +126,17 @@ pub const X11Window = struct {
             clipboard.init(&window.server, queue, &window.pointer, memory, id);
             clipboard.drag.places = &window.places;
         }
+        window.server.sync();
+    }
+
+    /// The first window comes to the screen when the app starts to wait. Until then the app may
+    /// say that it wants it hidden.
+    fn show_new(window: *X11Window) !void {
+        const surface = if (window.surfaces[0]) |*some| some else return;
+        if (!surface.is_new) return;
+        surface.is_new = false;
+        if (surface.is_away) return;
+        surface.come_back();
         try window.wait_shown(.main);
     }
 
@@ -144,9 +158,11 @@ pub const X11Window = struct {
     pub fn close_window(window: *X11Window, which: WindowIndex) void {
         assert(which != .main);
         window.popups[which.index()].deinit(&window.server);
+        const had_focus = window.leave(which);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
         window.places.ids[which.index()] = null;
+        if (had_focus) window.give_focus_back();
         window.server.flush();
     }
 
@@ -177,7 +193,8 @@ pub const X11Window = struct {
                 .mask = frame_complete,
             }, "");
         }
-        opened.show();
+        opened.is_new = which == .main;
+        if (!opened.is_new) opened.show();
     }
 
     fn wait_shown(window: *X11Window, which: WindowIndex) !void {
@@ -253,6 +270,7 @@ pub const X11Window = struct {
 
     /// Returns once something arrives from anywhere, or when the patience ends.
     pub fn wait(window: *X11Window, patience: Patience) !void {
+        try window.show_new();
         window.around.deliver(now_ns(), window.queue);
         // What is here already may have been read together with an answer, and then nothing else
         // would wake it up.
@@ -266,7 +284,7 @@ pub const X11Window = struct {
             if (surface.frames.due_ns) |due_ns| list.wake_by(due_ns);
         };
         const timeout_ms = patience.prepare_wait(&list, window.queue);
-        list.wait(if (window.queue.count > 0) 0 else timeout_ms);
+        list.wait(if (window.queue.count > 0 or window.is_behind()) 0 else timeout_ms);
         try window.hear();
         if (window.clipboard) |*clipboard| clipboard.after_wait();
         window.end_frames();
@@ -277,8 +295,25 @@ pub const X11Window = struct {
 
     /// All that the server said until now.
     pub fn hear(window: *X11Window) !void {
+        if (!try window.hear_events()) return;
         // Asking where a window is may read what comes after, and nothing else would tell of it.
-        while (try window.hear_events()) {}
+        // It is asked again in the next turn: while a window moves there is always more.
+        while (window.server.next_event()) |raw| {
+            defer std.c.free(raw);
+            try window.hear_one(.{ .raw = raw });
+        }
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| {
+            if (surface.is_shown and !surface.origin_is_old) window.tell_geometry(surface);
+        };
+    }
+
+    /// Whether the server has to be asked again.
+    fn is_behind(window: *const X11Window) bool {
+        if (window.keyboard) |keyboard| if (keyboard.is_old) return true;
+        for (window.surfaces) |slot| if (slot) |surface| {
+            if (surface.is_shown and surface.origin_is_old) return true;
+        };
+        return false;
     }
 
     /// Whether the server was asked something after the last one.
@@ -393,11 +428,13 @@ pub const X11Window = struct {
         if (event.detail() == under_pointer or event.detail() == to_inside) return;
         const focus_in = 9;
         if (event.kind() == focus_in) {
+            if (window.surfaces[which.index()]) |*surface| window.note_focus(surface);
             window.push(which, .{ .input = .focus_gained });
             const some = keyboard orelse return;
             some.learn_held();
             return some.tell_held();
         }
+        if (window.focused == which) window.focused = null;
         // When it goes to another window of the app, that one may have it already.
         if (window.queue.state.focus_window != which) return;
         if (keyboard) |some| some.keymap.cancel();
@@ -457,8 +494,9 @@ pub const X11Window = struct {
     }
 
     /// Without a desktop nobody else gives the keyboard to a window that is shown or pressed.
-    fn take_focus(window: *X11Window, surface: *const Surface) void {
+    fn take_focus(window: *X11Window, surface: *Surface) void {
         if (window.desktop.is_there) return;
+        window.note_focus(surface);
         const now = 0;
         const to_parent = 2;
         window.server.send(&wire.Two{
@@ -468,11 +506,36 @@ pub const X11Window = struct {
         }, "");
     }
 
+    fn note_focus(window: *X11Window, surface: *Surface) void {
+        window.focus_count += 1;
+        surface.focus_turn = window.focus_count;
+        window.focused = surface.index;
+    }
+
+    /// The server gives the keyboard to nobody when who had it is gone. The one before has it.
+    fn give_focus_back(window: *X11Window) void {
+        var last: ?*Surface = null;
+        for (&window.surfaces) |*slot| {
+            const surface = &(slot.* orelse continue);
+            if (surface.is_away or surface.focus_turn == 0) continue;
+            if (last == null or surface.focus_turn > last.?.focus_turn) last = surface;
+        }
+        if (last) |surface| window.take_focus(surface);
+    }
+
+    /// The window is about to go from the screen. Returns whether it had the keyboard.
+    fn leave(window: *X11Window, which: WindowIndex) bool {
+        const id = window.places.ids[which.index()] orelse return false;
+        if (window.clipboard) |*clipboard| clipboard.drag.forget(id);
+        return window.focused == which;
+    }
+
     fn hear_pointer(window: *X11Window, event: wire.View) void {
         const pointer = &window.pointer;
         const kind = event.read(u16, 8);
         const button_press = 4;
-        if (kind == button_press) {
+        const touch_begin = 18;
+        if (kind == button_press or kind == touch_begin) {
             if (window.surface_of(event.read(u32, 24))) |surface| window.take_focus(surface);
         }
         const device_changed = 1;
@@ -486,8 +549,7 @@ pub const X11Window = struct {
             if (kind == motion) clipboard.drag.pointer_moved(at, time);
             if (kind != button_release) return;
             clipboard.drag.let_go(time);
-            pointer.held = null;
-            pointer.held_count = 0;
+            pointer.let_go();
             return;
         };
         const scale = window.places.scale();
@@ -559,7 +621,9 @@ pub const X11Window = struct {
         const surface = if (window.surfaces[which.index()]) |*some| some else return;
         if (surface.is_away) return;
         window.popups[which.index()].show(window.parent(which), &.{});
+        const had_focus = window.leave(which);
         surface.hide();
+        if (had_focus) window.give_focus_back();
         window.push(which, .frame_taken);
         window.server.flush();
     }
@@ -600,11 +664,11 @@ pub const X11Window = struct {
                 if (surface.state.is_full_screen) surface.fill_screen(true, &window.screens);
             },
             .minimize, .hide => surface.minimize(),
-            .maximize => |is_on| if (surface.is_away) {
+            .maximize => |is_on| if (surface.is_away or surface.is_new) {
                 // No desktop listens to one that is hidden. It is told when it comes back.
                 surface.state.is_maximized = is_on;
             } else surface.maximize(is_on),
-            .full_screen => |is_on| if (surface.is_away) {
+            .full_screen => |is_on| if (surface.is_away or surface.is_new) {
                 surface.state.is_full_screen = is_on;
             } else surface.fill_screen(is_on, &window.screens),
             .move => window.pull(surface, null),

@@ -47,6 +47,10 @@ pub const Surface = struct {
     display: ?stdx.DisplayIndex,
     is_fixed: bool,
     is_shown: bool = false,
+    /// The first window, which the app may want hidden from the start, before it is on the screen.
+    is_new: bool = false,
+    /// Larger than the one of who had the keyboard before.
+    focus_turn: u64 = 0,
     /// What the app knows about its size.
     told: ?Geometry = null,
     /// Its first corner in the whole screen, in pixels. Old while the server has not been asked.

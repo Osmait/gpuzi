@@ -55,8 +55,8 @@ pub var owner: ?u32 = null;
 pub var under: u32 = 0;
 /// What the windows have written on them. The first one with that window and that name counts.
 pub var properties: [4]?Property = @splat(null);
-/// What the server says while it answers this request, once.
-pub var meanwhile: ?struct { major: u8, event: [32]u8 } = null;
+/// What the server says while it answers this request, so many times.
+pub var meanwhile: ?struct { major: u8, event: [32]u8, times: u8 = 1 } = null;
 var owner_asked: u32 = 0;
 var setup: [120]u8 align(4) = undefined;
 var connection: u32 = 0;
@@ -240,9 +240,10 @@ fn wait_for_reply(
     const get_owner = 23;
     const translate = 40;
     const query_extension = 98;
-    if (meanwhile) |some| if (some.major == request.major()) {
-        meanwhile = null;
+    if (meanwhile) |*some| if (some.major == request.major()) {
         say(&some.event);
+        some.times -= 1;
+        if (some.times == 0) meanwhile = null;
     };
     switch (request.major()) {
         intern => {

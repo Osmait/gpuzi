@@ -21,11 +21,16 @@ const X11Drag = @import("drag.zig").X11Drag;
 const X11Pointer = @import("pointer.zig").X11Pointer;
 const duration_ns_max = @import("../text_transfer.zig").duration_ns_max;
 const known = @import("server.zig").known;
+const text_names = @import("../clipboard.zig").text_names;
 const now_ns = @import("../clock.zig").now_ns;
 const WindowIndex = stdx.WindowIndex;
 
-/// The names of a text, the best first. All of them are given as UTF-8.
-pub const text_atoms = [_]Atom{ .@"text/plain;charset=utf-8", .UTF8_STRING, .@"text/plain", .TEXT };
+/// All of them are given as UTF-8.
+pub const text_atoms = atoms: {
+    var atoms: [text_names.len]Atom = undefined;
+    for (text_names, &atoms) |name, *atom| atom.* = @field(Atom, name);
+    break :atoms atoms;
+};
 
 /// Programs that take something at the same time. What is above this gets nothing.
 const sendings_max = 8;
@@ -137,6 +142,8 @@ pub const X11Clipboard = struct {
     /// What the app copied and nobody replaced.
     own: std.EnumArray(Source, ?Own) = .initFill(null),
     reading: ?struct { from: Selection, kind: Kind, step: Step, part: Reading } = null,
+    /// What the other program offers. The app says how long a text may be, and not how many names.
+    names: [names_bytes_max]u8 align(4) = undefined,
     sendings: [sendings_max]?Sending = @splat(null),
     drag: X11Drag,
     /// What the app looked for last, which no other program hears.
@@ -264,7 +271,7 @@ pub const X11Clipboard = struct {
             .from = from,
             .kind = kind,
             .step = .names,
-            .part = clipboard.ask(source, .TARGETS, clipboard.memory.room_for(kind)),
+            .part = clipboard.ask(source, .TARGETS, &clipboard.names),
         };
         return true;
     }
@@ -333,7 +340,7 @@ pub const X11Clipboard = struct {
             };
             const source: Source = if (reading.from == .primary) .primary else .clipboard;
             reading.step = .bytes;
-            reading.part = clipboard.ask(source, target, reading.part.room);
+            reading.part = clipboard.ask(source, target, clipboard.memory.room_for(reading.kind));
             return;
         }
         if (bytes.len == 0) return clipboard.finish(.nothing);

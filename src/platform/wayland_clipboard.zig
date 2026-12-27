@@ -17,21 +17,13 @@ const Selection = @import("clipboard.zig").Selection;
 const WaylandDrag = @import("wayland_drag.zig").WaylandDrag;
 const Sending = @import("text_transfer.zig").Sending;
 const files_name = @import("drop.zig").files_name;
+/// One that sends something else than UTF-8 with them is refused when it arrives.
+const kinds = @import("clipboard.zig").text_names;
 const now_ns = @import("clock.zig").now_ns;
 const WindowIndex = stdx.WindowIndex;
 const wl = wayland.client.wl;
 const zwp = wayland.client.zwp;
 const assert = stdx.assert;
-
-/// The names of a text, the best first. The old ones are from X11, and many programs still say
-/// only those. One that sends something else than UTF-8 with them is refused when it arrives.
-pub const kinds = [_][:0]const u8{
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-    "TEXT",
-    "STRING",
-};
 
 /// The only name of a picture. Every program that copies one knows it.
 const picture_kind = "image/png";

@@ -21,6 +21,7 @@ pub const Atom = enum {
     WM_STATE,
     UTF8_STRING,
     TEXT,
+    STRING,
     TARGETS,
     TIMESTAMP,
     INCR,

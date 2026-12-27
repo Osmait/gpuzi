@@ -6,10 +6,12 @@ const c = @import("libraries");
 const stdx = @import("stdx");
 const pretended = @import("pretended.zig");
 const Connection = @import("library.zig").Connection;
+const EventQueue = @import("../event.zig").EventQueue;
 const Fixture = @import("window_test.zig").Fixture;
 const KeyboardLibrary = @import("library.zig").KeyboardLibrary;
 const Surroundings = @import("../surroundings.zig").Surroundings;
 const X11Keyboard = @import("keyboard.zig").X11Keyboard;
+const X11Window = @import("window.zig").X11Window;
 const known = @import("server.zig").known;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -18,6 +20,7 @@ const expect_equal = std.testing.expectEqual;
 const create_window = 1;
 const configure_window = 12;
 const change_property = 18;
+const show_window = 8;
 const translate = 40;
 const set_focus = 42;
 const shapes_major = pretended.first_major + 4;
@@ -399,4 +402,122 @@ test "x11: another layout is read once, before the next key" {
     }
     try fixture.hear();
     try expect_equal(3, Layout.reads);
+}
+
+test "x11: another keyboard does not take the wheel of the mouse away" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const pointer = &fixture.window.pointer;
+    try fixture.point(entered, 0, 10, 10);
+    // The pointer of the server is its device 2, and its keyboard the 3.
+    pointer.device = 2;
+    pointer.wheels[0] = .{ .number = 3, .axis = .y, .step = 120 };
+    // One class, of the keys, which has nothing of a wheel.
+    const keys = [_]u16{ 0, 2, 5, 0 };
+    var event: [32 + 8]u8 align(4) = @splat(0);
+    event[0] = 35;
+    event[1] = pretended.first_major;
+    event[4..8].* = @bitCast(@as(u32, 2));
+    event[8..10].* = @bitCast(@as(u16, 1));
+    event[10..12].* = @bitCast(@as(u16, 3));
+    event[16..18].* = @bitCast(@as(u16, 1));
+    event[32..].* = std.mem.asBytes(&keys).*;
+    pretended.say(&event);
+    try fixture.hear();
+    try expect(pointer.wheels[0] != null);
+}
+
+test "x11: without a desktop the first window has the keyboard again after a dialog" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try open_second(&fixture, .{ .is_dialog = true });
+    const before = pretended.heard_count();
+    fixture.window.close_window(second);
+    try expect_equal(1, count_since(before, set_focus, fixture.id()));
+    // A finger is as good as the mouse.
+    const touched = 18;
+    const start = pretended.heard_count();
+    try fixture.point(touched, 1, 10, 10);
+    try expect_equal(1, count_since(start, set_focus, fixture.id()));
+}
+
+test "x11: a window that goes on moving does not keep the app from its turn" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const configured = 22;
+    var step: [32]u8 align(4) = @splat(0);
+    step[0] = configured;
+    step[4..8].* = @bitCast(fixture.id());
+    step[8..12].* = @bitCast(fixture.id());
+    step[20..24].* = @bitCast([2]u16{ 400, 300 });
+    pretended.say(&step);
+    // Another step comes before each answer.
+    pretended.meanwhile = .{ .major = translate, .event = step, .times = 20 };
+    const before = pretended.count_of(translate);
+    try fixture.window.hear();
+    try expect(pretended.count_of(translate) - before <= 2);
+}
+
+test "x11: when the window that something is dragged from closes, the mouse is of the others" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try open_second(&fixture, .{});
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try fixture.window.clipboard_access().drag(second, .{ .text = "a card" });
+    fixture.window.close_window(second);
+    try expect_equal(null, fixture.window.clipboard.?.drag.going);
+    fixture.forget();
+    // The button went up over another program, and nobody said it.
+    try fixture.point(entered, 0, 20, 20);
+    try fixture.point(pressed, 1, 20, 20);
+    try expect_equal(1, fixture.presses());
+}
+
+test "x11: the keyboard goes back to who had it, also from a window that is hidden" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const id = try open_second(&fixture, .{});
+    const third: stdx.WindowIndex = .of(4);
+    try fixture.window.open(third, .{
+        .title = "one more",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 90, .height = 30 },
+    });
+    var start = pretended.heard_count();
+    fixture.window.hide_window(third);
+    try expect_equal(1, count_since(start, set_focus, id));
+    try expect_equal(0, count_since(start, set_focus, fixture.id()));
+    // It is not the one that has it now, so nothing moves.
+    fixture.window.raise(third, "");
+    try fixture.hear();
+    start = pretended.heard_count();
+    fixture.window.close_window(second);
+    try expect_equal(0, count_since(start, set_focus, fixture.id()));
+}
+
+test "x11: the first window waits for what the app wants, which may be to start hidden" {
+    for ([_]bool{ false, true }) |is_hidden| {
+        var queue: EventQueue = try .init(std.testing.allocator, 64);
+        defer queue.deinit(std.testing.allocator);
+        var window: X11Window = undefined;
+        try window.init_with(&queue, .{
+            .title = "of the tray",
+            .app_id = "gpuzi.test",
+            .size = .{ .width = 400, .height = 300 },
+        }, .{ .server = pretended.start() });
+        defer window.deinit();
+        try expect_equal(0, pretended.count_of(show_window));
+        if (is_hidden) window.hide_window(.main);
+        for (0..3) |_| try window.wait(.{ .timeout_ms = 0 });
+        try expect_equal(is_hidden, pretended.count_of(show_window) == 0);
+        window.raise(.main, "");
+        try window.wait(.{ .timeout_ms = 0 });
+        try expect_equal(1, pretended.count_of(show_window));
+    }
 }

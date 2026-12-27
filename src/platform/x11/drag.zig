@@ -334,6 +334,15 @@ pub const X11Drag = struct {
         });
     }
 
+    /// The window that it goes out of is gone, and nobody hears any more that the button goes up.
+    pub fn forget(drag: *X11Drag, from: u32) void {
+        const going = drag.going orelse return;
+        if (going.from != from) return;
+        if (!going.is_dropped) drag.leave();
+        if (drag.has_pointer()) drag.clipboard.pointer.let_go();
+        drag.going = null;
+    }
+
     fn leave(drag: *X11Drag) void {
         const going = &drag.going.?;
         const numbers = [5]u32{ going.from, 0, 0, 0, 0 };

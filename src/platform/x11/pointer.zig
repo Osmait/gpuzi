@@ -146,8 +146,7 @@ pub const X11Pointer = struct {
                 pointer.learn_wheels();
                 if (pointer.held != null and !has_buttons(event)) {
                     // It went up while its window was hidden, and nobody said it.
-                    pointer.held = null;
-                    pointer.held_count = 0;
+                    pointer.let_go();
                     pointer.push(pointer.queue.state.pointer_window, .pointer_left);
                 }
                 pointer.push(window, .{ .pointer_entered = at });
@@ -168,10 +167,18 @@ pub const X11Pointer = struct {
     /// Another device took the place of the last one. The event brings its wheels, with where each
     /// one was then.
     fn hear_device(pointer: *X11Pointer, event: View) void {
+        // The keyboard of the server says it too, and has no wheels.
+        if (event.read(u16, 10) != pointer.device) return;
         pointer.wheels = @splat(null);
         const start = 32;
         const found = wheels_in(event.bytes_from(start), 0, event.read(u16, 16)) orelse return;
         pointer.wheels = found.wheels;
+    }
+
+    /// Nobody says any more what becomes of the button that is held.
+    pub fn let_go(pointer: *X11Pointer) void {
+        pointer.held = null;
+        pointer.held_count = 0;
     }
 
     /// Whether any is down, as an event that enters says it.

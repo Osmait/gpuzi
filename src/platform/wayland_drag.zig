@@ -16,7 +16,7 @@ const kind_of = @import("wayland_clipboard.zig").kind_of;
 const now_ns = @import("clock.zig").now_ns;
 const pack = @import("drop.zig").pack;
 const paths_of_list = @import("drop.zig").paths_of_list;
-const text_names = @import("wayland_clipboard.zig").kinds;
+const text_names = @import("clipboard.zig").text_names;
 const wl = wayland.client.wl;
 
 const Exchange = @import("wayland_clipboard.zig").Exchange;

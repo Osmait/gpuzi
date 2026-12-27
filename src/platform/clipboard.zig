@@ -10,6 +10,16 @@ const pack = @import("drop.zig").pack;
 const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
+/// The names of a text between programs of Linux, the best first. The old ones are from X11, and
+/// many programs still say only those.
+pub const text_names = [_][:0]const u8{
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+    "TEXT",
+    "STRING",
+};
+
 /// The two texts that a desktop keeps.
 pub const Selection = enum {
     /// What a person copies and pastes.
