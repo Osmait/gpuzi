@@ -34,9 +34,15 @@ pub const notice_mark = "license of ";
 fn name_notices(b: *std.Build, options: LayerOptions) void {
     b.addNamedLazyPath(notice_mark ++ "gpuzi", b.path("LICENSE"));
     b.addNamedLazyPath(notice_mark ++ "vulkan-zig", bindings_of_vulkan(b).path("LICENSE"));
+    const vulkan = b.dependency("vulkan_headers", .{});
+    b.addNamedLazyPath(notice_mark ++ "Vulkan-Headers", vulkan.path("LICENSES/MIT.txt"));
+    const unicode = b.path("src/text/UNICODE-LICENSE.txt");
+    b.addNamedLazyPath(notice_mark ++ "the tables of Unicode", unicode);
     if (options.target.result.os.tag == .linux) {
         const wayland = b.dependency("wayland", .{});
         b.addNamedLazyPath(notice_mark ++ "zig-wayland", wayland.path("LICENSE"));
+        const protocols = b.path("src/platform/protocols/LICENSES.txt");
+        b.addNamedLazyPath(notice_mark ++ "the protocols of Wayland", protocols);
     }
     if (!has_text_inside(options)) return;
     const drawing = b.lazyDependency("freetype", .{}) orelse return;

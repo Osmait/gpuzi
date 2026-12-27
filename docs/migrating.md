@@ -14,6 +14,9 @@ Nothing has another name. What an app has to change:
   as if it were gone. It may still be read.
 - `add_bundle` refuses a `;` in `category`, which is only one, and a `.deb` for a program whose name does not
   start with a letter or a digit.
+- A kind of file that only the app has says `.is_own = true` in `add_bundle`. Without it, the packages for Linux
+  only say that the app opens it, and no longer how its files end nor what they are called.
+- A photo that no limit of `images` would have room for gives `error.Unsupported`, and not `error.ImagesFull`.
 
 What an app may notice:
 
@@ -31,6 +34,8 @@ What an app may notice:
 - A dialog in Windows has the size that it opened with, as in the other systems.
 - A test finds a thing by all of its name, however long.
 - An SVG whose first tag has `transform` or `display="none"` is drawn as it says, and before that was passed over.
+- In X11 and in Windows the first window comes to the screen when the app starts to wait for what happens, and not
+  while it is made. One that is hidden before that is never seen.
 - The moments of the inspector take up to 4 MiB more, only once their room is full.
 
 ## From 0.7.0 to 0.8.0

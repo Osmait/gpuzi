@@ -85,9 +85,9 @@ fn report(input: plan_rules.Input, result: plan_rules.Result, is_release: bool) 
         for (result.outstanding.items) |text| std.debug.print("before 1.0: {s}\n", .{text});
         for (result.older.items) |text| std.debug.print("before 1.0: {s}; repeat it\n", .{text});
     }
-    if (input.subjects == null) {
+    if (input.messages == null) {
         std.debug.print("plan: without the history of git, nobody looked at which issues the " ++
-            "commits name\n", .{});
+            "commits fix\n", .{});
     }
     std.debug.print("plan: {d} proven, {d} still needed by 1.0, {d} left to review; " ++
         "{d} errors that something would notice\n", .{
@@ -96,6 +96,8 @@ fn report(input: plan_rules.Input, result: plan_rules.Result, is_release: bool) 
         result.states.get(.review),
         input.bugs.len,
     });
+    if (result.bugs_away > 0) std.debug.print("plan: {d} of those errors only have tests of " ++
+        "Windows or of a Mac, which did not run here\n", .{result.bugs_away});
 }
 
 fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rules.Input {
@@ -129,7 +131,8 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
         .bugs = bugs.fixed,
         .bugs_before_general = bugs.before_general,
         .away = away.items,
-        .subjects = try read_subjects(repository, bugs.since),
+        .no_errors = bugs.no_errors,
+        .messages = try read_messages(repository, bugs.since),
         .source_digest = try source_digest(repository),
     };
 }
@@ -199,21 +202,21 @@ fn read_runs(repository: Repository, names: []const []const u8) ![]const []const
 }
 
 /// Null without `git`, or when what was cloned does not go so far back.
-fn read_subjects(repository: Repository, since: []const u8) !?[]const []const u8 {
+fn read_messages(repository: Repository, since: []const u8) !?[]const []const u8 {
     const arena = repository.arena;
     const range = try std.fmt.allocPrint(arena, "{s}..HEAD", .{since});
     const result = std.process.run(arena, repository.io, .{
-        .argv = &.{ "git", "log", "--format=%s", range },
+        .argv = &.{ "git", "log", "-z", "--format=%B", range },
         .stdout_limit = .limited(file_size_max),
     }) catch |failure| switch (failure) {
         error.FileNotFound => return null,
         else => return failure,
     };
     if (result.term != .exited or result.term.exited != 0) return null;
-    var subjects: std.ArrayList([]const u8) = .empty;
-    var lines = std.mem.tokenizeScalar(u8, result.stdout, '\n');
-    while (lines.next()) |line| try subjects.append(arena, line);
-    return subjects.items;
+    var messages: std.ArrayList([]const u8) = .empty;
+    var each = std.mem.tokenizeScalar(u8, result.stdout, 0);
+    while (each.next()) |message| try messages.append(arena, message);
+    return messages.items;
 }
 
 /// Covers what changes the behavior of the program: the source, the shaders and the build.

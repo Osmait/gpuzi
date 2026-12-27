@@ -146,6 +146,8 @@ pub const Harness = struct {
     has_own_text: bool,
     /// `zig build check`: what says the most in about a minute.
     short: *Step,
+    /// The steps that `-Dmodule` chooses from, with how many tests it left in each one.
+    tested: std.AutoArrayHashMapUnmanaged(*Step, u32) = .empty,
 
     fn record(harness: *Harness, ledger: LazyPath) void {
         harness.checks.append(harness.b.graph.arena, ledger) catch @panic("OOM");
@@ -298,10 +300,27 @@ pub const Harness = struct {
             if (!modules.is_macos(harness.target)) harness.add_test(step, "faults", faults_module);
             harness.add_test(step, "gpuzi", public);
         }
-        // Without this, a name with a mistake would run nothing and end well.
-        if (step.dependencies.items.len > 0) return;
-        const wanted = harness.module orelse unreachable;
-        step.dependOn(&b.addFail(b.fmt("there is no module called {s}", .{wanted})).step);
+    }
+
+    /// Whether `-Dmodule` leaves this one in, for a step that is made of the tests of modules.
+    fn has_test(harness: *Harness, step: *Step, name: []const u8) bool {
+        const is_wanted = if (harness.module) |only| std.mem.eql(u8, only, name) else true;
+        const entry = harness.tested.getOrPutValue(harness.b.graph.arena, step, 0) catch
+            @panic("OOM");
+        entry.value_ptr.* += @intFromBool(is_wanted);
+        return is_wanted;
+    }
+
+    /// Once all of the tests are there. A name of a module with a mistake would run nothing, and
+    /// end well.
+    pub fn check_module(harness: *Harness) void {
+        const wanted = harness.module orelse return;
+        const b = harness.b;
+        for (harness.tested.keys(), harness.tested.values()) |step, count| {
+            if (count > 0) continue;
+            const words = b.fmt("{s} has no module called {s}", .{ step.name, wanted });
+            step.dependOn(&b.addFail(words).step);
+        }
     }
 
     /// The code of a Mac, its tests and the programs that use its windows, compiled for a Mac on
@@ -377,6 +396,8 @@ pub const Harness = struct {
     /// `HKCU\Software\Wine\Drivers`.
     pub fn add_windows_code(harness: *Harness) void {
         const b = harness.b;
+        const help = "Add windows-code and windows-test, which download FreeType and HarfBuzz";
+        if (!(b.option(bool, "windows", help) orelse false)) return;
         const step = b.step("windows-code", "Compile the code of Windows and its tests, anywhere");
         const run_step = b.step("windows-test", "Run the tests of Windows, there or with -fwine");
         const target = b.resolveTargetQuery(.{
@@ -390,7 +411,8 @@ pub const Harness = struct {
             .with_tests = true,
         });
         for (imports) |layer| {
-            if (harness.module) |only| if (!std.mem.eql(u8, only, layer.name)) continue;
+            const is_wanted = harness.has_test(step, layer.name);
+            if (!harness.has_test(run_step, layer.name) or !is_wanted) continue;
             const tests = b.addTest(.{
                 .name = b.fmt("windows-{s}", .{layer.name}),
                 .root_module = layer.module,
@@ -400,6 +422,7 @@ pub const Harness = struct {
             const run = modules.run_here(b, tests);
             run.addArgs(&.{ "--module", layer.name, "--ledger" });
             _ = run.addOutputFileArg("tests");
+            if (harness.only) |text| run.addArgs(&.{ "--only", text });
             run_step.dependOn(&run.step);
         }
     }
@@ -419,7 +442,9 @@ pub const Harness = struct {
 
     pub fn add_test(harness: *Harness, step: *Step, name: []const u8, module: *Module) void {
         const b = harness.b;
-        if (harness.module) |only| if (!std.mem.eql(u8, only, name)) return;
+        const is_short = module.optimize == .debug;
+        if (is_short) _ = harness.has_test(harness.short, name);
+        if (!harness.has_test(step, name)) return;
         const tests = b.addTest(.{
             .name = name,
             .root_module = module,
@@ -431,11 +456,32 @@ pub const Harness = struct {
         if (harness.only) |text| run.addArgs(&.{ "--only", text });
         step.dependOn(&run.step);
         // They compile sooner. The other mode is for `ci`.
-        if (module.optimize == .debug) harness.short.dependOn(&run.step);
+        if (is_short) harness.short.dependOn(&run.step);
+    }
+
+    /// The build and the program that runs the tests say so when something is wrong.
+    pub fn add_own_checks(harness: *Harness) void {
+        harness.add_runner_check();
+        harness.add_module_check();
+    }
+
+    /// The build says no to a module that does not exist, also in a step that would run nothing.
+    fn add_module_check(harness: *Harness) void {
+        const b = harness.b;
+        const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "check-dashboard" });
+        run.setCwd(b.path("."));
+        run.addArgs(&.{ "-Dmodule=nobody", "--cache-dir" });
+        _ = run.addOutputDirectoryArg("cache");
+        run.has_side_effects = true;
+        run.expectStdErrMatch("check-dashboard has no module called nobody");
+        run.expectExitCode(1);
+        harness.record_step(&run.step, "module_name");
+        const step = b.step("check-module-name", "Ask for a module that does not exist");
+        step.dependOn(&run.step);
     }
 
     /// A block without a name that fails is a failure, in the program that says so of all the rest.
-    pub fn add_runner_check(harness: *Harness) void {
+    fn add_runner_check(harness: *Harness) void {
         const b = harness.b;
         const root = b.path("tests/unnamed_failure.zig");
         const tests = b.addTest(.{
@@ -668,7 +714,9 @@ pub const Harness = struct {
         replacement: modules.Replacement,
     ) ?*Step.Compile {
         const module = if (std.mem.eql(u8, fault.system, "misuse"))
-            harness.create_misuse(.debug, replacement)
+            // A debug build stops at any view that is refused, and this describes them all the
+            // time: there every mistake would be noticed, and also none.
+            harness.create_misuse(.safe, replacement)
         else if (std.mem.eql(u8, fault.system, "text_area"))
             harness.create_text_area(.debug, replacement)
         else if (std.mem.startsWith(u8, fault.system, controls))

@@ -56,7 +56,12 @@ fn add_package(
         .version = "1.2.0",
         .icon = b.path("src/icon.png"),
         .links = &.{"counter"},
-        .files = &.{.{ .name = "Count", .extension = "count", .mime = "application/x-count" }},
+        .files = &.{.{
+            .name = "Count",
+            .extension = "count",
+            .mime = "application/x-count",
+            .is_own = true,
+        }},
         .deb = .{ .maintainer = "Somebody <somebody@example.org>" },
         .app_image = .{ .runtime = runtime },
         .mac_signature = mac_signature,
@@ -71,7 +76,14 @@ fn add_package(
         \\test -f share/icons/hicolor/128x128/apps/org.example.counter.png
         \\grep -qx 'Exec=counter %U' share/applications/org.example.counter.desktop
         \\grep -q '<glob pattern="\*.count"/>' share/mime/packages/org.example.counter.xml
+        \\grep -q '<comment>Count</comment>' share/mime/packages/org.example.counter.xml
+        \\for what in gpuzi vulkan-zig zig-wayland Vulkan-Headers 'the tables of Unicode' \
+        \\    'the protocols of Wayland'; do
+        \\    grep -qx -- "---- $what" share/doc/counter/copyright
+        \\done
         \\grep -q 'Apache License' share/doc/counter/copyright
+        \\grep -q 'UNICODE LICENSE V3' share/doc/counter/copyright
+        \\grep -q 'Drew DeVault' share/doc/counter/copyright
         \\bin/counter --check)
         \\"$2" ar p zig-out/counter_1.2.0_*.deb data.tar.gz | tar -xz -C "$1"
         \\"$1/usr/bin/counter" --check

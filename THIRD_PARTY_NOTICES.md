@@ -16,8 +16,8 @@ notices.
 | [HarfBuzz](https://harfbuzz.github.io) | Old MIT | The same |
 | Vulkan loader, Wayland, xkbcommon, Fontconfig | Apache 2.0 and MIT-like | From the system |
 | PipeWire, libxcb and its companions | MIT | From the system, only when an app needs them |
-| Protocols of [wlr](https://gitlab.freedesktop.org/wlroots/wlr-protocols) and [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) | MIT-like, at the start of each file | Four files in [src/platform/protocols](src/platform/protocols/README.md) |
-| Tables of [Unicode](https://www.unicode.org) 18 | [Unicode License v3](tests/unicode/README.md#license) | `src/text/unicode_tables.zig` is made from its files |
+| Protocols of [wlr](https://gitlab.freedesktop.org/wlroots/wlr-protocols) and [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) | [MIT and MIT-like](src/platform/protocols/LICENSES.txt) | Four files in [src/platform/protocols](src/platform/protocols/README.md) |
+| Tables of [Unicode](https://www.unicode.org) 18 | [Unicode License v3](src/text/UNICODE-LICENSE.txt) | `src/text/unicode_tables.zig` is made from its files |
 
 An app with FreeType inside has to say so in its documentation, as the FreeType License asks: *"Portions of this
 software are copyright © The FreeType Project (https://freetype.org). All rights reserved."*
@@ -34,7 +34,7 @@ No app carries these.
 | Pieces of three [Noto](https://github.com/notofonts) fonts | [SIL Open Font License 1.1](tests/fonts/OFL.txt) | [tests/fonts](tests/fonts/README.md) |
 | Cases of layout of [Taffy](https://github.com/DioxusLabs/taffy) | [MIT](tests/taffy/LICENSE) | `tests/taffy` |
 | [PngSuite](http://www.schaik.com/pngsuite/), by Willem van Schaik | [Its own, which allows any use](tests/png_suite/PngSuite.LICENSE) | `tests/png_suite` |
-| Test files of Unicode 18 | [Unicode License v3](tests/unicode/README.md#license) | `tests/unicode/data` |
+| Test files of Unicode 18 | [Unicode License v3](src/text/UNICODE-LICENSE.txt) | `tests/unicode/data` |
 
 ## Ideas
 

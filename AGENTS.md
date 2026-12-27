@@ -18,6 +18,10 @@ For people and for coding agents alike.
 6. Run `zig build ci` before `main`. Nothing is finished while it fails.
 7. If the change touches `src/platform/macos`, `src/gpu/metal`, or what every system shares, run
    `zig build test` on a Mac too. From Linux, `mac-code` only says that it compiles.
+8. If it touches `src/platform/windows` or what every system shares, run `zig build windows-test -Dwindows` on
+   Windows, or on Linux with `-fwine` too. `ci` does not even compile that code (ADR 0141).
+9. Say in the message of the commit which issues it fixes: `Fixes: #12, #13`. The verifier asks for the entry of
+   each one. `(#12)` at the end of a title is the number of a pull request, and says nothing.
 
 ## Rules that are easy to break
 

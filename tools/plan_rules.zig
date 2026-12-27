@@ -39,8 +39,10 @@ pub const Input = struct {
     bugs_before_general: u32 = 0,
     /// The tests that only Windows or a Mac can run, as `windows_test.NAME` and `mac_test.NAME`.
     away: []const []const u8 = &.{},
-    /// The subjects of the commits since the one that `bugs.zon` names, or null when nobody knows.
-    subjects: ?[]const []const u8,
+    /// The issues that turned out to be no error.
+    no_errors: []const registry.Bugs.NoError = &.{},
+    /// Of the commits since the one that `bugs.zon` names, or null when nobody knows.
+    messages: ?[]const []const u8,
     source_digest: []const u8,
 };
 
@@ -61,6 +63,8 @@ pub const Result = struct {
     /// What was seen or measured with other code, and has to be repeated before 1.0.
     older: std.ArrayList([]const u8) = .empty,
     states: std.EnumArray(State, u32) = .initFill(0),
+    /// How many errors only the tests of another system would notice. Those did not run here.
+    bugs_away: u32 = 0,
 };
 
 const Judge = struct {
@@ -183,11 +187,16 @@ fn check_bugs(judge: *Judge) !void {
             try judge.problem("{s}: say where else it was looked for", .{id});
         }
         if (bug.checks.len == 0) try judge.problem("{s}: names no check for it", .{id});
+        var ran_count: u32 = 0;
         for (bug.checks) |name| {
-            // One of another system has to be there, and runs by hand before `main`.
-            if (ran(judge.input.ledger, name) or is_away(judge.input.away, name)) continue;
-            try judge.problem("{s}: `{s}` did not run", .{ id, name });
+            if (ran(judge.input.ledger, name)) {
+                ran_count += 1;
+            } else if (!is_away(judge.input.away, name)) {
+                // One of another system has to be there, and runs by hand before `main`.
+                try judge.problem("{s}: `{s}` did not run", .{ id, name });
+            }
         }
+        if (ran_count == 0) judge.result.bugs_away += 1;
         if (index >= judge.input.bugs_before_general) try check_general(judge, id, bug.general);
         for (judge.input.bugs[0..index]) |earlier| {
             if (bug.issue == null or earlier.issue != bug.issue) continue;
@@ -228,36 +237,61 @@ fn is_away(away: []const []const u8, name: []const u8) bool {
     return false;
 }
 
+/// Only what a commit says that it fixes: on GitHub `(#12)` at the end of a title is the number of
+/// the pull request.
 fn check_commits(judge: *Judge) !void {
-    const subjects = judge.input.subjects orelse return;
+    const messages = judge.input.messages orelse return;
     var told: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
-    for (subjects) |subject| {
-        var rest = subject;
-        while (next_issue(&rest)) |issue| {
+    for (messages) |message| {
+        var fixed: FixedIssues = .init(message);
+        while (fixed.next()) |issue| {
             if ((try told.getOrPut(judge.arena, issue)).found_existing) continue;
-            const known = for (judge.input.bugs) |bug| {
-                if (bug.issue == issue) break true;
-            } else false;
-            if (!known) try judge.problem("#{d}: \"{s}\" names it and tests/bugs.zon does not", .{
-                issue,
-                subject,
-            });
+            if (is_known(judge.input, issue)) continue;
+            const title, _ = std.mem.cutScalar(u8, message, '\n') orelse .{ message, "" };
+            try judge.problem("#{d}: \"{s}\" says that it is fixed and tests/bugs.zon does not " ++
+                "have it", .{ issue, title });
         }
     }
+    for (judge.input.no_errors) |each| if (each.why.len < words_min) {
+        try judge.problem("#{d}: say why it was no error", .{each.issue});
+    };
 }
 
-/// Finds the next `#12` and moves `rest` past it.
-fn next_issue(rest: *[]const u8) ?u32 {
-    while (std.mem.indexOfScalar(u8, rest.*, '#')) |at| {
-        rest.* = rest.*[at + 1 ..];
-        const end = for (rest.*, 0..) |byte, index| {
-            if (!std.ascii.isDigit(byte)) break index;
-        } else rest.len;
-        // Neither a color nor a number that no issue has.
-        return std.fmt.parseInt(u32, rest.*[0..end], 10) catch continue;
-    }
-    return null;
+fn is_known(input: Input, issue: u32) bool {
+    for (input.bugs) |bug| if (bug.issue == issue) return true;
+    for (input.no_errors) |each| if (each.issue == issue) return true;
+    return false;
 }
+
+/// The numbers after one of the words that close an issue on GitHub: `Fixes: #12, #13 and #14`.
+const FixedIssues = struct {
+    words: std.mem.TokenIterator(u8, .any),
+    is_fixed: bool = false,
+
+    const verbs = [_][]const u8{
+        "fix",    "fixes",   "fixed",    "close",    "closes",
+        "closed", "resolve", "resolves", "resolved",
+    };
+
+    fn init(message: []const u8) FixedIssues {
+        return .{ .words = std.mem.tokenizeAny(u8, message, " \t\r\n,;:.()[]*`") };
+    }
+
+    fn next(fixed: *FixedIssues) ?u32 {
+        while (fixed.words.next()) |word| {
+            if (word[0] == '#') {
+                // A color is no number.
+                const issue = std.fmt.parseInt(u32, word[1..], 10) catch continue;
+                if (fixed.is_fixed) return issue;
+            } else if (!std.mem.eql(u8, word, "and")) {
+                fixed.is_fixed = for (verbs) |verb| {
+                    if (std.ascii.eqlIgnoreCase(verb, word)) break true;
+                } else false;
+            }
+        }
+        return null;
+    }
+};
 
 /// A record that claims to close something must be the one the registry names.
 fn check_decisions(judge: *Judge) !void {

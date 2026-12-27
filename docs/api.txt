@@ -1787,6 +1787,7 @@ gpuzi.testing.Geometry: struct
   state: WindowState
   const side_max
   const scale_120_max
+  fn is_only_hidden_in(testing.Geometry, testing.Geometry) bool
   fn pixels_of(u32, u32) u32
   fn bounded(testing.Geometry) ?testing.Geometry
 
@@ -1873,6 +1874,7 @@ gpuzi.low.View: struct
   input: ?*const fn (*anyopaque, low.InputEvent) low.Reaction
   sources: ?*low.Sources
   message: ?*const fn (*anyopaque, low.Message) low.Reaction
+  hidden: ?*const fn (*anyopaque, WindowIndex) low.Reaction
   time_of_day: ?*const fn (*anyopaque, u64) low.Reaction
   desktop: ?*const fn (*anyopaque, testing.DesktopNews) low.Reaction
   timers: ?low.Timers
@@ -1965,6 +1967,7 @@ gpuzi.low.FloatBox: struct
 gpuzi.low.Timers: struct
   deadline: *const fn (*anyopaque) ?u64
   pass: *const fn (*anyopaque, u64) low.Reaction
+  now: ?*const fn (*anyopaque) u64
 
 gpuzi.low.InputEvent: struct
   time_ns: u64

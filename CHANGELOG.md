@@ -75,9 +75,28 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A window that closes or is hidden with a button held, with the pointer or with the focus lets go of them, so the
   next one hears its first click. What waited about it is not of the next one.
 - A window that nobody can see any more is not drawn for it.
+- A popup that is modal, or has something modal inside, stays open. A menu or a list whose page goes away closes.
+- A click ends on its button also when the button is made again before the next frame, a new field starts where its
+  text does, and the first key of a shortcut that a click forgot does nothing while it is held.
+- An app can be painted into an image after its window closes, and `ImageApp` follows the time for as many images
+  as are asked.
+- X11: another keyboard does not stop the wheel, the mouse and the keyboard go back to the window that is left,
+  moving a window over a slow connection does not stop the app, and old programs can paste its texts.
+- Windows: a window with a title bar of the app opens with its size, a hidden one stays hidden, and a dialog rests
+  while its app is minimized. On a Mac a window that the app put away stays away.
+- X11 and Windows: an app that starts without a window does not show an empty one for a moment.
+- SVG: a clip hears `clip-rule` and `visibility` of the tags around it, and an arrow at one end stays when the other
+  has none.
+- Lossless WebP files with many groups of codes are read, as other programs write for many small pictures.
+- In a long line, going by letters in Korean and by words in Russian, Arabic or Chinese reads only what is near, and
+  the cursor does not stop inside of a letter after three rare signs of India.
+- A packed app has the notices of Unicode, of the protocols of Wayland and of Vulkan too.
+- `zig build` with a module that does not exist says so in each step that takes one.
 
 **Changed**
 
+- `FileKind.is_own` says that a kind of file is of the app, and only then a package for Linux names it for the whole
+  desktop.
 - A font family that the computer does not have is named once in the log, with the one that is used. On a Mac
   its `fallbacks` go before what the system would choose, as on the others.
 - A packed app has the licenses of what is inside of it.

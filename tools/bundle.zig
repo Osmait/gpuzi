@@ -22,7 +22,13 @@ const system_min: [2]u16 = .{ 14, 0 };
 const Notice = struct { of: []const u8, path: []const u8 };
 
 /// A kind of file that the app opens.
-const File = struct { extension: []const u8, mime: []const u8, name: []const u8 };
+const File = struct {
+    extension: []const u8,
+    mime: []const u8,
+    name: []const u8,
+    /// No desktop knows the kind, because it is of the app.
+    is_own: bool = false,
+};
 
 pub const About = struct {
     /// Also the name of the `.desktop` file, which has to be the `app_id` of the window.
@@ -90,12 +96,13 @@ pub const About = struct {
                 const what, const path = std.mem.cutScalar(u8, value, ':') orelse
                     return refuse("\"{s}\" does not say whose license it is", .{value});
                 try about.notices.append(arena, .{ .of = what, .path = path });
-            } else if (std.mem.eql(u8, key, "file")) {
+            } else if (std.mem.eql(u8, key, "file") or std.mem.eql(u8, key, "own_file")) {
                 var parts = std.mem.splitScalar(u8, value, ':');
                 try about.files.append(arena, .{
                     .extension = parts.first(),
                     .mime = parts.next() orelse "",
                     .name = parts.rest(),
+                    .is_own = std.mem.eql(u8, key, "own_file"),
                 });
             } else return refuse("nothing is called \"{s}\"", .{key});
         }
@@ -318,10 +325,8 @@ fn kinds_of_files(arena: std.mem.Allocator, about: *const About) ![]const u8 {
         "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n");
     for (about.files.items) |kind| {
         try writer.print("  <mime-type type=\"{s}\">\n", .{kind.mime});
-        const name = std.fs.path.basenamePosix(kind.mime);
-        const is_own = std.mem.startsWith(u8, name, "x-") or std.mem.startsWith(u8, name, "vnd.");
         // The others have a name already, which is not of the app to change.
-        if (is_own) {
+        if (kind.is_own) {
             try writer.writeAll("    <comment>");
             try write_plain(writer, kind.name);
             try writer.writeAll("</comment>\n");
@@ -625,7 +630,9 @@ test "bundle: a kind of file of the app is known by how its name ends" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const about: About = try .of(arena.allocator(), &.{
-        "file=count:application/x-count:Count & more", "file=md:text/markdown:Mark: down",
+        "own_file=count:application/x-count:Count & more",
+        "file=md:text/markdown:Mark: down",
+        "file=py:text/x-python:Script of Notes",
     });
     try expect_text(
         \\<?xml version="1.0" encoding="UTF-8"?>
@@ -636,6 +643,9 @@ test "bundle: a kind of file of the app is known by how its name ends" {
         \\  </mime-type>
         \\  <mime-type type="text/markdown">
         \\    <glob pattern="*.md"/>
+        \\  </mime-type>
+        \\  <mime-type type="text/x-python">
+        \\    <glob pattern="*.py"/>
         \\  </mime-type>
         \\</mime-info>
         \\
@@ -823,4 +833,31 @@ test "bundle: the archive has every file, and the same app is the same archive" 
 test {
     _ = bundle_deb;
     _ = bundle_image;
+}
+
+test "bundle: the notice of every protocol goes with the apps" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    const place = "src/platform/protocols";
+    var folder = try std.Io.Dir.cwd().openDir(io, place, .{ .iterate = true });
+    defer folder.close(io);
+    const all = try folder.readFileAlloc(io, "LICENSES.txt", arena, .limited(1 << 20));
+    var seen: u32 = 0;
+    var files = folder.iterate();
+    while (try files.next(io)) |file| {
+        if (!std.mem.endsWith(u8, file.name, ".xml")) continue;
+        const text = try folder.readFileAlloc(io, file.name, arena, .limited(1 << 20));
+        const start = std.mem.indexOf(u8, text, "<copyright>").? + "<copyright>".len;
+        const end = std.mem.indexOf(u8, text, "</copyright>").?;
+        try expect(end > start);
+        var lines = std.mem.tokenizeScalar(u8, text[start..end], '\n');
+        while (lines.next()) |line| {
+            const words = std.mem.trim(u8, line, " \t\r");
+            try expect(std.mem.indexOf(u8, all, words) != null);
+        }
+        seen += 1;
+    }
+    try expect(seen >= 4);
 }

@@ -20,7 +20,12 @@ Here `gpuzi` is the dependency, and `consumer` the program that `b.addExecutable
         .version = "1.2.0",
         .icon = b.path("src/icon.png"),
         .links = &.{"counter"},
-        .files = &.{.{ .name = "Count", .extension = "count", .mime = "application/x-count" }},
+        .files = &.{.{
+            .name = "Count",
+            .extension = "count",
+            .mime = "application/x-count",
+            .is_own = true,
+        }},
         .deb = .{ .maintainer = "Somebody <somebody@example.org>" },
         .app_image = .{ .runtime = runtime },
         .mac_signature = mac_signature,
@@ -129,8 +134,8 @@ and on Linux in the arguments of the program,
 which `Ui.give_to_first` gives to the process that is open already.
 
 The kind of a file is a MIME type. One that every desktop knows, such as `text/markdown`, makes the app one of
-those that open it. For files that only your app has, invent one that starts with `application/x-`: the packages
-for Linux say which ending it has.
+those that open it. For files that only your app has, invent one that starts with `application/x-` and say
+`.is_own = true`: the packages for Linux then say which ending it has, and that `name` is what everybody calls it.
 
 The `.deb` tells the desktop about all of it. After copying the folder to `~/.local` by hand, this does it, and
 your page has to say so to whoever takes the `.tar.gz`:

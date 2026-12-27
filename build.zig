@@ -52,9 +52,8 @@ pub fn build(b: *std.Build) void {
     harness.add_tidy();
     harness.add_tests();
     harness.add_mac_code();
-    const windows_help = "Add windows-code and windows-test, which download FreeType and HarfBuzz";
-    if (b.option(bool, "windows", windows_help) orelse false) harness.add_windows_code();
-    harness.add_runner_check();
+    harness.add_windows_code();
+    harness.add_own_checks();
     harness.add_layers();
     harness.add_panics();
     harness.add_compile_errors();
@@ -87,6 +86,7 @@ pub fn build(b: *std.Build) void {
     harness.add_limits();
     harness.add_growth();
     harness.add_plan();
+    harness.check_module();
 }
 
 /// What a person sees of an app that they install, for `add_bundle`.
@@ -146,8 +146,10 @@ pub const Bundle = struct {
         name: []const u8,
         /// Without the dot.
         extension: []const u8,
-        /// For Linux, which knows files by it.
+        /// For Linux, which knows files by it. Every desktop knows many, such as `text/x-python`.
         mime: []const u8,
+        /// The kind is of this app and no desktop knows it, so on Linux `name` is what all call it.
+        is_own: bool = false,
     };
 };
 
@@ -195,7 +197,8 @@ pub fn add_bundle(
     });
     for (bundle.links) |link| run.addArg(b.fmt("link={s}", .{link}));
     for (bundle.files) |kind| {
-        run.addArg(b.fmt("file={s}:{s}:{s}", .{ kind.extension, kind.mime, kind.name }));
+        const key = if (kind.is_own) "own_file" else "file";
+        run.addArg(b.fmt("{s}={s}:{s}:{s}", .{ key, kind.extension, kind.mime, kind.name }));
     }
     var named = gpuzi.builder.named_lazy_paths.iterator();
     while (named.next()) |entry| {

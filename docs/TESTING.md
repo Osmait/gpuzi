@@ -28,8 +28,14 @@ the second sixth of them ([ADR 0145](adr/0145-several-computers-share-the-checks
 `.general` is the check that would find another error like this one, which is never a unit test: those only know
 the case that they were written for (ADR 0146). When there can be none it is `.{ .none = "why" }`.
 
-`zig build ci` fails when one of those checks did not run, and when a commit names an issue that has no
-entry. The class says where errors come from: `combination`, `misuse`, `platform`, `limit`, `speed`,
+`zig build ci` fails when one of those checks did not run, and when the message of a commit says that it fixes an
+issue without an entry: `Fixes: #12, #13`. What turned out to be no error goes in `.no_errors`, with why.
+
+A test of Windows or of a Mac is named as `windows_test.NAME` or `mac_test.NAME`. It cannot run on Linux, so `ci`
+only looks for its name in the files of that system, and says how many errors have nothing else. Those tests run
+with `zig build windows-test -Dwindows` on Windows, or on Linux with `-fwine` too, and with `zig build test` on a Mac.
+
+The class says where errors come from: `combination`, `misuse`, `platform`, `limit`, `speed`,
 `logic` or `missing`. The one that grows is where a check of its own is worth writing.
 
 ## What nobody may delete

@@ -11,4 +11,6 @@ descriptions that the build reads. Nothing here is code.
 | `xdg-toplevel-icon-v1.xml` | [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols), version 1.50 | `5e57a72fa9ccf1666c56d49cc86408f068c21e5e6a09ddd468ee65d08478f882` |
 | `ext-background-effect-v1.xml` | [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols), version 1.50 | `e463b7863c97d7be05489b52b15cd0b3a5d8290b51340f62023b47d03b4217e3` |
 
-The license of each one, which lets anybody use, copy and change it, is at the start of its file.
+The license of each one, which lets anybody use, copy and change it, is at the start of its file. An app
+that is given to others carries them too: `LICENSES.txt` has them all, with those of the protocols that the system
+brings.

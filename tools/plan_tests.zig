@@ -33,7 +33,7 @@ fn one(comptime id: []const u8, verification: Verification) Input {
         .decisions = &.{},
         .evidence = &.{},
         .bugs = &.{},
-        .subjects = &.{},
+        .messages = &.{},
         .source_digest = "now",
     };
 }
@@ -187,17 +187,46 @@ test "plan: an error that was fixed names what would notice it" {
     try expect(input, .{});
 }
 
-test "plan: a commit that names an issue says how it was fixed" {
+test "plan: a commit that fixes an issue has its entry" {
     var input = one("T1", .{ .review = "the reviewer reads the names" });
     input.ledger = &.{"misuse.goes_on"};
     input.bugs = &.{slider_bug};
-    input.subjects = &.{ "A slider rests (#7)", "The color #fff and the sign # alone", "Words" };
+    // The number of a pull request, a color, and an issue that is only spoken of.
+    input.messages = &.{
+        "The wheel goes on (#412)",                     "Merge pull request #413 from ana/wheel",
+        "The color #fff and the sign # alone",          "Words",
+        "A slider rests\n\nIt fixes the slider of #9.",
+    };
     try expect(input, .{});
-    input.subjects = &.{ "Two at once (#7 #12)", "Again (#12)" };
-    try expect(input, .{ .problem = "#12: \"Two at once (#7 #12)\" names it" });
+    input.messages = &.{"A slider rests\n\nFixes: #7"};
+    try expect(input, .{});
+    for ([_][]const u8{
+        "Two at once\n\nMore words.\nFixes: #7, #12\n", "Fix #12", "It rests (closes #12)",
+        "Two\n\nresolves #7 and #12.",
+    }) |message| {
+        input.messages = &.{ "Words", message };
+        try expect(input, .{ .problem = "#12: \"" });
+    }
+    input.no_errors = &.{.{ .issue = 12, .why = "The rules of Unicode ask for what it does" }};
+    try expect(input, .{});
+    input.no_errors = &.{.{ .issue = 12, .why = "no" }};
+    try expect(input, .{ .problem = "#12: say why it was no error" });
     // Without the history nobody can tell.
-    input.subjects = null;
+    input.no_errors = &.{};
+    input.messages = null;
     try expect(input, .{});
+}
+
+test "plan: how many errors only the tests of another system would notice is said" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var input = one("T1", .{ .review = "the reviewer reads the names" });
+    input.bugs = &.{slider_bug};
+    input.ledger = &.{"misuse.goes_on"};
+    try std.testing.expectEqual(0, (try plan_rules.judge_plan(arena.allocator(), input)).bugs_away);
+    input.ledger = &.{};
+    input.away = &.{"misuse.goes_on"};
+    try std.testing.expectEqual(1, (try plan_rules.judge_plan(arena.allocator(), input)).bugs_away);
 }
 
 test "plan: evidence nobody asked for is a mistake" {

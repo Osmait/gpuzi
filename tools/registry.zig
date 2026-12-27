@@ -40,11 +40,15 @@ pub const Registry = struct { requirements: []const Requirement };
 
 /// `tests/bugs.zon`: the errors that got out, or almost did, and what would notice each one now.
 pub const Bugs = struct {
-    /// The commits after this one that name an issue need an entry with its number.
+    /// The commits after this one that say that they fix an issue need an entry with its number.
     since: []const u8,
     /// How many of them were there before each one had to say its `general`.
     before_general: u32 = 0,
     fixed: []const Bug,
+    /// Issues that a commit closed and turned out to be no error.
+    no_errors: []const NoError = &.{},
+
+    pub const NoError = struct { issue: u32, why: []const u8 };
 };
 
 pub const Bug = struct {
