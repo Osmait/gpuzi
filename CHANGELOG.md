@@ -92,6 +92,11 @@ Until 1.0, a new middle number may break an app and a new last number never does
   the cursor does not stop inside of a letter after three rare signs of India.
 - A packed app has the notices of Unicode, of the protocols of Wayland and of Vulkan too.
 - `zig build` with a module that does not exist says so in each step that takes one.
+- Going by words stops at no space, also those that do not break a line, and in a list with commas and no spaces it
+  reads only what is near.
+- `TextArea.surround` leaves the cursor at the end of the selection where it was.
+- With the inspector, going on from an earlier moment never brings back what was discarded, and only looking at one
+  loses nothing of what can be undone.
 
 **Changed**
 

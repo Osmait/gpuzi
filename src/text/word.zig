@@ -34,7 +34,7 @@ const Unit = packed struct(u64) {
     const edge: Unit = .{ .class = .other, .offset = 0, .is_edge = true };
 
     fn is_letter(unit: Unit) bool {
-        return unit.class == .a_letter or unit.class == .hebrew_letter;
+        return is_letter_class(unit.class);
     }
 
     /// Inside a word they are part of it: `can't`.
@@ -171,8 +171,8 @@ pub const Words = struct {
 };
 
 /// A place before `offset` where a word starts whatever comes before, or the start of the text, to
-/// read a long text from there. After a space or a sign one starts, unless it is a sign that joins
-/// two parts of a word or of a number.
+/// read a long text from there. It is never far when there are words: the two characters around a
+/// place say it, and at most one more before a sign.
 pub fn start_before(bytes: []const u8, offset: u32) u32 {
     var at = offset -| 1;
     while (at > 0) : (at -= 1) if (is_start(bytes, at)) return at;
@@ -183,20 +183,80 @@ fn is_start(bytes: []const u8, at: u32) bool {
     const left = bytes[at - 1];
     const right = bytes[at];
     if (left == '\n') return true;
-    if (right < 0x80 and !std.ascii.isAlphanumeric(right)) return false;
-    if (left < 0x80 and right < 0x80) {
-        const joins = std.mem.findScalar(u8, "_.,:;'", left) != null;
-        return !joins and !std.ascii.isAlphanumeric(left);
+    // Most of a text is this, so nothing is looked up for it. Nobody looks for a sign.
+    const is_plain = std.ascii.isAlphanumeric(right) or right == '_';
+    if (right < 0x80 and !is_plain) return false;
+    if (is_plain and std.ascii.isAlphanumeric(left)) return false;
+    var reader: Utf8 = .init(bytes[at..]);
+    const next = unicode.lookup(reader.next().?.code);
+    if (is_ignored(next.word)) return false;
+    const last = Base.before(bytes, at) orelse return false;
+    if (last.ends_with_joiner and next.pictograph) return false;
+    if (is_apart(last.class, next.word)) return true;
+    // A sign joins what is on both sides of it, when it is of the same kind.
+    switch (last.class) {
+        .mid_num, .mid_letter, .mid_num_let, .single_quote, .double_quote => {},
+        else => return false,
     }
-    const before = utf8.read_before(bytes, at) orelse return false;
-    var after: Utf8 = .init(bytes[at..]);
-    // A space, or one that joins nothing, such as each letter of Chinese.
-    const last = unicode.lookup(before.code).word;
-    if (last != .other and last != .w_seg_space) return false;
-    const next = unicode.lookup(after.next().?.code).word;
-    return switch (next) {
+    if (last.offset == 0) return true;
+    const far = Base.before(bytes, last.offset) orelse return false;
+    if (is_ignored(far.class)) return false;
+    if (last.class == .double_quote) return far.class != .hebrew_letter;
+    return !(is_letter_class(far.class) and is_letter_class(next.word)) and
+        !(far.class == .numeric and next.word == .numeric);
+}
+
+/// The character before a place, without what WB4 ignores after it.
+const Base = struct {
+    class: Class,
+    offset: u32,
+    ends_with_joiner: bool,
+
+    /// Null when what is there is not UTF-8.
+    fn before(bytes: []const u8, at: u32) ?Base {
+        var end = at;
+        var ends_with_joiner = false;
+        while (true) {
+            const character = utf8.read_before(bytes, end) orelse return null;
+            const class = unicode.lookup(character.code).word;
+            if (end == at) ends_with_joiner = class == .zwj;
+            end = character.offset;
+            if (end > 0 and is_ignored(class)) continue;
+            return .{ .class = class, .offset = end, .ends_with_joiner = ends_with_joiner };
+        }
+    }
+};
+
+fn is_ignored(class: Class) bool {
+    return class == .extend or class == .format or class == .zwj;
+}
+
+fn is_letter_class(class: Class) bool {
+    return class == .a_letter or class == .hebrew_letter;
+}
+
+/// Whether these two are never in the same word, whatever is around them. The same rules as
+/// `Words.is_boundary`, for when what is before and after is not known.
+fn is_apart(left: Class, right: Class) bool {
+    if (right == .lf) return left != .cr;
+    if (right == .cr or right == .newline) return true;
+    return switch (left) {
+        .cr, .lf, .newline, .other => true,
         .extend, .format, .zwj => false,
-        else => last == .other or next != .w_seg_space,
+        .w_seg_space, .regional_indicator => right != left,
+        .double_quote => right != .hebrew_letter,
+        .mid_num => right != .numeric,
+        .mid_letter => !is_letter_class(right),
+        .mid_num_let, .single_quote => !is_letter_class(right) and right != .numeric,
+        .katakana => right != .katakana and right != .extend_num_let,
+        .a_letter, .hebrew_letter, .numeric => switch (right) {
+            .other, .w_seg_space, .regional_indicator, .katakana => true,
+            else => false,
+        },
+        .extend_num_let => switch (right) {
+            .other, .w_seg_space, .regional_indicator => true,
+            else => false,
+        },
     };
 }
 
@@ -219,15 +279,20 @@ test "word: nothing, one, and what is between them" {
 test "word: a word is looked for from the closest place where one surely starts" {
     // After an end of line, whatever comes after it.
     try std.testing.expectEqual(3, start_before("ab\n,,,", 6));
-    try std.testing.expectEqual(3, start_before("ab\n\u{301}cd", 6));
+    try std.testing.expectEqual(3, start_before("ab\n\u{301}", 5));
     try std.testing.expectEqual(3, start_before("ab cd", 5));
     try std.testing.expectEqual(0, start_before("ab.cd", 5));
+    // A comma joins numbers and no letters, and a point only what is of the same kind.
+    try std.testing.expectEqual(3, start_before("ab,cd", 5));
+    try std.testing.expectEqual(0, start_before("12,34", 5));
+    try std.testing.expectEqual(3, start_before("12.cd", 5));
 }
 
 test "word: a long text is read from near the place, and it finds the same" {
     const parts = [_][]const u8{
-        "a",       "9",        " ",      ".",        "'",        "_",    "\n",   "\r\n",
-        "\"",
+        "a",        "9",        " ",      ".",
+        "'",        "_",        "\n",     "\r\n",
+        "\"",       ",",        ":",
         "слово",
         "مرحبا",
         "汉",
@@ -237,7 +302,8 @@ test "word: a long text is read from near the place, and it finds the same" {
         "א",
         "🇩🇴",
         "👩‍👧",
-        "\u{301}", "\u{200d}", "\u{ad}", "\u{3000}", "\u{2003}", "\xff", "\xd0", "\x80",
+        "\u{301}",  "\u{200d}", "\u{ad}", "\u{3000}",
+        "\u{2003}", "\xff",     "\xd0",   "\x80",
     };
     for (0..4_000) |seed| {
         var prng: stdx.Prng = .init(seed);

@@ -267,12 +267,20 @@ fn Writable(comptime has_lines: bool) type {
             field.* = undefined;
         }
 
-        const Kept = extern struct { size: u32, cursor: u32, anchor: u32 };
+        const Kept = extern struct {
+            /// Of what can be undone.
+            revision: u64,
+            size: u32,
+            cursor: u32,
+            anchor: u32,
+            _: u32 = 0,
+        };
 
         /// What is written and what is selected, to go back to it.
         pub fn snapshot(field: *const Self, room: []u8) ?usize {
             const editor = &field.data.editor;
             const kept: Kept = .{
+                .revision = editor.history.revision,
                 .size = editor.size,
                 .cursor = editor.cursor,
                 .anchor = editor.anchor,
@@ -284,7 +292,8 @@ fn Writable(comptime has_lines: bool) type {
             return size;
         }
 
-        /// What undo knows is about what was written after it, so it starts again.
+        /// What undo knows is about another moment, so it starts again with the next change, unless
+        /// the field comes back to the last one before that.
         pub fn restore(field: *Self, given: []const u8) void {
             const editor = &field.data.editor;
             const kept = std.mem.bytesToValue(Kept, given[0..@sizeOf(Kept)]);
@@ -292,8 +301,10 @@ fn Writable(comptime has_lines: bool) type {
             if (!std.mem.eql(u8, written, editor.bytes())) {
                 @memcpy(editor.room[0..written.len], written);
                 editor.size = kept.size;
-                editor.history.clear();
+                // It is of another field, which counts on its own.
+                if (editor.history.revision == kept.revision) editor.history.clear();
             }
+            editor.history.revision = kept.revision;
             editor.cursor = kept.cursor;
             editor.anchor = kept.anchor;
             editor.hold = .{};
@@ -363,6 +374,7 @@ fn Writable(comptime has_lines: bool) type {
             if (mark.len == 0) return;
             const width: u32 = @intCast(mark.len);
             var start = range.start;
+            const is_backward = editor.cursor < editor.anchor;
             editor.history.close();
             const is_there = std.mem.endsWith(u8, written[0..range.start], mark) and
                 std.mem.startsWith(u8, written[range.end..], mark);
@@ -382,8 +394,9 @@ fn Writable(comptime has_lines: bool) type {
                 try editor.insert(joined);
                 start += width;
             }
-            editor.press(start, false);
-            editor.press(start + size, true);
+            const end = start + size;
+            editor.press(if (is_backward) end else start, false);
+            editor.press(if (is_backward) start else end, true);
             editor.history.keep_selection(editor.cursor, editor.anchor);
             field.changed(context);
         }

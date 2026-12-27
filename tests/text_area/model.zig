@@ -28,8 +28,16 @@ pub const Model = struct {
     states: States = .{},
     /// What the app keeps of the area, to go back to it.
     saved: ?Saved = null,
+    /// How many times the text changed.
+    changes: u32 = 0,
 
-    const Saved = struct { bytes: [bytes_max]u8, size: u32, cursor: u32, anchor: u32 };
+    const Saved = struct {
+        bytes: [bytes_max]u8,
+        size: u32,
+        cursor: u32,
+        anchor: u32,
+        changes: u32,
+    };
     const Row = struct { start: u32, end: u32, has_break: bool };
     const Rows = struct { items: [bytes_max + 1]Row = undefined, count: u32 = 0, real: u32 = 0 };
 
@@ -151,6 +159,7 @@ pub const Model = struct {
         model.size = new_end + tail_size;
         model.put(new_end, false);
         model.states.add(model);
+        model.changes += 1;
     }
 
     fn write(model: *Model, given: []const u8) void {
@@ -330,6 +339,7 @@ pub const Model = struct {
     pub fn surround(model: *Model, mark: []const u8) error{TooLong}!void {
         const range = model.selection() orelse .{ model.cursor, model.cursor };
         const width: u32 = @intCast(mark.len);
+        const is_backward = model.cursor < model.anchor;
         const is_there = std.mem.endsWith(u8, model.bytes[0..range[0]], mark) and
             std.mem.startsWith(u8, model.bytes[range[1]..model.size], mark);
         var room: [bytes_max]u8 = undefined;
@@ -353,8 +363,8 @@ pub const Model = struct {
             start += width;
         }
         model.goal = null;
-        model.anchor = start;
-        model.cursor = start + size;
+        model.anchor = if (is_backward) start + size else start;
+        model.cursor = if (is_backward) start else start + size;
         model.states.arrive(model);
     }
 
@@ -367,6 +377,7 @@ pub const Model = struct {
         model.hold = null;
         model.states = .{};
         model.states.add(model);
+        model.changes += 1;
     }
 
     pub fn save(model: *Model) void {
@@ -375,14 +386,15 @@ pub const Model = struct {
             .size = model.size,
             .cursor = model.cursor,
             .anchor = model.anchor,
+            .changes = model.changes,
         };
     }
 
-    /// With another text, nothing before it can be undone.
+    /// When the text changed after it, also when it is the same again, nothing can be undone.
     pub fn go_back(model: *Model) void {
         const saved = model.saved.?;
         const written = saved.bytes[0..saved.size];
-        if (!std.mem.eql(u8, model.text(), written)) model.set(written);
+        if (model.changes != saved.changes) model.set(written);
         model.cursor = saved.cursor;
         model.anchor = saved.anchor;
         model.goal = null;
@@ -396,6 +408,7 @@ pub const Model = struct {
         const found = try model.states.find(way, written, cursor, anchor) orelse return;
         const state = &model.states.all[found];
         model.states.current = found;
+        model.changes += 1;
         model.size = state.size;
         @memcpy(model.bytes[0..state.size], state.bytes[0..state.size]);
         model.cursor = cursor;

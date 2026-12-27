@@ -369,11 +369,23 @@ const SearchBefore = struct {
     }
 };
 
-/// Between two words there are pieces too: spaces, commas. Any letter beyond ASCII counts as one.
+/// Between two words there are pieces too: spaces, commas. Beyond ASCII all but the spaces counts.
 fn is_word(piece: []const u8) bool {
-    return for (piece) |byte| {
-        if (std.ascii.isAlphanumeric(byte) or byte == '_' or byte >= 0x80) break true;
+    var reader: text.Utf8 = .init(piece);
+    return while (reader.next()) |character| {
+        const code = character.code;
+        if (code >= 0x80) {
+            if (!is_space(code)) break true;
+        } else if (std.ascii.isAlphanumeric(@intCast(code)) or code == '_') break true;
     } else false;
+}
+
+/// White_Space of Unicode beyond ASCII. Text that is copied from a page often has some.
+fn is_space(code: u21) bool {
+    return switch (code) {
+        0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => true,
+        else => false,
+    };
 }
 
 /// Whether where its words end is known only with a dictionary. Without one each letter would be a
@@ -706,6 +718,71 @@ test "editor: looking for the word before reads nothing again, however many line
         try testing.expectEqual(0, search.find());
         // Each line sees where the one after it starts.
         try testing.expect(search.looked_count <= count * (each.pieces + 1) + 1);
+    };
+}
+
+test "editor: a space of any language is between two words" {
+    // The one that does not break a line, the wide one of Japanese, a thin one, and the usual one.
+    for ([_][]const u8{ "\u{a0}", "\u{3000}", "\u{2009}", "\u{a0} \u{2007}", " " }) |space| {
+        var room: [32]u8 = undefined;
+        var editor = editor_of(&room, "one");
+        try editor.insert(space);
+        try editor.insert("two");
+        const second: u32 = @intCast(3 + space.len);
+        for ([_]u32{ second, 0 }) |place| {
+            editor.move(.word_left, false);
+            try testing.expectEqual(place, editor.cursor);
+        }
+        for ([_]u32{ 3, second + 3 }) |place| {
+            editor.move(.word_right, false);
+            try testing.expectEqual(place, editor.cursor);
+        }
+        editor.move(.start, false);
+        editor.move(.word_right, false);
+        try testing.expect(editor.delete(.word_right));
+        try expect(&editor, "one", 3);
+    }
+    // What is not a letter nor a space goes on being somewhere to stop.
+    var room: [32]u8 = undefined;
+    var editor = editor_of(&room, "one \u{1f44d} \u{6f22}");
+    for ([_]u32{ 9, 4, 0 }) |place| {
+        editor.move(.word_left, false);
+        try testing.expectEqual(place, editor.cursor);
+    }
+}
+
+test "editor: going back by words reads each one a few times, whatever is between them" {
+    const parts = [_][]const u8{
+        "a",        "1", ",", ".",
+        ":",        "'", "_", "\"",
+        " ",        "-",
+        "я",
+        "e\u{301}",
+        "ア",
+        "漢",
+        "א",
+        "\u{a0}",
+    };
+    var room: [3 * 8 * 200]u8 = undefined;
+    for (parts) |first| for (parts) |second| for (parts) |third| {
+        var size: u32 = 0;
+        for (0..200) |_| for ([_][]const u8{ first, second, third }) |part| {
+            @memcpy(room[size..][0..part.len], part);
+            size += @intCast(part.len);
+        };
+        var at = size;
+        var looked: u32 = 0;
+        while (at > 0) {
+            var search: SearchBefore = .{ .bytes = room[0..size], .end = at };
+            at = search.find();
+            looked += search.looked_count;
+        }
+        if (looked > 6 * size) {
+            std.debug.print("\"{s}{s}{s}\": {d} for {d}\n", .{
+                first, second, third, looked, size,
+            });
+            return error.ReadAgain;
+        }
     };
 }
 

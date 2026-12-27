@@ -34,6 +34,13 @@ pub const History = struct {
     /// What was erased backwards since the last step opened, at the end of `bytes`, so that each
     /// letter goes before the others without moving them. It is not in the step yet.
     back_size: u32 = 0,
+    /// Which of its states it is in. Each change is another one, and a number is never used again.
+    newest: u64 = 0,
+    /// The state that the text is in. An older one when the text went back to what somebody kept of
+    /// it: then nothing here is about it, unless it comes to the newest one again.
+    revision: u64 = 0,
+    /// How many bytes changed place to make room for others, for tests.
+    moved_size: u64 = 0,
 
     pub const steps_max = 64;
 
@@ -55,7 +62,24 @@ pub const History = struct {
 
     /// Nothing that was done can be undone.
     pub fn clear(history: *History) void {
-        history.* = .{ .steps = history.steps, .bytes = history.bytes };
+        const newest = @max(history.newest, history.revision) + 1;
+        history.* = .{
+            .steps = history.steps,
+            .bytes = history.bytes,
+            .newest = newest,
+            .revision = newest,
+        };
+    }
+
+    /// Before anything is done with the steps: those of another text are forgotten.
+    fn settle(history: *History) void {
+        if (history.revision != history.newest) history.clear();
+    }
+
+    fn count_change(history: *History) void {
+        assert(history.revision == history.newest);
+        history.newest += 1;
+        history.revision = history.newest;
     }
 
     /// What comes next is another step, also if it is right after.
@@ -95,6 +119,8 @@ pub const History = struct {
         assert(removed.len == step.removed_size);
         // For a text that nobody wants to undo.
         if (history.steps.len == 0) return &.{};
+        history.settle();
+        history.count_change();
         history.step_count = history.done_count;
         history.byte_count = history.done_bytes;
         const size = step.removed_size + step.inserted_size;
@@ -104,8 +130,7 @@ pub const History = struct {
             if (history.join(step, removed)) |room| return room;
         }
         history.close();
-        while (history.step_count == history.steps.len or
-            history.byte_count + size > history.bytes.len) history.forget_first();
+        history.forget_for(size);
         history.steps[history.step_count] = step;
         history.step_count += 1;
         const room = history.bytes[history.byte_count..][0..size];
@@ -150,15 +175,25 @@ pub const History = struct {
         history.is_open = true;
     }
 
-    fn forget_first(history: *History) void {
-        assert(history.step_count > 0);
+    /// Makes room for one step more, of this size. What stays moves once, however many go.
+    fn forget_for(history: *History, size_wanted: u32) void {
         assert(history.step_count == history.done_count);
-        const first = history.steps[0];
-        const size = first.removed_size + first.inserted_size;
+        assert(size_wanted <= history.bytes.len);
+        var count: u32 = 0;
+        var size: u32 = 0;
+        while (history.step_count - count == history.steps.len or
+            history.byte_count - size + size_wanted > history.bytes.len) : (count += 1)
+        {
+            const step = history.steps[count];
+            size += step.removed_size + step.inserted_size;
+        }
+        if (count == 0) return;
         const rest = history.bytes[size..history.byte_count];
         @memmove(history.bytes[0..rest.len], rest);
-        @memmove(history.steps[0 .. history.step_count - 1], history.steps[1..history.step_count]);
-        history.step_count -= 1;
+        history.moved_size += rest.len;
+        const steps = history.steps[count..history.step_count];
+        @memmove(history.steps[0..steps.len], steps);
+        history.step_count -= count;
         history.byte_count -= size;
         history.done_count = history.step_count;
         history.done_bytes = history.byte_count;
@@ -168,7 +203,9 @@ pub const History = struct {
 
     /// The last one that is done. Whoever asks puts `removed` where `inserted` is.
     pub fn undo(history: *History) ?Change {
+        history.settle();
         if (history.done_count == 0) return null;
+        history.count_change();
         history.close();
         history.done_count -= 1;
         const step = history.steps[history.done_count];
@@ -178,7 +215,9 @@ pub const History = struct {
 
     /// The last one that was undone. Whoever asks puts `inserted` where `removed` is.
     pub fn redo(history: *History) ?Change {
+        history.settle();
         if (history.done_count == history.step_count) return null;
+        history.count_change();
         history.is_open = false;
         const step = history.steps[history.done_count];
         const found = history.change(step);
@@ -256,4 +295,41 @@ test "history: a very long text is erased letter by letter as fast as it is writ
     const removed = history.undo().?.removed;
     try testing.expectEqual(size, removed.len);
     for (removed, 0..) |letter, index| try testing.expectEqual(@as(u8, @truncate(index)), letter);
+}
+
+test "history: what is forgotten goes at once, and the rest is undone and done again in order" {
+    const size_max = 1 << 10;
+    // How much room the last step needs says how many of the others go: none, some and all.
+    for ([_]u32{ 1, size_max / 2, size_max, 2 * size_max - 40, 2 * size_max }) |wanted| {
+        var history: History = try .init(testing.allocator, size_max);
+        defer history.deinit(testing.allocator);
+        const steps = History.steps_max;
+        for (0..steps) |index| {
+            const small = 1 + @as(u32, @intCast(index % 7));
+            const size = if (index + 1 == steps) size_max else small;
+            @memset(history.add(of_size(size), ""), @intCast(index));
+            history.close();
+        }
+        const kept_before = history.byte_count;
+        history.moved_size = 0;
+        @memset(history.add(of_size(wanted), ""), 0xff);
+        try testing.expect(history.moved_size <= kept_before);
+        if (wanted == 2 * size_max) try testing.expectEqual(0, history.moved_size);
+        try testing.expect(history.step_count < steps + 1);
+        const count = history.step_count;
+        try testing.expectEqual(0xff, history.undo().?.inserted[0]);
+        for (1..count) |back| {
+            const change = history.undo().?;
+            for (change.inserted) |byte| try testing.expectEqual(steps - back, byte);
+        }
+        try testing.expectEqual(null, history.undo());
+        for (1..count) |_| _ = history.redo().?;
+        const last = history.redo().?;
+        try testing.expectEqual(wanted, last.inserted.len);
+        for (last.inserted) |byte| try testing.expectEqual(0xff, byte);
+    }
+}
+
+fn of_size(size: u32) Step {
+    return .{ .start = 0, .removed_size = 0, .inserted_size = size, .cursor = 0, .anchor = 0 };
 }

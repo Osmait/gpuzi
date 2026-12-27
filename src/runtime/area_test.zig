@@ -17,6 +17,8 @@ const is_mac = @import("builtin").os.tag.isDarwin();
 const text_start = if (is_mac) key("super+up") else key("ctrl+home");
 const select_word_left = if (is_mac) key("alt+shift+left") else key("ctrl+shift+left");
 const text_end = if (is_mac) key("super+down") else key("ctrl+end");
+/// And does again what was undone.
+const redo = if (is_mac) "super+shift+z" else "ctrl+y";
 const select_text_end = if (is_mac) key("super+shift+down") else key("ctrl+shift+end");
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -327,6 +329,82 @@ test "area: a mark goes around what is selected, and away when it is there" {
     try expect_equal(255, case.editor().size);
     try std.testing.expectError(error.TooLong, case.surround("`"));
     try expect_equal(255, case.editor().size);
+}
+
+test "area: a mark leaves the cursor at the end of the selection where it was" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("abc");
+    try case.run(&.{ key("shift+left"), key("shift+left") });
+    // Once around it, and once away.
+    for ([_][]const u8{ "a**bc**", "abc" }) |written| {
+        try case.surround("**");
+        try expect_text(written, case.editor().bytes());
+        try expect_text("bc", case.editor().selected());
+        try expect(case.editor().cursor < case.editor().anchor);
+    }
+    try case.run(&.{ key("primary+z"), key("primary+z"), key(redo) });
+    try expect_text("a**bc**", case.editor().bytes());
+    try case.run(&.{key("shift+right")});
+    try expect_text("c", case.editor().selected());
+}
+
+test "area: going on from an earlier moment forgets what was undone after it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    var history: core.History = try .init(std.testing.allocator, .{}, store);
+    defer history.deinit(std.testing.allocator, store);
+    store.history = &history;
+    defer store.history = null;
+    try case.type_text("abc");
+    history.remember(store, 1);
+    try case.run(&.{key("left")});
+    try case.type_text("x");
+    history.remember(store, 2);
+    try case.run(&.{key("primary+z")});
+    history.remember(store, 3);
+    // Only looking at the others loses nothing, whatever text they have.
+    for ([_]u32{ 0, 1, 2 }) |index| try expect(history.show(store, index));
+    history.go_on(store);
+    try case.run(&.{key(redo)});
+    try expect_text("abxc", case.editor().bytes());
+    try case.run(&.{key("primary+z")});
+    try expect_text("abc", case.editor().bytes());
+    history.remember(store, 4);
+    // The first one has the same text, and nothing was undone then.
+    try expect(history.show(store, 0));
+    history.go_on(store);
+    try expect_equal(3, case.editor().cursor);
+    try case.run(&.{key(redo)});
+    try expect_text("abc", case.editor().bytes());
+    try case.type_text("d");
+    try case.run(&.{key("primary+z")});
+    try expect_text("abc", case.editor().bytes());
+    try case.run(&.{key("primary+z")});
+    try expect_text("abc", case.editor().bytes());
+}
+
+test "area: what another area kept is taken without what this one could undo" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var other: Case = try .init();
+    defer other.deinit();
+    // The same number of changes in both.
+    try case.type_text("abc");
+    try other.type_text("xy");
+    try other.run(&.{key("backspace")});
+    var room: [512]u8 = undefined;
+    const size = other.ui.store.read(other.area).?.snapshot(&room).?;
+    {
+        var lease = case.ui.store.lease(case.area).?;
+        defer lease.release();
+        lease.value.restore(room[0..size]);
+        lease.context.notify();
+    }
+    try expect_text("x", case.editor().bytes());
+    try case.run(&.{key("primary+z")});
+    try expect_text("x", case.editor().bytes());
 }
 
 fn press_twice(x: f32, y: f32) [5]platform.Input {
