@@ -29,7 +29,7 @@ pub fn is_likely(bytes: []const u8) bool {
 
 pub fn read_header(bytes: []const u8) Error!Header {
     if (!is_likely(bytes)) return error.NotPnm;
-    var words: Words = .{ .bytes = bytes, .at = 2 };
+    var words: Words = .{ .bytes = bytes, .at = 2, .has_lines = bytes[1] == '7' };
     const header = if (bytes[1] == '7') try read_named(&words) else header: {
         const kind = bytes[1] - '0';
         const width = try words.number();
@@ -37,7 +37,7 @@ pub fn read_header(bytes: []const u8) Error!Header {
         const has_bits = kind == 1 or kind == 4;
         const most = if (has_bits) 1 else try words.number();
         // One blank, and what looks like another one is a pixel.
-        if (kind > 3) try words.skip_blank();
+        if (kind > 3) try words.skip_last();
         break :header Header{
             .width = width,
             .height = height,
@@ -79,7 +79,7 @@ fn read_named(words: *Words) Error!Header {
             .ENDHDR => break,
         }
     }
-    try words.skip_blank();
+    try words.skip_line();
     if (count == 0) return error.Damaged;
     if (count > 4) return error.Unsupported;
     return .{
@@ -96,6 +96,12 @@ fn read_named(words: *Words) Error!Header {
 const Words = struct {
     bytes: []const u8,
     at: u64,
+    /// Only a line feed ends a line, as in PAM. In the others a carriage return does it too.
+    has_lines: bool = false,
+
+    fn is_end(words: *const Words, byte: u8) bool {
+        return byte == '\n' or (byte == '\r' and !words.has_lines);
+    }
 
     /// What comes after a # until its line ends is for people.
     fn skip(words: *Words) void {
@@ -103,7 +109,7 @@ const Words = struct {
         while (words.at < words.bytes.len) : (words.at += 1) {
             const byte = words.bytes[words.at];
             if (byte == '#') is_said = true;
-            if (byte == '\n') is_said = false;
+            if (words.is_end(byte)) is_said = false;
             if (!is_said and !std.ascii.isWhitespace(byte)) return;
         }
     }
@@ -141,10 +147,27 @@ const Words = struct {
         };
     }
 
-    fn skip_blank(words: *Words) Error!void {
-        if (words.at == words.bytes.len) return error.Damaged;
-        if (!std.ascii.isWhitespace(words.bytes[words.at])) return error.Damaged;
-        words.at += 1;
+    /// The blank between the last number and the pixels. What is said right after the number goes
+    /// before it, and then the blank is the end of that line.
+    fn skip_last(words: *Words) error{Damaged}!void {
+        const rest = words.bytes[words.at..];
+        const is_said = rest.len > 0 and rest[0] == '#';
+        for (rest) |byte| {
+            words.at += 1;
+            if (if (is_said) words.is_end(byte) else std.ascii.isWhitespace(byte)) return;
+            if (!is_said) break;
+        }
+        return error.Damaged;
+    }
+
+    /// The pixels come after the whole line, also when it has blanks at its end.
+    fn skip_line(words: *Words) error{Damaged}!void {
+        for (words.bytes[words.at..]) |byte| {
+            words.at += 1;
+            if (byte == '\n') return;
+            if (!std.ascii.isWhitespace(byte)) break;
+        }
+        return error.Damaged;
     }
 };
 
@@ -265,4 +288,24 @@ test "pnm: a row of the usual kind is what each of its pixels is" {
         header.most = 254;
         try std.testing.expect(!fill_usual(&header, &line, 0, &piece));
     }
+}
+
+test "pnm: the pixels start after the line that ends the words, whatever they look like" {
+    const start = "P7\nWIDTH 1\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\n# made\rby hand\nENDHDR";
+    const Case = struct { []const u8, []const u8 };
+    for ([_]Case{
+        .{ start ++ "\n\n# ", "\n# " },
+        .{ start ++ " \t\n\xff\x00\x00", "\xff\x00\x00" },
+        .{ start ++ "\r\n \n\r", " \n\r" },
+        // What is said right after the last number, whose line may end in either way.
+        .{ "P4\n8 1# one row\n#", "#" },
+        .{ "P4\n# dimensions\r8 1\n ", " " },
+        .{ "P4\n8 1# one row\r\n", "\n" },
+        .{ "P5 1 1 255#\n#", "#" },
+        // After a blank it is a pixel.
+        .{ "P5 3 1 255 # \n", "# \n" },
+    }) |case| try std.testing.expectEqualStrings(case[1], (try read_header(case[0])).data);
+    for ([_][]const u8{
+        start, start ++ " ", start ++ " \xff\n\xff\xff\xff", "P4\n8 1", "P4\n8 1# one row",
+    }) |bytes| try std.testing.expectError(error.Damaged, read_header(bytes));
 }

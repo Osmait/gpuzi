@@ -98,7 +98,8 @@ pub fn read(bytes: []const u8, words: *path.Words) Error!Size {
     try reader.collect_sheets();
     reader.tags.at = root.end;
     const size = try reader.open_root(root);
-    if (root.is_empty) try reader.leave();
+    // Nothing is open when all of it is hidden.
+    if (root.is_empty and reader.level_count > 0) try reader.leave();
     while (reader.level_count > 0) {
         switch (try reader.next_token(&reader.tags) orelse return error.Damaged) {
             .open => |tag| {
@@ -278,11 +279,16 @@ const Reader = struct {
         reader.view = .{ .width = inner[2], .height = inner[3] };
         const placed = place(inner, size, root.get("preserveAspectRatio") orelse "");
         const unit: Matrix = .{ .a = 1 / size.width, .d = 1 / size.height };
-        const matrix = unit.over(placed);
-        if (!matrix.is_finite()) return error.TooLarge;
         try reader.words.put_floats(&.{ size.width, size.height });
         const style: Style = try .of(root, &.{}, &reader.sheet, reader.view);
-        if (style.own.is_beyond) return error.Unsupported;
+        if (!style.own.is_shown) return size;
+        if (style.own.is_beyond()) return error.Unsupported;
+        // It turns around the middle of the drawing, and all of the others around their start.
+        const middle: Matrix = .{ .e = size.width / 2, .f = size.height / 2 };
+        const back: Matrix = .{ .e = -size.width / 2, .f = -size.height / 2 };
+        const moved = (try place_of(root, &style, unit.over(middle))).over(back);
+        const matrix = moved.over(placed);
+        if (!matrix.is_finite()) return error.TooLarge;
         try reader.enter(root, style, matrix, .{});
         return size;
     }
@@ -298,8 +304,8 @@ const Reader = struct {
         const outer = reader.top();
         const style: Style = try .of(tag, &outer.style, &reader.sheet, reader.view);
         if (!style.own.is_shown) return reader.pass(tag);
-        if (kind == .beyond or style.own.is_beyond) return error.Unsupported;
-        const matrix = try place_of(tag, outer.matrix);
+        if (kind == .beyond or style.own.is_beyond()) return error.Unsupported;
+        const matrix = try place_of(tag, &style, outer.matrix);
         switch (kind) {
             .group => {
                 try reader.enter(tag, style, matrix, .{});
@@ -457,8 +463,8 @@ const Reader = struct {
         const units = clip.get("clipPathUnits") orelse "userSpaceOnUse";
         if (!std.mem.eql(u8, units, "userSpaceOnUse")) return error.Unsupported;
         const outer: Style = try .of(clip, &.{}, &reader.sheet, reader.view);
-        if (outer.own.clip != null or outer.own.is_beyond) return error.Unsupported;
-        const placed = try place_of(clip, matrix);
+        if (outer.own.clip != null or outer.own.is_beyond()) return error.Unsupported;
+        const placed = try place_of(clip, &outer, matrix);
         if (clip.is_empty) return;
         var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = clip.end };
         while (try reader.next_token(&tags)) |token| {
@@ -475,15 +481,15 @@ const Reader = struct {
         const kind = kinds.get(tag.name) orelse return;
         var style: Style = try .of(tag, outer, &reader.sheet, reader.view);
         if (!style.own.is_shown) return;
-        if (style.own.clip != null or style.own.is_beyond) return error.Unsupported;
-        var placed = try place_of(tag, matrix);
+        if (style.own.clip != null or style.own.is_beyond()) return error.Unsupported;
+        var placed = try place_of(tag, &style, matrix);
         var shape = tag;
         if (kind == .use) {
             shape = try reader.find(tag.target() orelse return) orelse return;
-            placed = try place_of(shape, placed.over(reader.offset_of(tag)));
             style = try .of(shape, &style, &reader.sheet, reader.view);
+            placed = try place_of(shape, &style, placed.over(reader.offset_of(tag)));
             if (!style.own.is_shown) return;
-            if (style.own.clip != null or style.own.is_beyond) return error.Unsupported;
+            if (style.own.clip != null or style.own.is_beyond()) return error.Unsupported;
         }
         if (kinds.get(shape.name) != .shape) return error.Unsupported;
         if (!style.is_visible) return;
@@ -929,7 +935,8 @@ fn number(tag: Tag, name: []const u8, per_cent: f32) f32 {
     return text.length_of(tag.get(name), per_cent) orelse 0;
 }
 
-fn place_of(tag: Tag, outer: Matrix) Error!Matrix {
+fn place_of(tag: Tag, style: *const Style, outer: Matrix) Error!Matrix {
+    if (style.own.moves == .none) return outer;
     const value = tag.get("transform") orelse return outer;
     const matrix = outer.over(path.parse_transform(value) orelse return error.Damaged);
     return if (matrix.is_finite()) matrix else error.TooLarge;

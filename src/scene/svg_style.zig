@@ -21,7 +21,10 @@ pub const Paint = union(enum) {
     current,
     color: Color,
     /// The name of a gradient.
-    server: struct { name: []const u8, otherwise: ?Color },
+    server: struct { name: []const u8, otherwise: Otherwise },
+
+    /// What it is when nobody has that name.
+    pub const Otherwise = union(enum) { none, current, color: Color };
 };
 
 pub const Cap = edges.Cap;
@@ -66,8 +69,24 @@ pub const Style = struct {
         clip: ?[]const u8 = null,
         stop_color: Paint = .{ .color = black },
         stop_opacity: f32 = 1,
-        /// A filter, a mask, or another thing that is not drawn here.
-        is_beyond: bool = false,
+        /// Where the attribute `transform` says, unless a style says something else.
+        moves: enum { as_attribute, none, as_style } = .as_attribute,
+        beyond: Beyond = .{},
+
+        /// Whether it asks for something that is not drawn here.
+        pub fn is_beyond(own: *const Own) bool {
+            return own.moves == .as_style or own.beyond != Beyond{};
+        }
+    };
+
+    /// Each one by itself, because what a rule says last may take away only one of them.
+    const Beyond = packed struct(u5) {
+        filter: bool = false,
+        mask: bool = false,
+        blend: bool = false,
+        vector_effect: bool = false,
+        /// A shape that is said right there, such as `circle()`.
+        clip: bool = false,
     };
 
     pub fn color_of(style: *const Style, paint: Paint) ?Color {
@@ -75,7 +94,11 @@ pub const Style = struct {
             .none => null,
             .current => style.color,
             .color => |color| color,
-            .server => |server| server.otherwise,
+            .server => |server| switch (server.otherwise) {
+                .none => null,
+                .current => style.color,
+                .color => |color| color,
+            },
         };
     }
 
@@ -87,6 +110,8 @@ pub const Style = struct {
         var attributes: text.Attributes = .{ .bytes = tag.attributes };
         while (try attributes.next()) |attribute| {
             const property = names.get(attribute.name) orelse continue;
+            // This one is read with the place of the tag.
+            if (property == .transform) continue;
             _ = style.set(property, attribute.value, outer, view);
         }
         var said: Said = .{};
@@ -126,7 +151,6 @@ pub const Style = struct {
     ) Error!void {
         var declarations: Declarations = .{ .bytes = value };
         while (try declarations.next()) |declaration| {
-            const name = declaration.name;
             var wanted = try without_comments(declaration.value);
             var weight = rule.weight;
             if (std.mem.indexOfScalar(u8, wanted, '!')) |mark| {
@@ -136,10 +160,7 @@ pub const Style = struct {
                 wanted = try without_comments(wanted[0..mark]);
                 weight |= weight_of_important;
             }
-            // As an attribute this one is read with the place of the tag, and here it is not.
-            const moves = std.mem.eql(u8, name, "transform") and !std.mem.eql(u8, wanted, "none");
-            if (moves) style.own.is_beyond = true;
-            const property = names.get(name) orelse continue;
+            const property = names.get(declaration.name) orelse continue;
             const heaviest = rule.said.weight(property);
             if (heaviest.* > weight) continue;
             if (style.set(property, wanted, outer, view)) heaviest.* = weight;
@@ -152,7 +173,6 @@ pub const Style = struct {
         var declarations: Declarations = .{ .bytes = body };
         while (try declarations.next()) |declaration| {
             if (names.has(declaration.name)) return true;
-            if (std.mem.eql(u8, declaration.name, "transform")) return true;
         }
         return false;
     }
@@ -182,6 +202,7 @@ pub const Style = struct {
         mask,
         @"mix-blend-mode",
         @"vector-effect",
+        transform,
         marker,
         @"marker-start",
         @"marker-mid",
@@ -244,25 +265,19 @@ pub const Style = struct {
             .marker, .@"marker-start", .@"marker-mid", .@"marker-end" => {
                 style.has_markers = !is_none;
             },
-            .filter, .mask, .@"vector-effect" => if (!is_none) {
-                style.own.is_beyond = true;
-            },
-            .@"mix-blend-mode" => if (!std.mem.eql(u8, value, "normal")) {
-                style.own.is_beyond = true;
-            },
+            .filter => style.own.beyond.filter = !is_none,
+            .mask => style.own.beyond.mask = !is_none,
+            .@"vector-effect" => style.own.beyond.vector_effect = !is_none,
+            .@"mix-blend-mode" => style.own.beyond.blend = !std.mem.eql(u8, value, "normal"),
+            .transform => style.own.moves = if (is_none) .none else .as_style,
         }
         return true;
     }
 
     fn set_clip(style: *Style, value: []const u8, is_none: bool) void {
-        style.own.clip = null;
-        if (is_none) return;
-        // A shape that is said right there, such as `circle()`, is not drawn here.
-        const found = parse_url(value) orelse {
-            style.own.is_beyond = true;
-            return;
-        };
-        style.own.clip = found.name;
+        const found = if (is_none) null else parse_url(value);
+        style.own.clip = if (found) |url| url.name else null;
+        style.own.beyond.clip = !is_none and found == null;
     }
 
     fn inherit(style: *Style, property: Property, outer: *const Style) void {
@@ -286,9 +301,16 @@ pub const Style = struct {
             .@"stop-color" => style.own.stop_color = outer.own.stop_color,
             .@"stop-opacity" => style.own.stop_opacity = outer.own.stop_opacity,
             .@"paint-order" => style.stroke_is_first = outer.stroke_is_first,
-            .@"clip-path" => style.own.clip = outer.own.clip,
-            // What is not drawn here was already refused around it.
-            .filter, .mask, .@"mix-blend-mode", .@"vector-effect" => {},
+            .@"clip-path" => {
+                style.own.clip = outer.own.clip;
+                style.own.beyond.clip = outer.own.beyond.clip;
+            },
+            .filter => style.own.beyond.filter = outer.own.beyond.filter,
+            .mask => style.own.beyond.mask = outer.own.beyond.mask,
+            .@"mix-blend-mode" => style.own.beyond.blend = outer.own.beyond.blend,
+            .@"vector-effect" => style.own.beyond.vector_effect = outer.own.beyond.vector_effect,
+            // The place of the tag around, which is not known here.
+            .transform => style.own.moves = .as_style,
             .marker, .@"marker-start", .@"marker-mid", .@"marker-end" => {
                 style.has_markers = outer.has_markers;
             },
@@ -334,7 +356,12 @@ fn parse_paint(value: []const u8) ?Paint {
     if (std.mem.eql(u8, value, "none")) return .none;
     if (std.ascii.eqlIgnoreCase(value, "currentcolor")) return .current;
     if (parse_url(value)) |found| {
-        return .{ .server = .{ .name = found.name, .otherwise = parse_color(found.rest) } };
+        const is_current = std.ascii.eqlIgnoreCase(found.rest, "currentcolor");
+        const color = parse_color(found.rest);
+        return .{ .server = .{
+            .name = found.name,
+            .otherwise = if (is_current) .current else if (color) |it| .{ .color = it } else .none,
+        } };
     }
     return .{ .color = parse_color(value) orelse return null };
 }
@@ -379,8 +406,12 @@ fn parse_function(value: []const u8) ?Color {
         if (!std.math.isFinite(number)) return null;
         const whole: f32 = if (count == 3) 1 else 255;
         const has_sign = scanner.take('%');
-        if (is_hsl and count == 0) _ = scanner.word();
         parts[count] = if (has_sign) number / 100 * whole else number;
+        if (is_hsl and count == 0) {
+            if (has_sign) return null;
+            parts[0] *= degrees_in(scanner.word()) orelse return null;
+            if (!std.math.isFinite(parts[0])) return null;
+        }
         count += 1;
         scanner.skip_comma();
         if (scanner.take('/')) scanner.skip_space();
@@ -388,6 +419,15 @@ fn parse_function(value: []const u8) ?Color {
     if (count < 3 or !scanner.is_done()) return null;
     if (is_hsl) parts = from_hue(parts[0], parts[1] / 255, parts[2] / 255, parts[3]);
     return .{ byte_of(parts[0]), byte_of(parts[1]), byte_of(parts[2]), byte_of(parts[3] * 255) };
+}
+
+/// Of the units of an angle. A number alone is in degrees.
+fn degrees_in(unit: []const u8) ?f32 {
+    if (unit.len == 0 or std.ascii.eqlIgnoreCase(unit, "deg")) return 1;
+    if (std.ascii.eqlIgnoreCase(unit, "turn")) return 360;
+    if (std.ascii.eqlIgnoreCase(unit, "grad")) return 0.9;
+    if (std.ascii.eqlIgnoreCase(unit, "rad")) return 180.0 / std.math.pi;
+    return null;
 }
 
 fn byte_of(number: f32) u8 {
@@ -1054,15 +1094,15 @@ test "svg_style: what is not drawn here is told, and what is not understood is l
     const tag = "<g fill='url(#a) red' clip-path=\"url('#b')\" stroke='#12' stroke-width='10%'/>";
     const style = try test_style("", tag);
     try std.testing.expectEqualStrings("a", style.fill.server.name);
-    try std.testing.expectEqual(Color{ 255, 0, 0, 255 }, style.fill.server.otherwise.?);
+    try std.testing.expectEqual(Color{ 255, 0, 0, 255 }, style.fill.server.otherwise.color);
     try std.testing.expectEqualStrings("b", style.own.clip.?);
     try std.testing.expectEqual(.none, style.stroke);
     try std.testing.expectApproxEqAbs(3.5355, style.stroke_width, 1e-4);
-    try std.testing.expect(!style.own.is_beyond);
+    try std.testing.expect(!style.own.is_beyond());
     for ([_][]const u8{
         "<g filter='url(#a)'/>",           "<g mask='url(#a)'/>", "<g clip-path='circle(1)'/>",
         "<g style='transform:scale(2)'/>",
-    }) |other| try std.testing.expect((try test_style("", other)).own.is_beyond);
+    }) |other| try std.testing.expect((try test_style("", other)).own.is_beyond());
     try std.testing.expectError(error.Unsupported, test_style("g > g{fill:red}", "<g/>"));
     for ([_][]const u8{ "g {", "g", "/*", "@media {", "{}" }) |sheet|
         try std.testing.expectError(error.Damaged, test_style(sheet, "<g/>"));
@@ -1162,4 +1202,45 @@ test "svg_style: comments, what is important, and the states of a tag" {
     try std.testing.expectEqual(red, (try test_style(moving, tag)).fill.color);
     for ([_][]const u8{ ".a{fill:red/*}", ".a{/*}*/", "@media print{/*}" }) |sheet|
         try std.testing.expectError(error.Damaged, test_style(sheet, tag));
+}
+
+test "svg_style: a tone may be in any unit of angles, and in nothing else" {
+    const cyan: Color = .{ 0, 255, 255, 255 };
+    for ([_][]const u8{
+        "hsl(180 100% 50%)",        "hsl(180deg, 100%, 50%)",      "hsl(.5turn 100% 50%)",
+        "hsl(200grad 100% 50%)",    "hsl(3.14159265rad 100% 50%)", "hsl(-0.5TURN 100% 50%)",
+        "hsla(1.5turn,100%,50%,1)",
+    }) |value| try std.testing.expectEqual(cyan, parse_color(value).?);
+    for ([_][]const u8{
+        "hsl(180px 100% 50%)", "hsl(50% 100% 50%)", "hsl(3e38turn 100% 50%)",
+    }) |value| try std.testing.expectEqual(null, parse_color(value));
+}
+
+test "svg_style: what is said last of each effect counts, and of no other one" {
+    const Case = struct { is_beyond: bool, sheet: []const u8 = "", tag: []const u8 };
+    for ([_]Case{
+        .{ .is_beyond = false, .tag = "<g filter='url(#a)' style='filter:none'/>" },
+        .{ .is_beyond = true, .tag = "<g filter='none' style='filter:url(#a)'/>" },
+        .{ .is_beyond = false, .sheet = "g{filter:none}", .tag = "<g filter='url(#a)'/>" },
+        .{ .is_beyond = false, .sheet = "g{mask:url(#a)}", .tag = "<g style='mask:none'/>" },
+        .{
+            .is_beyond = true,
+            .sheet = "g{mask:url(#a)!important}",
+            .tag = "<g style='mask:none'/>",
+        },
+        .{ .is_beyond = false, .tag = "<g style='filter:url(#a);filter:none'/>" },
+        .{ .is_beyond = true, .tag = "<g style='filter:none;filter:url(#a)'/>" },
+        // The mask is still there.
+        .{ .is_beyond = true, .tag = "<g filter='url(#a)' mask='url(#a)' style='filter:none'/>" },
+        .{ .is_beyond = false, .tag = "<g clip-path='circle(1)' style='clip-path:url(#a)'/>" },
+        .{ .is_beyond = false, .tag = "<g style='transform:scale(2);transform:none'/>" },
+        .{ .is_beyond = false, .tag = "<g filter='url(#a)' style='filter:inherit'/>" },
+        .{
+            .is_beyond = false,
+            .tag = "<g mix-blend-mode='screen' style='mix-blend-mode:normal'/>",
+        },
+    }) |case| {
+        const style = try test_style(case.sheet, case.tag);
+        try std.testing.expectEqual(case.is_beyond, style.own.is_beyond());
+    }
 }

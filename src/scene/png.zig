@@ -410,6 +410,17 @@ fn end_chunk(room: []u8, name: *const [4]u8, size: usize) usize {
 /// What `premultiply` did, undone as well as it can be.
 fn divide(pixels: []const u8, out: []u8) void {
     var at: usize = 0;
+    while (at < pixels.len) {
+        const run = pixels[at..@min(at + opaque_run.len, pixels.len)];
+        const target = out[at..][0..run.len];
+        at += run.len;
+        // What is opaque was not changed.
+        if (is_opaque(run)) @memcpy(target, run) else divide_run(run, target);
+    }
+}
+
+fn divide_run(pixels: []const u8, out: []u8) void {
+    var at: usize = 0;
     while (at < pixels.len) : (at += 4) {
         const alpha: u32 = pixels[at + 3];
         for (pixels[at..][0..3], out[at..][0..3]) |channel, *result| {
@@ -1005,4 +1016,23 @@ test "png: what takes something from the picture is still refused" {
     var file: TestFile = .init(&.{ .{ "PLTE", colors }, .{ "IDAT", right }, .{ "IEND", "" } });
     file.size -= 1;
     try std.testing.expectError(error.Damaged, file.read());
+}
+
+test "png: what is opaque is copied, and the rest divided, in rows of any length" {
+    var prng: stdx.Prng = .init(3);
+    var pixels: [4 * 70]u8 = undefined;
+    for (0..400) |round| {
+        const is_opaque_part = round % 4;
+        for (&pixels, 0..) |*byte, index| {
+            const is_clear = index / 4 % 23 < is_opaque_part;
+            byte.* = if (index % 4 == 3 and !is_clear) 255 else @intCast(prng.below(256));
+        }
+        premultiply(&pixels);
+        const used = pixels[0 .. 4 * (1 + round % 70)];
+        var copied: [pixels.len]u8 = undefined;
+        var each: [pixels.len]u8 = undefined;
+        divide(used, copied[0..used.len]);
+        divide_run(used, each[0..used.len]);
+        try std.testing.expectEqualSlices(u8, each[0..used.len], copied[0..used.len]);
+    }
 }

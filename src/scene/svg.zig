@@ -130,6 +130,59 @@ test "svg: the color around a gradient is looked for once, however many stops as
     try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, try pixel_of(file.items));
 }
 
+test "svg: what a paint falls back to may be the color of the text" {
+    const start = "<svg width='1' height='1' color='red'><g ";
+    const end = "><path d='M0 0h1v1H0z'/></g></svg>";
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const lime = [4]u8{ 0, 255, 0, 255 };
+    const Case = struct { [4]u8, []const u8 };
+    for ([_]Case{
+        .{ red, start ++ "fill='url(#a) currentColor'" ++ end },
+        .{ lime, start ++ "color='lime' fill='url(#a) currentcolor'" ++ end },
+        .{ red, start ++ "fill='none' stroke-width='9' stroke='url(#a) currentColor'" ++ end },
+        .{ @splat(0), start ++ "fill='url(#a) none'" ++ end },
+        // The gradient is there.
+        .{ lime, start ++ "><linearGradient id='a'><stop stop-color='lime'/></linearGradient>" ++
+            "</g><g fill='url(#a) currentColor'" ++ end },
+    }) |case| try std.testing.expectEqual(case[0], try pixel_of(case[1]));
+}
+
+/// The color of each point of a drawing of four by two.
+fn pixels_of(bytes: []const u8) ![8][4]u8 {
+    var words_room: [512]u32 = undefined;
+    var words: Words = .{ .all = &words_room };
+    _ = try read(bytes, &words);
+    var room: [room_size(4)]u32 = undefined;
+    var pixels: [8][4]u8 = undefined;
+    draw(words.all[0..words.used], &room, std.mem.asBytes(&pixels), 4, 2);
+    return pixels;
+}
+
+test "svg: the first tag is moved, turned and hidden as any other one" {
+    // Firefox and resvg put each of them there.
+    const shape = "'><path d='M0 0h40v20H0z'/></svg>";
+    const start = "<svg width='40' height='20' ";
+    for ([_]struct { []const u8, *const [8]u8 }{
+        .{ start ++ "opacity='1" ++ shape, "########" },
+        .{ start ++ "transform='translate(10 0)" ++ shape, ".###.###" },
+        // Around its middle, and not around where it starts.
+        .{ start ++ "transform='rotate(90)" ++ shape, ".##..##." },
+        // In points of the drawing, and not of what it has inside.
+        .{ start ++ "viewBox='0 0 400 200' transform='translate(20 0)'>" ++
+            "<path d='M0 0h400v200H0z'/></svg>", "..##..##" },
+        .{ start ++ "display='none" ++ shape, "........" },
+        .{ start ++ "display='none' filter='url(#a)" ++ shape, "........" },
+        .{ start ++ "display='none'/>", "........" },
+        .{ start ++ "transform='translate(10 0)' style='transform:none" ++ shape, "########" },
+    }) |case| {
+        for (try pixels_of(case[0]), case[1]) |pixel, wanted| {
+            try std.testing.expectEqual(@as(u8, if (wanted == '#') 255 else 0), pixel[3]);
+        }
+    }
+    try std.testing.expectEqual(0, (try pixel_of("<svg width='1' height='1' " ++
+        "style='display:none'><path d='M0 0h1v1H0z'/></svg>"))[3]);
+}
+
 test {
     _ = draw_zig;
     _ = path;
