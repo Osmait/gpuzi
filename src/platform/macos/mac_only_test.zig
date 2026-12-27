@@ -444,6 +444,28 @@ test "mac only: a window goes away and comes back, also one that was minimized" 
     try Screen.expect_notes(&.{});
 }
 
+test "mac only: the app knows at once that it put its window away, and nothing brings it back" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    var screen: Screen = .{};
+    screen.start();
+    defer screen.stop();
+    case.surface().expect_frame();
+    // As if somebody saw it, which the system says late when it goes away.
+    case.surface().told.?.state.is_hidden = false;
+    while (case.queue.pop()) |_| {}
+    case.window.hide_window(.main);
+    try expect(case.surface().told.?.state.is_hidden);
+    try expect(case.queue.pop().?.event == .geometry);
+    try Screen.expect_notes(&.{ .front, .active, .away });
+    case.window.control(.main, .minimize);
+    case.window.control(.main, .{ .full_screen = true });
+    try Screen.expect_notes(&.{});
+    case.window.raise(.main, "");
+    try Screen.expect_notes(&.{ .front, .full, .active });
+}
+
 test "mac only: an app may start without a window" {
     var case: Case = undefined;
     try case.init(.{});

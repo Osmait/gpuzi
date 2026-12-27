@@ -38,6 +38,14 @@ const timer_of_turns = 1;
 /// Of the app to itself: the menu of the window, at the point that it brings.
 const menu_asked = message.of_app;
 const between_turns_ms = 8;
+/// Of `ShowWindow`.
+const show = struct {
+    const hidden = 0;
+    const maximized = 3;
+    const as_it_was = 5;
+    const minimized = 6;
+    const restored = 9;
+};
 /// One step of most wheels, and how far it goes in units of the app.
 const wheel_step = 120;
 const units_per_step = 48;
@@ -70,6 +78,10 @@ pub const Surface = struct {
     /// The system will say when the pointer goes out, once.
     is_tracked: bool = false,
     is_away: bool = false,
+    /// The first window, which the app may want hidden from the start, before it is on the screen.
+    is_new: bool,
+    /// How it comes to the screen, which may be asked while it is not there.
+    comes_back: i32 = show.as_it_was,
     /// Of what an input method wrote, whose letters may come in halves.
     written: keys.Letters = .{},
     /// Whether the input method writes in it. Without it the letters are only keys.
@@ -105,6 +117,7 @@ pub const Surface = struct {
             .size_min = options.size_min,
             .is_fixed = options.parent != null,
             .title_bar = options.title_bar,
+            .is_new = index == .main,
         };
         var title: [256]u16 = undefined;
         const scale_120 = scale_of(win32.GetDpiForSystem());
@@ -130,12 +143,38 @@ pub const Surface = struct {
         surface.name_size = @intCast(name.len);
         surface.let_write(false);
         if (!options.takes_input) surface.show_whole();
+        // While it was made the system put its own frame around it, and asks again only for this.
+        if (options.title_bar == .app) {
+            surface.place(.{ 0, 0, 0, 0 }, keeps_place | keeps_size | frame_changed);
+        }
         // The screen that it opened in may have another scale.
         if (surface.scale() != scale_120) surface.resize(options.size);
         if (options.display) |display| surface.move_to(display);
-        const shown = 5;
-        _ = win32.ShowWindow(surface.handle, shown);
+        if (!surface.is_new) _ = win32.ShowWindow(surface.handle, show.as_it_was);
         surface.tell_geometry();
+    }
+
+    /// When the app starts to wait. Until then it may say that it wants it hidden.
+    pub fn show_new(surface: *Surface) void {
+        if (!surface.is_new) return;
+        surface.is_new = false;
+        if (surface.is_away) return;
+        _ = win32.ShowWindow(surface.handle, surface.how_it_comes());
+        surface.tell_geometry();
+    }
+
+    /// Once for what was asked while it was away.
+    fn how_it_comes(surface: *Surface) i32 {
+        defer surface.comes_back = show.as_it_was;
+        if (surface.comes_back != show.as_it_was) return surface.comes_back;
+        return if (win32.IsIconic(surface.handle) != 0) show.restored else show.as_it_was;
+    }
+
+    /// Not one that the app hid, or that is minimized, nor a dialog whose first window is: the
+    /// system hides both.
+    pub fn is_seen(surface: *const Surface) bool {
+        if (surface.is_away or win32.IsIconic(surface.handle) != 0) return false;
+        return surface.is_new or win32.IsWindowVisible(surface.handle) != 0;
     }
 
     /// A window that no press reaches is not seen until somebody says how solid it is.
@@ -203,7 +242,7 @@ pub const Surface = struct {
                 .is_full_screen = surface.is_full_screen,
                 .has_title_bar = !is_own,
                 .has_own_edges = is_own and !is_held,
-                .is_hidden = win32.IsIconic(surface.handle) != 0 or surface.is_away,
+                .is_hidden = !surface.is_seen(),
                 .display = surface.owner.display_of(surface.handle),
             },
         };
@@ -274,19 +313,17 @@ pub const Surface = struct {
         surface.place(.{ x, @max(y, screen.top), 0, 0 }, keeps_size);
     }
 
-    pub fn show(surface: *Surface) void {
+    pub fn come_back(surface: *Surface) void {
         surface.is_away = false;
-        const restore = 9;
-        const shown = 5;
-        const how: i32 = if (win32.IsIconic(surface.handle) != 0) restore else shown;
-        _ = win32.ShowWindow(surface.handle, how);
+        surface.is_new = false;
+        _ = win32.ShowWindow(surface.handle, surface.how_it_comes());
         _ = win32.SetForegroundWindow(surface.handle);
         surface.tell_geometry();
     }
 
     pub fn hide(surface: *Surface) void {
         surface.is_away = true;
-        _ = win32.ShowWindow(surface.handle, 0);
+        _ = win32.ShowWindow(surface.handle, show.hidden);
         surface.tell_geometry();
     }
 
@@ -310,9 +347,9 @@ pub const Surface = struct {
             },
             .icon => |icon| surface.show_icon(icon),
             .display => |display| surface.move_to(display),
-            .minimize => _ = win32.ShowWindow(window, 6),
+            .minimize => surface.show_as(show.minimized),
             .maximize => |yes| if (!surface.is_fixed) {
-                _ = win32.ShowWindow(window, if (yes) 3 else 9);
+                surface.show_as(if (yes) show.maximized else show.restored);
             },
             .full_screen => |yes| surface.take_screen(yes),
             .close => surface.push(.close_requested),
@@ -340,6 +377,16 @@ pub const Surface = struct {
             .layer, .backdrop, .take_drop, .edited, .system_buttons => {},
             .show_symbols, .tab, .hide => {},
         }
+    }
+
+    /// Any of these would put one that is hidden back on the screen, so it waits until it is asked
+    /// to come back.
+    fn show_as(surface: *Surface, how: i32) void {
+        if (surface.is_new or surface.is_away) {
+            // Who raises it wants to see it.
+            if (surface.is_away and how == show.minimized) return;
+            surface.comes_back = how;
+        } else _ = win32.ShowWindow(surface.handle, how);
     }
 
     /// The system goes on by itself, as if the person pressed there.
@@ -398,7 +445,15 @@ pub const Surface = struct {
             return surface.place(box, frame_changed);
         }
         surface.is_full_screen = false;
-        _ = win32.SetWindowLongPtrW(surface.handle, long_style, surface.style_before);
+        // Whether it is on the screen is of now, and not of before.
+        const visible: isize = win32.style.visible;
+        const is_visible = surface.long(long_style) & visible;
+        const style = surface.style_before & ~visible | is_visible;
+        _ = win32.SetWindowLongPtrW(surface.handle, long_style, style);
+        if (surface.is_new or surface.is_away) {
+            if (surface.before.show == show.maximized) surface.comes_back = show.maximized;
+            surface.before.show = show.hidden;
+        }
         _ = win32.SetWindowPlacement(surface.handle, &surface.before);
         surface.place(.{ 0, 0, 0, 0 }, keeps_place | keeps_size | frame_changed);
     }

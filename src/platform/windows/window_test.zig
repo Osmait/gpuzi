@@ -389,3 +389,96 @@ test "windows window: nobody pulls from the edges of one with a fixed size, or t
     other.control(.{ .maximize = false });
     try expect(other.geometry().state.has_own_edges);
 }
+
+test "windows window: one with a title bar of the app has no frame of the system from the start" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    for ([_]bool{ false, true }, 1..) |is_dialog, index| {
+        const which: stdx.WindowIndex = .of(index);
+        try fixture.window.open(which, .{
+            .title = "its own bar",
+            .app_id = "gpuzi.test",
+            .size = .{ .width = 300, .height = 200 },
+            .title_bar = .app,
+            .dialog = is_dialog,
+        });
+        const handle = fixture.window.surfaces[index].?.handle;
+        var whole: win32.Rect = .{};
+        var inside: win32.Rect = .{};
+        try expect(win32.GetWindowRect(handle, &whole) != 0);
+        try expect(win32.GetClientRect(handle, &inside) != 0);
+        try expect_equal(whole.right - whole.left, inside.right);
+        try expect_equal(whole.bottom - whole.top, inside.bottom);
+    }
+}
+
+test "windows window: one that is hidden stays so until it is raised, whatever is asked of it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    const asked = [_]stdx.WindowCommand{
+        .{ .maximize = true }, .{ .maximize = false }, .minimize,
+    };
+    for (asked) |command| {
+        window.hide_window(.main);
+        window.control(.main, command);
+        try expect_equal(0, win32.IsWindowVisible(fixture.handle()));
+        window.raise(.main, "");
+        try expect(window.takes_frames(.main));
+    }
+    window.control(.main, .{ .full_screen = true });
+    window.hide_window(.main);
+    window.control(.main, .{ .full_screen = false });
+    try expect_equal(0, win32.IsWindowVisible(fixture.handle()));
+    window.hide_window(.main);
+    window.control(.main, .{ .maximize = true });
+    window.raise(.main, "");
+    try expect(window.geometry().state.is_maximized);
+}
+
+test "windows window: a dialog takes no frames while its app is minimized" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const dialog: stdx.WindowIndex = .of(1);
+    try fixture.window.open(dialog, .{
+        .title = "a dialog",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 200, .height = 100 },
+        .dialog = true,
+    });
+    const of_system = 0x0112;
+    const minimize = 0xf020;
+    const restore = 0xf120;
+    _ = fixture.say(of_system, minimize, 0);
+    try expect(!fixture.window.takes_frames(.main));
+    try expect(!fixture.window.takes_frames(dialog));
+    try expect(fixture.window.geometry_of(dialog).state.is_hidden);
+    _ = fixture.say(of_system, restore, 0);
+    try expect(fixture.window.takes_frames(dialog));
+    try expect(!fixture.window.geometry_of(dialog).state.is_hidden);
+}
+
+test "windows window: the first one waits for what the app wants, which may be to start hidden" {
+    for ([_]bool{ false, true }) |is_hidden| {
+        var queue: EventQueue = try .init(std.testing.allocator, 64);
+        defer queue.deinit(std.testing.allocator);
+        var window: WinWindow = undefined;
+        try window.init(&queue, .{
+            .title = "of the tray",
+            .app_id = "gpuzi.test",
+            .size = .{ .width = 400, .height = 300 },
+        });
+        defer window.deinit();
+        const handle = window.surfaces[0].?.handle;
+        try expect_equal(0, win32.IsWindowVisible(handle));
+        try expect(!window.geometry().state.is_hidden);
+        if (is_hidden) window.hide_window(.main);
+        try window.wait(.{ .timeout_ms = 0 });
+        try expect_equal(is_hidden, win32.IsWindowVisible(handle) == 0);
+        window.raise(.main, "");
+        try expect(win32.IsWindowVisible(handle) != 0);
+    }
+}

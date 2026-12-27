@@ -231,6 +231,7 @@ pub const WinWindow = struct {
     /// Returns once something arrives from anywhere, or when the patience ends.
     pub fn wait(window: *WinWindow, patience: Patience) !void {
         assert(!window.is_waiting);
+        if (window.surfaces[0]) |*surface| surface.show_new();
         window.around.deliver(now_ns(), window.queue);
         var list: PollList = .{};
         for (window.surfaces) |slot| if (slot) |surface| {
@@ -313,7 +314,7 @@ pub const WinWindow = struct {
     /// a window without a size.
     pub fn takes_frames(window: *const WinWindow, which: WindowIndex) bool {
         const surface = &(window.surfaces[which.index()] orelse return false);
-        return !surface.is_away and win32.IsIconic(surface.handle) == 0;
+        return surface.is_seen();
     }
 
     /// The system does not say when the screen takes a frame, so it is counted.
@@ -372,7 +373,7 @@ pub const WinWindow = struct {
 
     /// The word is of Wayland. Windows asks for none.
     pub fn raise(window: *WinWindow, which: WindowIndex, _: [:0]const u8) void {
-        if (window.surfaces[which.index()]) |*surface| surface.show();
+        if (window.surfaces[which.index()]) |*surface| surface.come_back();
     }
 
     /// Off the screen until `raise`.

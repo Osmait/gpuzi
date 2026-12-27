@@ -141,6 +141,7 @@ pub const style = struct {
     /// The same without an edge to pull from, nor the buttons that change its size.
     pub const fixed: u32 = 0x00c80000;
     pub const popup: u32 = 0x80000000;
+    pub const visible: u32 = 0x10000000;
     pub const no_input_extra: u32 = 0x00000020 | 0x00080000;
 };
 
@@ -176,6 +177,7 @@ pub extern "user32" fn SetLayeredWindowAttributes(Window, u32, u8, u32) callconv
 pub extern "user32" fn ShutdownBlockReasonCreate(Window, Text) callconv(.winapi) i32;
 pub extern "user32" fn ShutdownBlockReasonDestroy(Window) callconv(.winapi) i32;
 pub extern "user32" fn IsIconic(Window) callconv(.winapi) i32;
+pub extern "user32" fn IsWindowVisible(Window) callconv(.winapi) i32;
 pub extern "user32" fn IsZoomed(Window) callconv(.winapi) i32;
 pub extern "user32" fn SetForegroundWindow(Window) callconv(.winapi) i32;
 pub extern "user32" fn SetWindowTextW(Window, Text) callconv(.winapi) i32;

@@ -89,6 +89,8 @@ pub const Surface = struct {
     is_shown: bool = false,
     /// The app took it off the screen, and has not brought it back.
     is_away: bool = false,
+    /// The app asked for it meanwhile, so it takes all of the screen when it comes back.
+    comes_whole: bool = false,
     /// A frame was sent and the screen has not asked for the next one.
     expects_frame: bool = false,
     /// How many buttons of the mouse are down.
@@ -232,7 +234,9 @@ pub const Surface = struct {
             // The system says it of every window that has only one size.
             .is_maximized = is_zoomed and !is_full_screen and style & style_resizable != 0,
             .has_title_bar = surface.title_bar == .desktop,
-            .is_hidden = send(usize, surface.object, "occlusionState", .{}) & state_seen == 0,
+            // What the app did, the system says later.
+            .is_hidden = surface.is_away or
+                send(usize, surface.object, "occlusionState", .{}) & state_seen == 0,
             .display = MacSurroundings.index_of(surface.object),
             .system_buttons = surface.system_buttons(),
         });
@@ -302,6 +306,9 @@ pub const Surface = struct {
             send(void, surface.object, "deminiaturize:", .{nobody});
         }
         send(void, surface.object, "makeKeyAndOrderFront:", .{nobody});
+        if (surface.comes_whole) send(void, surface.object, "toggleFullScreen:", .{nobody});
+        surface.comes_whole = false;
+        _ = surface.tell_geometry();
     }
 
     /// Off the screen and out of the Dock, and still open. Before its first frame, that one does
@@ -310,6 +317,7 @@ pub const Surface = struct {
         if (surface.is_away) return;
         surface.is_shown = true;
         surface.is_away = true;
+        defer _ = surface.tell_geometry();
         const nobody: Id = null;
         if (send(usize, surface.object, "styleMask", .{}) & style_full_screen != 0) {
             // Otherwise its space would stay, black and empty. `left_full_screen` does the rest.
@@ -340,11 +348,14 @@ pub const Surface = struct {
                 if (!icon.is_right()) return stdx.log.warn("an icon of a wrong size", .{});
                 surface.show_icon(icon);
             },
-            .minimize => send(void, object, "miniaturize:", .{nobody}),
+            // It would come to the Dock.
+            .minimize => if (!surface.is_away) send(void, object, "miniaturize:", .{nobody}),
             .maximize => |is_on| if (is_on != state.is_maximized) {
                 send(void, object, "zoom:", .{nobody});
             },
-            .full_screen => |is_on| if (is_on != state.is_full_screen) {
+            .full_screen => |is_on| if (surface.is_away) {
+                surface.comes_whole = is_on;
+            } else if (is_on != state.is_full_screen) {
                 send(void, object, "toggleFullScreen:", .{nobody});
             },
             .move => {
