@@ -116,12 +116,12 @@ pub const Atlas = struct {
         assert(options.side % tile_side == 0);
         assert(options.entries_max > 0);
         assert(options.entries_max <= entries_max);
-        const rows = try allocator.alloc(Row, options.side / tile_side);
-        errdefer allocator.free(rows);
-        const slots = try allocator.alloc(Slot, options.entries_max);
-        errdefer allocator.free(slots);
+        const rows = try stdx.reserve(allocator, Row, options.side / tile_side);
+        errdefer stdx.release(allocator, rows);
+        const slots = try stdx.reserve(allocator, Slot, options.entries_max);
+        errdefer stdx.release(allocator, slots);
         const bucket_count = std.math.ceilPowerOfTwoAssert(u32, options.entries_max * 2);
-        const buckets = try allocator.alloc(u32, bucket_count);
+        const buckets = try stdx.reserve(allocator, u32, bucket_count);
         var atlas: Atlas = .{
             .side = options.side,
             .rows = rows,
@@ -133,9 +133,9 @@ pub const Atlas = struct {
     }
 
     pub fn deinit(atlas: *Atlas, allocator: std.mem.Allocator) void {
-        allocator.free(atlas.buckets);
-        allocator.free(atlas.slots);
-        allocator.free(atlas.rows);
+        stdx.release(allocator, atlas.buckets);
+        stdx.release(allocator, atlas.slots);
+        stdx.release(allocator, atlas.rows);
         atlas.* = undefined;
     }
 

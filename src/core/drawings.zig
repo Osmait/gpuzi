@@ -56,15 +56,15 @@ pub const Drawings = struct {
         words_count: u32,
     ) std.mem.Allocator.Error!Drawings {
         assert(entries_count > 0 and entries_count < none / 2);
-        const words = try allocator.alloc(u32, 2 * words_count);
-        errdefer allocator.free(words);
-        const entries = try allocator.alloc(Entry, 2 * entries_count);
+        const words = try stdx.reserve(allocator, u32, 2 * words_count);
+        errdefer stdx.release(allocator, words);
+        const entries = try stdx.reserve(allocator, Entry, 2 * entries_count);
         return .{ .words = words, .entries = entries };
     }
 
     pub fn deinit(drawings: *Drawings, allocator: std.mem.Allocator) void {
-        allocator.free(drawings.entries);
-        allocator.free(drawings.words);
+        stdx.release(allocator, drawings.entries);
+        stdx.release(allocator, drawings.words);
         drawings.* = undefined;
     }
 

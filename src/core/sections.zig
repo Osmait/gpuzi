@@ -94,8 +94,8 @@ pub const SectionStore = struct {
     /// Each section has some glyph, so as many as there are blocks are always enough.
     pub fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!SectionStore {
         assert(count > 0 and count < none);
-        var store: SectionStore = .{ .items = try allocator.alloc(Section, count) };
-        errdefer allocator.free(store.items);
+        var store: SectionStore = .{ .items = try stdx.reserve(allocator, Section, count) };
+        errdefer stdx.release(allocator, store.items);
         try store.stop_each(allocator, stop_distance_default);
         return store;
     }
@@ -109,16 +109,16 @@ pub const SectionStore = struct {
         assert(distance > 0);
         assert(store.free.used == 0);
         const glyphs = store.items.len * text.glyphs_per_block;
-        const stops = try allocator.alloc(Stop, glyphs / distance);
-        allocator.free(store.stops);
+        const stops = try stdx.reserve(allocator, Stop, glyphs / distance);
+        stdx.release(allocator, store.stops);
         store.stops = stops;
         store.stops_free = .{};
         store.stop_distance = distance;
     }
 
     pub fn deinit(store: *SectionStore, allocator: std.mem.Allocator) void {
-        allocator.free(store.stops);
-        allocator.free(store.items);
+        stdx.release(allocator, store.stops);
+        stdx.release(allocator, store.items);
         store.* = undefined;
     }
 

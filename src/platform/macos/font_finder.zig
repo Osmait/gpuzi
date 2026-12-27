@@ -7,16 +7,17 @@
 const std = @import("std");
 const cf = @import("core_foundation.zig");
 const files = @import("../font_files.zig");
+const lists = @import("../font_lists.zig");
 const Candidate = files.Candidate;
 const Family = files.Family;
-const FontLists = @import("../font_lists.zig").FontLists;
+const FontLists = lists.FontLists;
 const FoundFile = files.FoundFile;
 const Names = files.Names;
 
 /// The font itself and those that the system would use for what it lacks, which are some sixty.
 const list_length_max = 256;
 const path_size_max = 1_024;
-const name_size_max = @import("../font_lists.zig").name_size_max;
+const name_size_max = lists.name_size_max;
 
 extern const kCTFontFamilyNameAttribute: cf.Ref;
 extern const kCTFontTraitsAttribute: cf.Ref;
@@ -73,27 +74,24 @@ fn let_go(font: *Font) void {
 pub const FontFinder = struct {
     inner: Lists,
 
-    pub const Options = struct {
-        families: []const Family,
-        /// How many files may be open. The same as the fonts that the app may open.
-        files_max: u32,
-    };
+    pub const Options = lists.Options;
 
-    pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
+    pub fn init(allocator: std.mem.Allocator, options: Options) lists.Error!FontFinder {
+        return lists.init_filled(FontFinder, allocator, options);
+    }
 
-    pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
-        return .{ .inner = try .init_filled(
-            allocator,
-            options.families,
-            options.files_max,
-            list_length_max,
-            CoreText{},
-        ) };
+    /// With room for what `fill` finds.
+    pub fn prepare(allocator: std.mem.Allocator, options: Options) lists.Error!FontFinder {
+        return .{ .inner = try .prepare(allocator, options, list_length_max) };
+    }
+
+    /// Asks the system, once. It reserves nothing, so another thread may do it.
+    pub fn fill(finder: *FontFinder, families: []const Family) lists.Error!void {
+        try finder.inner.fill(families, CoreText{});
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
         finder.inner.deinit(allocator);
-        finder.* = undefined;
     }
 
     /// The first font of the family that has the character, after `previous` if there is one.

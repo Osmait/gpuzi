@@ -431,26 +431,26 @@ pub const Builder = struct {
 
     pub fn init(allocator: std.mem.Allocator, room: Room) std.mem.Allocator.Error!Builder {
         assert(room.elements > 0);
-        const described = try allocator.alloc(Described, room.elements);
-        errdefer allocator.free(described);
-        const bytes = try allocator.alloc(u8, room.text_size);
-        errdefer allocator.free(bytes);
-        const keys = try allocator.alloc(Keys, room.keys);
-        errdefer allocator.free(keys);
-        const marks = try allocator.alloc(Text.Marks, room.keys);
-        errdefer allocator.free(marks);
-        const parts = try allocator.alloc(Text.Part, room.text_parts);
-        errdefer allocator.free(parts);
-        const scrolling = try allocator.alloc(Scroll, room.scrolls);
-        errdefer allocator.free(scrolling);
-        const paints = try allocator.alloc(Paint, room.paints);
-        errdefer allocator.free(paints);
-        const said = try allocator.alloc(Said, room.said);
-        errdefer allocator.free(said);
-        const drawings = try allocator.alloc(DrawingEntry, room.drawings);
-        errdefer allocator.free(drawings);
-        const words = try allocator.alloc(u32, room.drawing_words);
-        errdefer allocator.free(words);
+        const described = try stdx.reserve(allocator, Described, room.elements);
+        errdefer stdx.release(allocator, described);
+        const bytes = try stdx.reserve(allocator, u8, room.text_size);
+        errdefer stdx.release(allocator, bytes);
+        const keys = try stdx.reserve(allocator, Keys, room.keys);
+        errdefer stdx.release(allocator, keys);
+        const marks = try stdx.reserve(allocator, Text.Marks, room.keys);
+        errdefer stdx.release(allocator, marks);
+        const parts = try stdx.reserve(allocator, Text.Part, room.text_parts);
+        errdefer stdx.release(allocator, parts);
+        const scrolling = try stdx.reserve(allocator, Scroll, room.scrolls);
+        errdefer stdx.release(allocator, scrolling);
+        const paints = try stdx.reserve(allocator, Paint, room.paints);
+        errdefer stdx.release(allocator, paints);
+        const said = try stdx.reserve(allocator, Said, room.said);
+        errdefer stdx.release(allocator, said);
+        const drawings = try stdx.reserve(allocator, DrawingEntry, room.drawings);
+        errdefer stdx.release(allocator, drawings);
+        const words = try stdx.reserve(allocator, u32, room.drawing_words);
+        errdefer stdx.release(allocator, words);
         return .{
             .described = described,
             .bytes = bytes,
@@ -462,22 +462,22 @@ pub const Builder = struct {
             .said = said,
             .drawings = drawings,
             .words = words,
-            .grids = try allocator.alloc(layout.Grid, room.grids),
+            .grids = try stdx.reserve(allocator, layout.Grid, room.grids),
         };
     }
 
     pub fn deinit(builder: *Builder, allocator: std.mem.Allocator) void {
-        allocator.free(builder.described);
-        allocator.free(builder.bytes);
-        allocator.free(builder.keys);
-        allocator.free(builder.marks);
-        allocator.free(builder.parts);
-        allocator.free(builder.scrolling);
-        allocator.free(builder.paints);
-        allocator.free(builder.grids);
-        allocator.free(builder.said);
-        allocator.free(builder.drawings);
-        allocator.free(builder.words);
+        stdx.release(allocator, builder.described);
+        stdx.release(allocator, builder.bytes);
+        stdx.release(allocator, builder.keys);
+        stdx.release(allocator, builder.marks);
+        stdx.release(allocator, builder.parts);
+        stdx.release(allocator, builder.scrolling);
+        stdx.release(allocator, builder.paints);
+        stdx.release(allocator, builder.grids);
+        stdx.release(allocator, builder.said);
+        stdx.release(allocator, builder.drawings);
+        stdx.release(allocator, builder.words);
         builder.* = undefined;
     }
 

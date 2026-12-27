@@ -1748,6 +1748,40 @@
             .elsewhere = "The history of the inspector, which goes around its room and moves nothing",
             .general = .{ .none = "a copy costs too little for each byte to be seen in what a key costs" },
         },
+        .{
+            .what = "In a safe build an app took the memory of its limits, because Zig wrote in all that was reserved",
+            .class = .speed,
+            .checks = .{
+                "test.stdx.reserve: nothing is written in what is reserved, nor in what is released",
+                "tidy.marked_reserve",
+            },
+            .elsewhere = "All that gpuzi reserves, and RexBots, whose own lists were the other half",
+            .general = .{ .check = "tidy.marked_reserve" },
+        },
+        .{
+            .what = "The main thread woke up each millisecond while the GPU drew, also when no frame waited for it",
+            .class = .speed,
+            .checks = .{"test.runtime.loop: a frame that is still drawn wakes up often only who waits for it"},
+            .elsewhere = "The three systems, which share the loop",
+            .general = .{ .none = "nothing that is seen changes, and only the comparison with GPUI counted who wakes up" },
+        },
+        .{
+            .what = "On a Mac, after one late frame all the next ones waited for their image, and were seen a refresh later",
+            .class = .speed,
+            .checks = .{
+                "test.gpu.image queue: after a late frame one refresh passes, and nobody waits any more",
+                "test.gpu.image queue: a screen that always makes them wait loses almost no refresh",
+            },
+            .elsewhere = "Vulkan, where the compositor says when it takes each frame and at most two wait",
+            .general = .{ .none = "it takes the queue of a real screen, and no frame is lost" },
+        },
+        .{
+            .what = "A font that the app brings was said to be missing when the computer did not have it",
+            .class = .logic,
+            .checks = .{"test.platform.font files: a family is replaced when what is used has another name"},
+            .elsewhere = "The three finders of fonts, which share the lists",
+            .general = .{ .none = "it was one line in the log, and what was drawn was right" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

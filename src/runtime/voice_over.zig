@@ -287,16 +287,16 @@ const Objects = struct {
 
     fn init(allocator: std.mem.Allocator, room: Room) error{OutOfMemory}!Objects {
         assert(room.windows <= windows_max);
-        const table = try allocator.alloc(Object, room.windows * room.nodes);
-        errdefer allocator.free(table);
-        const used = try allocator.alloc(u32, table.len);
+        const table = try stdx.reserve(allocator, Object, room.windows * room.nodes);
+        errdefer stdx.release(allocator, table);
+        const used = try stdx.reserve(allocator, u32, table.len);
         return .{ .room = room, .table = table, .used = used };
     }
 
     fn deinit(objects: *Objects, allocator: std.mem.Allocator) void {
         for (0..objects.room.windows) |window| objects.sweep(.of(window), null);
-        allocator.free(objects.used);
-        allocator.free(objects.table);
+        stdx.release(allocator, objects.used);
+        stdx.release(allocator, objects.table);
         objects.* = undefined;
     }
 

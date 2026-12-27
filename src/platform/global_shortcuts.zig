@@ -32,14 +32,14 @@ pub const ShortcutBooks = struct {
 
     pub fn init(allocator: std.mem.Allocator, count_max: u8) error{OutOfMemory}!ShortcutBooks {
         assert(count_max <= GlobalShortcut.count_max);
-        const all = try allocator.alloc(GlobalShortcut, count_max);
-        errdefer allocator.free(all);
-        return .{ .all = all, .kept = try allocator.alloc(Kept, count_max) };
+        const all = try stdx.reserve(allocator, GlobalShortcut, count_max);
+        errdefer stdx.release(allocator, all);
+        return .{ .all = all, .kept = try stdx.reserve(allocator, Kept, count_max) };
     }
 
     pub fn deinit(books: *ShortcutBooks, allocator: std.mem.Allocator) void {
-        allocator.free(books.kept);
-        allocator.free(books.all);
+        stdx.release(allocator, books.kept);
+        stdx.release(allocator, books.all);
         books.* = undefined;
     }
 

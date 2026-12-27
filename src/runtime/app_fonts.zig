@@ -6,6 +6,7 @@ const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
+const FontSearch = @import("font_search.zig").FontSearch;
 const assert = stdx.assert;
 
 pub const Family = struct {
@@ -53,7 +54,7 @@ fn read_png(file: []const u8, room: []u8, pixels: []u8) bool {
 
 pub const AppFonts = struct {
     composer: text.Composer,
-    finder: ?platform.FontFinder,
+    search: ?FontSearch,
     families: []Own,
 
     /// What came with the app for each family.
@@ -66,33 +67,24 @@ pub const AppFonts = struct {
     /// Marks the number of a font that came with the app. The rest is its family.
     const own_first = 0xffff_0000;
 
-    pub const Error = text.Composer.Error || platform.FontFinder.Error;
+    pub const Error = text.Composer.Error || FontSearch.Error;
 
     /// Takes some 10 ms, most of them in Fontconfig. In place, because its parts keep pointers.
     pub fn init(fonts: *AppFonts, allocator: std.mem.Allocator, options: Options) Error!void {
         const count = options.families.len;
         assert(count > 0);
         assert(count < std.math.maxInt(u8));
-        fonts.families = try allocator.alloc(Own, count);
-        errdefer allocator.free(fonts.families);
+        fonts.families = try stdx.reserve(allocator, Own, count);
+        errdefer stdx.release(allocator, fonts.families);
         var all_have_bytes = true;
         for (options.families, fonts.families) |family, *own| {
             assert(family.features.len <= text.font_features_max);
             own.* = .{ .bytes = family.bytes, .features = family.features };
             all_have_bytes = all_have_bytes and family.bytes != null;
         }
-        fonts.finder = null;
-        if (options.source == null) {
-            fonts.finder = init_finder(allocator, options) catch |failure| switch (failure) {
-                error.OutOfMemory => return failure,
-                // Then the app has only its own fonts, which is enough if it brought them all.
-                error.FontsUnavailable, error.NoFonts => if (all_have_bytes)
-                    null
-                else
-                    return failure,
-            };
-        }
-        errdefer if (fonts.finder) |*finder| finder.deinit(allocator);
+        fonts.search = null;
+        if (options.source == null) try fonts.start_search(allocator, options, all_have_bytes);
+        errdefer if (fonts.search) |*search| search.deinit(allocator);
         const source = options.source orelse text.FontSource{
             .context = fonts,
             .find = &find,
@@ -106,33 +98,43 @@ pub const AppFonts = struct {
         fonts.composer.fonts.png = png_reader;
     }
 
-    fn init_finder(
+    /// Without fonts in the computer the app has only its own ones, which is enough if it brought
+    /// them all. Then nobody waits for the others either.
+    fn start_search(
+        fonts: *AppFonts,
         allocator: std.mem.Allocator,
         options: Options,
-    ) platform.FontFinder.Error!platform.FontFinder {
+        all_have_bytes: bool,
+    ) FontSearch.Error!void {
         const count = options.families.len;
-        const families = try allocator.alloc(platform.FontFamily, count + 1);
-        defer allocator.free(families);
+        const families = try stdx.reserve(allocator, platform.FontFamily, count + 1);
+        defer stdx.release(allocator, families);
         for (options.families, families[0..count]) |family, *wanted| {
             wanted.* = .{
                 .name = family.name,
                 .weight = family.weight,
                 .is_italic = family.is_italic,
                 .fallbacks = family.fallbacks,
+                .is_brought = family.bytes != null,
             };
         }
         families[count] = .{ .name = "emoji" };
-        return .init(allocator, .{
+        fonts.search = @as(FontSearch, undefined);
+        const search = &fonts.search.?;
+        errdefer fonts.search = null;
+        try search.init(allocator, .{
             .families = families,
             .files_max = options.limits.fonts.fonts,
         });
+        errdefer search.deinit(allocator);
+        if (all_have_bytes) search.start() else try search.run();
     }
 
     pub fn deinit(fonts: *AppFonts, allocator: std.mem.Allocator) void {
         fonts.composer.deinit(allocator);
         // After the fonts, which read the files.
-        if (fonts.finder) |*finder| finder.deinit(allocator);
-        allocator.free(fonts.families);
+        if (fonts.search) |*search| search.deinit(allocator);
+        stdx.release(allocator, fonts.families);
         fonts.* = undefined;
     }
 
@@ -168,11 +170,12 @@ pub const AppFonts = struct {
     // The fonts of the computer. For an emoji, first the ones made for that.
 
     fn find(context: *anyopaque, wanted: text.FontSource.Wanted, previous: ?u32) ?u32 {
-        const fonts: *const AppFonts = @ptrCast(@alignCast(context));
+        const fonts: *AppFonts = @ptrCast(@alignCast(context));
         const own = fonts.families[wanted.family];
         // Once it is open, the composer looks in it before it asks here.
         if (own.bytes != null and !own.is_open) return own_first | @as(u32, wanted.family);
-        const finder = if (fonts.finder) |*some| some else return null;
+        const search = if (fonts.search) |*some| some else return null;
+        const finder = search.wait() orelse return null;
         const emoji: u32 = @intCast(fonts.families.len);
         const is_after_own = previous != null and previous.? >= own_first;
         var last = if (previous == null or is_after_own) null else unpack(previous.?);
@@ -196,7 +199,7 @@ pub const AppFonts = struct {
             own.is_open = true;
             return .{ .bytes = own.bytes.? };
         }
-        const file = fonts.finder.?.open(unpack(number)) orelse return null;
+        const file = fonts.search.?.wait().?.open(unpack(number)) orelse return null;
         return .{ .bytes = file.bytes, .index = file.index };
     }
 

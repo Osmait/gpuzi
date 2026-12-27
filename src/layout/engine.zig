@@ -145,20 +145,20 @@ pub const Engine = struct {
     ) std.mem.Allocator.Error!Engine {
         assert(nodes_max > 0);
         assert(nodes_max < none);
-        const rects = try allocator.alloc(Rect, nodes_max);
-        errdefer allocator.free(rects);
-        const changed = try allocator.alloc(u32, nodes_max);
-        errdefer allocator.free(changed);
-        const nodes = try allocator.alloc(Node, nodes_max);
-        errdefer allocator.free(nodes);
-        const items = try allocator.alloc(flex.Item, nodes_max);
-        errdefer allocator.free(items);
-        const lanes = try allocator.alloc(grid_zig.Lane, grid_zig.rows_max);
-        errdefer allocator.free(lanes);
-        const occupied = try allocator.alloc(u16, grid_zig.rows_max);
-        errdefer allocator.free(occupied);
+        const rects = try stdx.reserve(allocator, Rect, nodes_max);
+        errdefer stdx.release(allocator, rects);
+        const changed = try stdx.reserve(allocator, u32, nodes_max);
+        errdefer stdx.release(allocator, changed);
+        const nodes = try stdx.reserve(allocator, Node, nodes_max);
+        errdefer stdx.release(allocator, nodes);
+        const items = try stdx.reserve(allocator, flex.Item, nodes_max);
+        errdefer stdx.release(allocator, items);
+        const lanes = try stdx.reserve(allocator, grid_zig.Lane, grid_zig.rows_max);
+        errdefer stdx.release(allocator, lanes);
+        const occupied = try stdx.reserve(allocator, u16, grid_zig.rows_max);
+        errdefer stdx.release(allocator, occupied);
         const count: usize = nodes_max;
-        const memory = try allocator.alloc(u32, count * queues_count);
+        const memory = try stdx.reserve(allocator, u32, count * queues_count);
         return .{
             .rects = rects,
             .changed = changed,
@@ -176,13 +176,13 @@ pub const Engine = struct {
     }
 
     pub fn deinit(engine: *Engine, allocator: std.mem.Allocator) void {
-        allocator.free(engine.rects);
-        allocator.free(engine.changed);
-        allocator.free(engine.nodes);
-        allocator.free(engine.items);
-        allocator.free(engine.lanes);
-        allocator.free(engine.occupied);
-        allocator.free(engine.queue_memory);
+        stdx.release(allocator, engine.rects);
+        stdx.release(allocator, engine.changed);
+        stdx.release(allocator, engine.nodes);
+        stdx.release(allocator, engine.items);
+        stdx.release(allocator, engine.lanes);
+        stdx.release(allocator, engine.occupied);
+        stdx.release(allocator, engine.queue_memory);
         engine.* = undefined;
     }
 

@@ -952,8 +952,8 @@ const TestFile = struct {
     fn read(file: *const TestFile) ![2][4]u8 {
         const allocator = std.testing.allocator;
         const bytes = file.bytes[0..file.size];
-        const room = try allocator.alloc(u8, room_size(try read_header(bytes), bytes.len));
-        defer allocator.free(room);
+        const room = try stdx.reserve(allocator, u8, room_size(try read_header(bytes), bytes.len));
+        defer stdx.release(allocator, room);
         var pixels: [8]u8 = undefined;
         _ = try decode(bytes, room, &pixels);
         return @bitCast(pixels);

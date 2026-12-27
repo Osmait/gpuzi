@@ -70,12 +70,12 @@ pub const KeptInk = struct {
     has_only_boxes: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!KeptInk {
-        const sources = try allocator.alloc(scene.Primitive, capacity);
-        errdefer allocator.free(sources);
-        const painted = try allocator.alloc(scene.Primitive, capacity);
-        errdefer allocator.free(painted);
-        const uses = try allocator.alloc(gpu.GlyphUse, capacity);
-        errdefer allocator.free(uses);
+        const sources = try stdx.reserve(allocator, scene.Primitive, capacity);
+        errdefer stdx.release(allocator, sources);
+        const painted = try stdx.reserve(allocator, scene.Primitive, capacity);
+        errdefer stdx.release(allocator, painted);
+        const uses = try stdx.reserve(allocator, gpu.GlyphUse, capacity);
+        errdefer stdx.release(allocator, uses);
         var whole_images: WholeImages = try .init(allocator, capacity);
         errdefer whole_images.deinit(allocator);
         var letter_sizes: LetterSizes = try .init(allocator, capacity);
@@ -84,7 +84,7 @@ pub const KeptInk = struct {
             .sources = sources,
             .painted = painted,
             .uses = uses,
-            .states = try allocator.alloc(State, capacity),
+            .states = try stdx.reserve(allocator, State, capacity),
             .whole_images = whole_images,
             .letter_sizes = letter_sizes,
         };
@@ -93,10 +93,10 @@ pub const KeptInk = struct {
     pub fn deinit(kept: *KeptInk, allocator: std.mem.Allocator) void {
         kept.letter_sizes.deinit(allocator);
         kept.whole_images.deinit(allocator);
-        allocator.free(kept.states);
-        allocator.free(kept.uses);
-        allocator.free(kept.painted);
-        allocator.free(kept.sources);
+        stdx.release(allocator, kept.states);
+        stdx.release(allocator, kept.uses);
+        stdx.release(allocator, kept.painted);
+        stdx.release(allocator, kept.sources);
         kept.* = undefined;
     }
 

@@ -222,11 +222,11 @@ pub const EventQueue = struct {
 
     pub fn init(allocator: std.mem.Allocator, events_max: u32) std.mem.Allocator.Error!EventQueue {
         assert(events_max >= events_min);
-        return .{ .entries = try allocator.alloc(Entry, events_max) };
+        return .{ .entries = try stdx.reserve(allocator, Entry, events_max) };
     }
 
     pub fn deinit(queue: *EventQueue, allocator: std.mem.Allocator) void {
-        allocator.free(queue.entries);
+        stdx.release(allocator, queue.entries);
         queue.* = undefined;
     }
 

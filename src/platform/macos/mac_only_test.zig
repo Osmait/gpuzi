@@ -70,6 +70,19 @@ test "mac only: links that arrive before the first wait are told in it" {
     try std.testing.expectEqualStrings("notes://one\x00file:///tmp/a%20b\x00", links);
 }
 
+test "mac only: a window that opened gets its first frame before any event" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    // It ends without waiting, and only the next one takes what the system has.
+    try expect(!case.window.has_waited);
+    const before = std.Io.Clock.awake.now(std.testing.io);
+    try case.window.wait(.{ .timeout_ms = 60_000 });
+    const passed = before.durationTo(std.Io.Clock.awake.now(std.testing.io));
+    try expect(passed.toMilliseconds() < 30_000);
+    try expect(case.window.has_waited);
+}
+
 test "mac only: a window says whether it is saved, and how it looks" {
     var case: Case = undefined;
     try case.init(.{});

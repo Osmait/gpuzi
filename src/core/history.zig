@@ -86,21 +86,22 @@ pub const History = struct {
         store: *const Store,
     ) std.mem.Allocator.Error!History {
         assert(options.moments_max >= 2);
-        const bytes = try allocator.alloc(u8, options.bytes_max);
-        errdefer allocator.free(bytes);
-        const apart = try allocator.alloc(u8, options.bytes_max);
-        errdefer allocator.free(apart);
-        const moments = try allocator.alloc(Moment, options.moments_max);
-        errdefer allocator.free(moments);
-        const graves = try allocator.alloc(Grave, options.graves_max);
-        errdefer allocator.free(graves);
+        const bytes = try stdx.reserve(allocator, u8, options.bytes_max);
+        errdefer stdx.release(allocator, bytes);
+        const apart = try stdx.reserve(allocator, u8, options.bytes_max);
+        errdefer stdx.release(allocator, apart);
+        const moments = try stdx.reserve(allocator, Moment, options.moments_max);
+        errdefer stdx.release(allocator, moments);
+        const graves = try stdx.reserve(allocator, Grave, options.graves_max);
+        errdefer stdx.release(allocator, graves);
         const alignment: std.mem.Alignment = comptime .fromByteUnits(alignment_max);
-        const grave_bytes = try allocator.alignedAlloc(u8, alignment, options.grave_bytes_max);
-        errdefer allocator.free(grave_bytes);
-        const highest = try allocator.alloc(u32, store.storage_of.len);
-        errdefer allocator.free(highest);
+        const grave_size = options.grave_bytes_max;
+        const grave_bytes = try stdx.reserve_aligned(allocator, u8, alignment, grave_size);
+        errdefer stdx.release(allocator, grave_bytes);
+        const highest = try stdx.reserve(allocator, u32, store.storage_of.len);
+        errdefer stdx.release(allocator, highest);
         @memset(highest, 0);
-        const created_after = try allocator.alloc(u64, store.storage_of.len);
+        const created_after = try stdx.reserve(allocator, u64, store.storage_of.len);
         // Whoever lives already will be in the first moment.
         @memset(created_after, 0);
         return .{
@@ -119,13 +120,13 @@ pub const History = struct {
     pub fn deinit(history: *History, allocator: std.mem.Allocator, store: *Store) void {
         history.seen = null;
         history.forget_all(store);
-        allocator.free(history.created_after);
-        allocator.free(history.highest);
-        allocator.free(history.grave_bytes);
-        allocator.free(history.graves);
-        allocator.free(history.moments);
-        allocator.free(history.apart);
-        allocator.free(history.bytes);
+        stdx.release(allocator, history.created_after);
+        stdx.release(allocator, history.highest);
+        stdx.release(allocator, history.grave_bytes);
+        stdx.release(allocator, history.graves);
+        stdx.release(allocator, history.moments);
+        stdx.release(allocator, history.apart);
+        stdx.release(allocator, history.bytes);
         history.* = undefined;
     }
 

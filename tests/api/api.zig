@@ -73,8 +73,8 @@ const hidden = [_]struct { type, []const []const u8 }{
 
 /// Of the standard library, which has its own promises.
 const foreign = [_]type{
-    std.mem.Allocator, std.Io,    std.Io.Writer, std.SemanticVersion, std.mem.Allocator.Error,
-    std.Io.Dir,        anyopaque,
+    std.mem.Allocator, std.Io,    std.Io.Writer,     std.SemanticVersion, std.mem.Allocator.Error,
+    std.Io.Dir,        anyopaque, std.mem.Alignment,
 };
 
 const roots = [_]Named{

@@ -121,16 +121,16 @@ pub const Raster = struct {
         assert(limits.height_max > 0 and limits.height_max <= std.math.maxInt(u16));
         assert(limits.edges_max > 0 and limits.strips_max > 0);
         assert(limits.sheet_size >= band_size);
-        const edges = try allocator.alloc(Edge, limits.edges_max);
-        errdefer allocator.free(edges);
-        const heads = try allocator.alloc(u32, strips_in(limits.height_max));
-        errdefer allocator.free(heads);
-        const sums = try allocator.alloc([part_rows]f32, limits.width_max * parts);
-        errdefer allocator.free(sums);
-        const touched = try allocator.alloc(bool, cells_in(limits.width_max));
-        errdefer allocator.free(touched);
-        const strips = try allocator.alloc(Strip, limits.strips_max);
-        errdefer allocator.free(strips);
+        const edges = try stdx.reserve(allocator, Edge, limits.edges_max);
+        errdefer stdx.release(allocator, edges);
+        const heads = try stdx.reserve(allocator, u32, strips_in(limits.height_max));
+        errdefer stdx.release(allocator, heads);
+        const sums = try stdx.reserve(allocator, [part_rows]f32, limits.width_max * parts);
+        errdefer stdx.release(allocator, sums);
+        const touched = try stdx.reserve(allocator, bool, cells_in(limits.width_max));
+        errdefer stdx.release(allocator, touched);
+        const strips = try stdx.reserve(allocator, Strip, limits.strips_max);
+        errdefer stdx.release(allocator, strips);
         const size = limits.sheet_size / band_size * band_size;
         // Both are clean between one strip and the next.
         @memset(sums, no_sums);
@@ -141,17 +141,17 @@ pub const Raster = struct {
             .sums = sums,
             .touched = touched,
             .strips = strips,
-            .sheet = try allocator.alloc(u8, size),
+            .sheet = try stdx.reserve(allocator, u8, size),
         };
     }
 
     pub fn deinit(raster: *Raster, allocator: std.mem.Allocator) void {
-        allocator.free(raster.sheet);
-        allocator.free(raster.strips);
-        allocator.free(raster.touched);
-        allocator.free(raster.sums);
-        allocator.free(raster.heads);
-        allocator.free(raster.edges);
+        stdx.release(allocator, raster.sheet);
+        stdx.release(allocator, raster.strips);
+        stdx.release(allocator, raster.touched);
+        stdx.release(allocator, raster.sums);
+        stdx.release(allocator, raster.heads);
+        stdx.release(allocator, raster.edges);
         raster.* = undefined;
     }
 

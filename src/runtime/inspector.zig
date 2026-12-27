@@ -107,8 +107,8 @@ pub const Inspector = struct {
         const report = try allocator.create(Report);
         errdefer allocator.destroy(report);
         report.* = .{};
-        const origins = try allocator.alloc(stdx.Origin, app.descriptions);
-        errdefer allocator.free(origins);
+        const origins = try stdx.reserve(allocator, stdx.Origin, app.descriptions);
+        errdefer stdx.release(allocator, origins);
         const panel = store.create(Panel, .{ .data = .{ .report = report } }) catch unreachable;
         frame.set_root(panel.view());
         var history: ?*core.History = null;
@@ -149,7 +149,7 @@ pub const Inspector = struct {
             store.history = null;
         }
         inspector.lines.deinit();
-        allocator.free(inspector.origins);
+        stdx.release(allocator, inspector.origins);
         allocator.destroy(inspector.report);
         inspector.kept_ink.deinit(allocator);
         inspector.frame.deinit(allocator);

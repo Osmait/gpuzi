@@ -179,17 +179,17 @@ pub const ClipboardMemory = struct {
     ) std.mem.Allocator.Error!ClipboardMemory {
         // One thing at a time is copied, so both kinds share their room.
         const bytes_max = @max(limits.text_bytes_max, limits.picture_bytes_max);
-        const arriving = try allocator.alloc(u8, @as(usize, bytes_max) + 1);
-        errdefer allocator.free(arriving);
-        const copied = try allocator.alloc(u8, bytes_max);
-        errdefer allocator.free(copied);
-        const selected = try allocator.alloc(u8, limits.text_bytes_max);
-        errdefer allocator.free(selected);
-        const dropped = try allocator.alloc(u8, @as(usize, limits.drop_bytes_max) + 1);
-        errdefer allocator.free(dropped);
-        const dragged = try allocator.alloc(u8, limits.drop_bytes_max);
-        errdefer allocator.free(dragged);
-        const searched = try allocator.alloc(u8, search_bytes_max);
+        const arriving = try stdx.reserve(allocator, u8, @as(usize, bytes_max) + 1);
+        errdefer stdx.release(allocator, arriving);
+        const copied = try stdx.reserve(allocator, u8, bytes_max);
+        errdefer stdx.release(allocator, copied);
+        const selected = try stdx.reserve(allocator, u8, limits.text_bytes_max);
+        errdefer stdx.release(allocator, selected);
+        const dropped = try stdx.reserve(allocator, u8, @as(usize, limits.drop_bytes_max) + 1);
+        errdefer stdx.release(allocator, dropped);
+        const dragged = try stdx.reserve(allocator, u8, limits.drop_bytes_max);
+        errdefer stdx.release(allocator, dragged);
+        const searched = try stdx.reserve(allocator, u8, search_bytes_max);
         return .{
             .limits = limits,
             .arriving = arriving,
@@ -200,10 +200,10 @@ pub const ClipboardMemory = struct {
     }
 
     pub fn deinit(memory: *ClipboardMemory, allocator: std.mem.Allocator) void {
-        allocator.free(memory.dragged);
-        allocator.free(memory.dropped);
-        for (memory.leaving.values) |bytes| allocator.free(bytes);
-        allocator.free(memory.arriving);
+        stdx.release(allocator, memory.dragged);
+        stdx.release(allocator, memory.dropped);
+        for (memory.leaving.values) |bytes| stdx.release(allocator, bytes);
+        stdx.release(allocator, memory.arriving);
         memory.* = undefined;
     }
 

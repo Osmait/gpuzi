@@ -6,6 +6,8 @@
 //! Either takes one step for each size that there is.
 
 const std = @import("std");
+const reserve_aligned = @import("reserve.zig").reserve_aligned;
+const release = @import("reserve.zig").release;
 const assert = @import("assert.zig").assert;
 
 const none = std.math.maxInt(u32);
@@ -35,7 +37,7 @@ pub const BoundedHeap = struct {
     pub fn init(allocator: std.mem.Allocator, size: u32) std.mem.Allocator.Error!BoundedHeap {
         assert(size >= size_min);
         assert(size <= size_min << (classes_count - 1));
-        const memory = try allocator.alignedAlloc(u8, .fromByteUnits(alignment), size);
+        const memory = try reserve_aligned(allocator, u8, .fromByteUnits(alignment), size);
         var heap: BoundedHeap = .{ .memory = memory };
         // The largest one first, so that each one starts at a multiple of its size.
         var start: u32 = 0;
@@ -51,7 +53,7 @@ pub const BoundedHeap = struct {
 
     /// Whatever was taken stops being valid.
     pub fn deinit(heap: *BoundedHeap, allocator: std.mem.Allocator) void {
-        allocator.free(heap.memory);
+        release(allocator, heap.memory);
         heap.* = undefined;
     }
 

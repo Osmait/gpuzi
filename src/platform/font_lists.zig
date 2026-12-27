@@ -10,6 +10,26 @@ const assert = stdx.assert;
 /// Room for the name of a family: 256 units of Windows, each one of three bytes at most.
 pub const name_size_max = 768;
 
+pub const Options = struct {
+    families: []const files.Family,
+    /// How many files may be open. The same as the fonts that the app may open.
+    files_max: u32,
+};
+
+pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
+
+/// A finder that already asked the system.
+pub fn init_filled(
+    comptime Finder: type,
+    allocator: std.mem.Allocator,
+    options: Options,
+) Error!Finder {
+    var finder: Finder = try .prepare(allocator, options);
+    errdefer finder.deinit(allocator);
+    try finder.fill(options.families);
+    return finder;
+}
+
 /// A font of a family, those that go before it in its list, and nobody asked for yet.
 pub fn FontLists(comptime Font: type, comptime let_go: fn (*Font) void) type {
     return struct {
@@ -44,48 +64,53 @@ pub fn FontLists(comptime Font: type, comptime let_go: fn (*Font) void) type {
         ) std.mem.Allocator.Error!Self {
             assert(family_count > 0);
             assert(files_max > 0);
-            const maps = try allocator.alloc(files.Map, files_max);
-            errdefer allocator.free(maps);
-            const lists = try allocator.alloc(List, family_count);
-            errdefer allocator.free(lists);
+            const maps = try stdx.reserve(allocator, files.Map, files_max);
+            errdefer stdx.release(allocator, maps);
+            const lists = try stdx.reserve(allocator, List, family_count);
+            errdefer stdx.release(allocator, lists);
             var ready: u32 = 0;
-            errdefer for (lists[0..ready]) |list| allocator.free(list.fonts);
+            errdefer for (lists[0..ready]) |list| stdx.release(allocator, list.fonts);
             for (lists) |*list| {
-                list.* = .{ .fonts = try allocator.alloc(Font, fonts_max) };
+                list.* = .{ .fonts = try stdx.reserve(allocator, Font, fonts_max) };
                 ready += 1;
             }
             return .{ .lists = lists, .maps = maps };
         }
 
+        /// All of them empty, one for each family that is asked for.
+        pub fn prepare(
+            allocator: std.mem.Allocator,
+            options: Options,
+            fonts_max: u32,
+        ) std.mem.Allocator.Error!Self {
+            return .init(allocator, options.families.len, options.files_max, fonts_max);
+        }
+
         /// One for each family. `system` has `fill`, which puts the fonts of one, and `used_by`,
         /// the family of a font.
-        pub fn init_filled(
-            allocator: std.mem.Allocator,
+        pub fn fill(
+            self: *Self,
             families: []const files.Family,
-            files_max: u32,
-            fonts_max: u32,
             system: anytype,
-        ) error{ OutOfMemory, NoFonts }!Self {
-            var self: Self = try .init(allocator, families.len, files_max, fonts_max);
-            errdefer self.deinit(allocator);
+        ) error{ OutOfMemory, NoFonts }!void {
             for (families, self.lists, 0..) |family, *list, index| {
+                assert(list.count == 0);
                 try system.fill(list, family);
                 if (list.count == 0) return error.NoFonts;
                 var room: [name_size_max]u8 = undefined;
                 const used = system.used_by(&list.fonts[0], &room) orelse continue;
                 if (family.is_replaced_by(used)) files.tell_replaced(families, index, used);
             }
-            return self;
         }
 
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
             for (self.maps[0..self.maps_count]) |map| files.unmap_file(map);
             for (self.lists) |list| {
                 for (list.fonts[0..list.count]) |*font| let_go(font);
-                allocator.free(list.fonts);
+                stdx.release(allocator, list.fonts);
             }
-            allocator.free(self.lists);
-            allocator.free(self.maps);
+            stdx.release(allocator, self.lists);
+            stdx.release(allocator, self.maps);
             self.* = undefined;
         }
 

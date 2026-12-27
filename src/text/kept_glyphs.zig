@@ -57,17 +57,17 @@ pub const KeptGlyphs = struct {
         size: u32,
     ) std.mem.Allocator.Error!KeptGlyphs {
         const units = size / unit;
-        const memory = try allocator.alignedAlloc(u8, .fromByteUnits(unit), units * unit);
-        errdefer allocator.free(memory);
+        const memory = try stdx.reserve_aligned(allocator, u8, .fromByteUnits(unit), units * unit);
+        errdefer stdx.release(allocator, memory);
         const places = std.math.floorPowerOfTwo(u32, @max(1, units / units_per_place));
-        const newest = try allocator.alloc(u64, places);
+        const newest = try stdx.reserve(allocator, u64, places);
         @memset(newest, nowhere);
         return .{ .memory = memory, .newest = newest, .end = units };
     }
 
     pub fn deinit(kept: *KeptGlyphs, allocator: std.mem.Allocator) void {
-        allocator.free(kept.newest);
-        allocator.free(kept.memory);
+        stdx.release(allocator, kept.newest);
+        stdx.release(allocator, kept.memory);
         kept.* = undefined;
     }
 

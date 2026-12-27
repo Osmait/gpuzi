@@ -23,6 +23,7 @@ pub const Rule = enum {
     usize_field,
     todo_issue,
     debug_assert,
+    marked_reserve,
     log_scope,
     float_mode,
     run_folder,

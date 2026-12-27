@@ -4,6 +4,9 @@ gpuzi
   fn Entity(type) type
   fn Context(type) type
   fn Lease(type) type
+  fn reserve(mem.Allocator, type, usize) anytype
+  fn reserve_aligned(mem.Allocator, type, mem.Alignment, usize) anytype
+  fn release(mem.Allocator, anytype) void
   fn HandlerOf(type) type
   const box_shadows_max
   fn Transition(type) type

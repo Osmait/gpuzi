@@ -62,11 +62,11 @@ pub const Instance = struct {
     };
 
     pub fn init(allocator: std.mem.Allocator, is_real: bool) error{OutOfMemory}!Instance {
-        return .{ .links = try allocator.alloc(u8, if (is_real) links_size_max else 0) };
+        return .{ .links = try stdx.reserve(allocator, u8, if (is_real) links_size_max else 0) };
     }
 
     pub fn deinit(instance: *Instance, allocator: std.mem.Allocator) void {
-        allocator.free(instance.links);
+        stdx.release(allocator, instance.links);
         instance.* = undefined;
     }
 

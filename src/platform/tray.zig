@@ -33,22 +33,22 @@ pub const TrayBooks = struct {
         options: stdx.TrayOptions,
     ) error{OutOfMemory}!TrayBooks {
         assert(options.side_max >= 1 and options.side_max <= stdx.WindowIcon.side_max);
-        const entries = try allocator.alloc(Item, options.entries_max);
-        errdefer allocator.free(entries);
-        const texts = try allocator.alloc(u8, options.text_bytes_max);
-        errdefer allocator.free(texts);
+        const entries = try stdx.reserve(allocator, Item, options.entries_max);
+        errdefer stdx.release(allocator, entries);
+        const texts = try stdx.reserve(allocator, u8, options.text_bytes_max);
+        errdefer stdx.release(allocator, texts);
         const side: usize = options.side_max;
         return .{
             .entries = entries,
             .texts = texts,
-            .pixels = try allocator.alloc(u8, side * side * 4),
+            .pixels = try stdx.reserve(allocator, u8, side * side * 4),
         };
     }
 
     pub fn deinit(books: *TrayBooks, allocator: std.mem.Allocator) void {
-        allocator.free(books.pixels);
-        allocator.free(books.texts);
-        allocator.free(books.entries);
+        stdx.release(allocator, books.pixels);
+        stdx.release(allocator, books.texts);
+        stdx.release(allocator, books.entries);
         books.* = undefined;
     }
 

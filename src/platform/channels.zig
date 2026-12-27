@@ -51,7 +51,7 @@ pub const Channels = struct {
         errdefer channels.deinit(allocator);
         for (options.sizes) |size| {
             assert(size >= LineBuffer.size_min);
-            const bytes = try allocator.alloc(u8, size);
+            const bytes = try stdx.reserve(allocator, u8, size);
             channels.links[channels.count] = .{ .buffer = .{ .bytes = bytes } };
             channels.count += 1;
         }
@@ -61,7 +61,7 @@ pub const Channels = struct {
     pub fn deinit(channels: *Channels, allocator: std.mem.Allocator) void {
         for (channels.links[0..channels.count]) |*link| {
             disconnect(link);
-            allocator.free(link.buffer.bytes);
+            stdx.release(allocator, link.buffer.bytes);
         }
         channels.* = undefined;
     }

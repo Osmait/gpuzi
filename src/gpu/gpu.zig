@@ -38,6 +38,7 @@ test {
     _ = @import("atlas.zig");
     _ = @import("frame_schedule.zig");
     _ = @import("glyphs.zig");
+    _ = @import("image_queue.zig");
     _ = @import("kept_commands.zig");
     _ = @import("picture_pixels.zig");
     _ = @import("popups.zig");

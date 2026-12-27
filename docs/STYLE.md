@@ -32,6 +32,7 @@ When two good ideas collide, the one higher up wins.
 | No `usize` fields | `usize_field` |
 | `TODO(#12)`, with its issue | `todo_issue` |
 | `stdx.assert`, never `std.debug.assert` | `debug_assert` |
+| In `src`, `stdx.reserve` and `stdx.release`, never `alloc` and `free` | `marked_reserve` |
 | In `src`, `stdx.log` and never `std.log`, so that an app can choose what it hears | `log_scope` |
 | No `@setFloatMode(.optimized)` | `float_mode` |
 | What the build runs says in which folder | `run_folder` |

@@ -12,10 +12,13 @@ pub const Family = struct {
     is_italic: bool = false,
     /// The families that go after it, before the ones that the system would choose.
     fallbacks: []const [:0]const u8 = &.{},
+    /// The app has its own font of it, and only asks for what that one lacks.
+    is_brought: bool = false,
 
     /// If another one is used, this one is not in the computer. Never for the names that stand for
     /// whatever the computer has.
     pub fn is_replaced_by(family: Family, used: []const u8) bool {
+        if (family.is_brought) return false;
         const kinds = [_][]const u8{
             "sans", "sans-serif", "system-ui", "serif", "monospace", "mono", "emoji",
         };
@@ -56,6 +59,9 @@ test "font files: a family is replaced when what is used has another name" {
         try std.testing.expect(family.is_replaced_by(other));
     }
     try std.testing.expect(!(Family{ .name = "Monospace" }).is_replaced_by("Inter"));
+    // Nobody misses a font that came with the app.
+    const own: Family = .{ .name = "JetBrains Mono", .is_brought = true };
+    try std.testing.expect(!own.is_replaced_by("Inter"));
 }
 
 /// The names of the families of a system, each one once and in the order of the letters.

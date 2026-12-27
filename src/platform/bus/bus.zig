@@ -72,15 +72,15 @@ pub const Bus = struct {
     pub fn init(allocator: std.mem.Allocator, options: Options) error{OutOfMemory}!Bus {
         assert(options.in_size > greeting_max);
         assert(options.out_size > greeting_max);
-        const in = try allocator.alloc(u8, options.in_size);
-        errdefer allocator.free(in);
-        return .{ .in = in, .out = try allocator.alloc(u8, options.out_size) };
+        const in = try stdx.reserve(allocator, u8, options.in_size);
+        errdefer stdx.release(allocator, in);
+        return .{ .in = in, .out = try stdx.reserve(allocator, u8, options.out_size) };
     }
 
     pub fn deinit(bus: *Bus, allocator: std.mem.Allocator) void {
         bus.close();
-        allocator.free(bus.in);
-        allocator.free(bus.out);
+        stdx.release(allocator, bus.in);
+        stdx.release(allocator, bus.out);
         bus.* = undefined;
     }
 

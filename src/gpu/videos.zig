@@ -102,7 +102,7 @@ pub const Videos = struct {
         errdefer videos.deinit(allocator);
         for (&videos.all, rooms) |*video, maybe| if (maybe) |room| {
             assert(room.is_right());
-            video.bytes = try allocator.alloc(u8, room.bytes_max());
+            video.bytes = try stdx.reserve(allocator, u8, room.bytes_max());
         };
         return videos;
     }
@@ -110,7 +110,7 @@ pub const Videos = struct {
     pub fn deinit(videos: *Videos, allocator: std.mem.Allocator) void {
         for (&videos.all) |*video| {
             mac.release(video.buffer);
-            allocator.free(video.bytes);
+            stdx.release(allocator, video.bytes);
         }
         videos.* = undefined;
     }

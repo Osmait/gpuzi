@@ -442,11 +442,11 @@ pub const Slots = struct {
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Slots {
         assert(capacity > 0);
         assert(capacity < none);
-        return .{ .links = try allocator.alloc(u32, capacity) };
+        return .{ .links = try stdx.reserve(allocator, u32, capacity) };
     }
 
     pub fn deinit(slots: *Slots, allocator: std.mem.Allocator) void {
-        allocator.free(slots.links);
+        stdx.release(allocator, slots.links);
         slots.* = undefined;
     }
 
@@ -472,13 +472,13 @@ pub fn Pooled(comptime T: type) type {
         slots: Slots,
 
         pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Self {
-            const items = try allocator.alloc(T, capacity);
-            errdefer allocator.free(items);
+            const items = try stdx.reserve(allocator, T, capacity);
+            errdefer stdx.release(allocator, items);
             return .{ .items = items, .slots = try .init(allocator, capacity) };
         }
 
         pub fn deinit(pooled: *Self, allocator: std.mem.Allocator) void {
-            allocator.free(pooled.items);
+            stdx.release(allocator, pooled.items);
             pooled.slots.deinit(allocator);
             pooled.* = undefined;
         }
@@ -578,29 +578,26 @@ pub const Tree = struct {
     kept_newest: u32 = none,
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Tree {
-        var nodes: Nodes = .empty;
-        errdefer nodes.deinit(allocator);
-        // `resize` would reserve half as much again.
-        try nodes.setCapacity(allocator, limits.nodes);
-        nodes.len = limits.nodes;
+        const nodes = try reserve_nodes(allocator, limits.nodes);
+        errdefer stdx.release(allocator, nodes_memory(nodes));
         var node_slots: Slots = try .init(allocator, limits.nodes);
         errdefer node_slots.deinit(allocator);
-        const views = try allocator.alloc(View, limits.views);
-        errdefer allocator.free(views);
+        const views = try stdx.reserve(allocator, View, limits.views);
+        errdefer stdx.release(allocator, views);
         var view_slots: Slots = try .init(allocator, limits.views);
         errdefer view_slots.deinit(allocator);
-        const view_of_entity = try allocator.alloc(u32, limits.entities);
-        errdefer allocator.free(view_of_entity);
-        const marked = try allocator.alloc(u32, limits.views);
-        errdefer allocator.free(marked);
-        const shapes = try allocator.alloc(Shape, limits.blocks * shapes_per_block);
-        errdefer allocator.free(shapes);
-        const block_next = try allocator.alloc(u32, limits.blocks);
-        errdefer allocator.free(block_next);
-        const block_reach = try allocator.alloc(Reach, limits.blocks);
-        errdefer allocator.free(block_reach);
-        const block_open = try allocator.alloc(u32, limits.blocks);
-        errdefer allocator.free(block_open);
+        const view_of_entity = try stdx.reserve(allocator, u32, limits.entities);
+        errdefer stdx.release(allocator, view_of_entity);
+        const marked = try stdx.reserve(allocator, u32, limits.views);
+        errdefer stdx.release(allocator, marked);
+        const shapes = try stdx.reserve(allocator, Shape, limits.blocks * shapes_per_block);
+        errdefer stdx.release(allocator, shapes);
+        const block_next = try stdx.reserve(allocator, u32, limits.blocks);
+        errdefer stdx.release(allocator, block_next);
+        const block_reach = try stdx.reserve(allocator, Reach, limits.blocks);
+        errdefer stdx.release(allocator, block_reach);
+        const block_open = try stdx.reserve(allocator, u32, limits.blocks);
+        errdefer stdx.release(allocator, block_open);
         var block_slots: Slots = try .init(allocator, limits.blocks);
         errdefer block_slots.deinit(allocator);
         var texts: Texts = try .init(allocator, limits);
@@ -612,7 +609,7 @@ pub const Tree = struct {
         const scrolls: Scrolls = try .init(allocator, limits.scrolls);
         @memset(view_of_entity, none);
         return .{
-            .nodes = nodes.slice(),
+            .nodes = nodes,
             .node_slots = node_slots,
             .views = views,
             .view_slots = view_slots,
@@ -630,17 +627,30 @@ pub const Tree = struct {
         };
     }
 
+    /// What the list would reserve by itself, which writes a mark in all of it (ADR 0147).
+    fn reserve_nodes(allocator: std.mem.Allocator, count: u32) error{OutOfMemory}!Nodes.Slice {
+        const size = Nodes.capacityInBytes(count);
+        const bytes = try stdx.reserve_aligned(allocator, u8, .of(Node), size);
+        const nodes: Nodes = .{ .bytes = bytes.ptr, .len = count, .capacity = count };
+        return nodes.slice();
+    }
+
+    fn nodes_memory(nodes: Nodes.Slice) []align(@alignOf(Node)) u8 {
+        const bytes = nodes.toMultiArrayList().bytes;
+        return @alignCast(bytes[0..Nodes.capacityInBytes(nodes.capacity)]);
+    }
+
     pub fn deinit(tree: *Tree, allocator: std.mem.Allocator) void {
-        tree.nodes.deinit(allocator);
+        stdx.release(allocator, nodes_memory(tree.nodes));
         tree.node_slots.deinit(allocator);
-        allocator.free(tree.views);
+        stdx.release(allocator, tree.views);
         tree.view_slots.deinit(allocator);
-        allocator.free(tree.view_of_entity);
-        allocator.free(tree.marked);
-        allocator.free(tree.shapes);
-        allocator.free(tree.block_next);
-        allocator.free(tree.block_reach);
-        allocator.free(tree.block_open);
+        stdx.release(allocator, tree.view_of_entity);
+        stdx.release(allocator, tree.marked);
+        stdx.release(allocator, tree.shapes);
+        stdx.release(allocator, tree.block_next);
+        stdx.release(allocator, tree.block_reach);
+        stdx.release(allocator, tree.block_open);
         tree.block_slots.deinit(allocator);
         tree.texts.deinit(allocator);
         tree.few.deinit(allocator);

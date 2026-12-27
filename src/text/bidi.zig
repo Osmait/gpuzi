@@ -89,19 +89,19 @@ pub const Bidi = struct {
     pub fn init(allocator: std.mem.Allocator, characters_max: u32) std.mem.Allocator.Error!Bidi {
         assert(characters_max > 0);
         assert(characters_max <= Sequence.length_max);
-        const offsets = try allocator.alloc(u32, characters_max);
-        errdefer allocator.free(offsets);
-        const classes = try allocator.alloc(BidiClass, characters_max);
-        errdefer allocator.free(classes);
-        const types = try allocator.alloc(BidiClass, characters_max);
-        errdefer allocator.free(types);
-        const levels = try allocator.alloc(Level, characters_max);
-        errdefer allocator.free(levels);
-        const partners = try allocator.alloc(u32, characters_max);
-        errdefer allocator.free(partners);
-        const indexes = try allocator.alloc(u32, characters_max);
-        errdefer allocator.free(indexes);
-        const pairs = try allocator.alloc(Sequence.Pair, characters_max);
+        const offsets = try stdx.reserve(allocator, u32, characters_max);
+        errdefer stdx.release(allocator, offsets);
+        const classes = try stdx.reserve(allocator, BidiClass, characters_max);
+        errdefer stdx.release(allocator, classes);
+        const types = try stdx.reserve(allocator, BidiClass, characters_max);
+        errdefer stdx.release(allocator, types);
+        const levels = try stdx.reserve(allocator, Level, characters_max);
+        errdefer stdx.release(allocator, levels);
+        const partners = try stdx.reserve(allocator, u32, characters_max);
+        errdefer stdx.release(allocator, partners);
+        const indexes = try stdx.reserve(allocator, u32, characters_max);
+        errdefer stdx.release(allocator, indexes);
+        const pairs = try stdx.reserve(allocator, Sequence.Pair, characters_max);
         return .{
             .offsets = offsets,
             .classes = classes,
@@ -114,13 +114,13 @@ pub const Bidi = struct {
     }
 
     pub fn deinit(bidi: *Bidi, allocator: std.mem.Allocator) void {
-        allocator.free(bidi.offsets);
-        allocator.free(bidi.classes);
-        allocator.free(bidi.types);
-        allocator.free(bidi.levels);
-        allocator.free(bidi.partners);
-        allocator.free(bidi.indexes);
-        allocator.free(bidi.pairs);
+        stdx.release(allocator, bidi.offsets);
+        stdx.release(allocator, bidi.classes);
+        stdx.release(allocator, bidi.types);
+        stdx.release(allocator, bidi.levels);
+        stdx.release(allocator, bidi.partners);
+        stdx.release(allocator, bidi.indexes);
+        stdx.release(allocator, bidi.pairs);
         bidi.* = undefined;
     }
 

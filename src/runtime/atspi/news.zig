@@ -46,11 +46,11 @@ pub const News = struct {
     };
 
     pub fn init(allocator: std.mem.Allocator) error{OutOfMemory}!News {
-        return .{ .text = try allocator.alloc(u8, kept_max) };
+        return .{ .text = try stdx.reserve(allocator, u8, kept_max) };
     }
 
     pub fn deinit(news: *News, allocator: std.mem.Allocator) void {
-        allocator.free(news.text);
+        stdx.release(allocator, news.text);
         news.* = undefined;
     }
 

@@ -241,17 +241,17 @@ const PartStore = struct {
 
     fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!PartStore {
         assert(count < unstyled);
-        const parts = try allocator.alloc(Text.Part, count);
-        errdefer allocator.free(parts);
+        const parts = try stdx.reserve(allocator, Text.Part, count);
+        errdefer stdx.release(allocator, parts);
         return .{
             .parts = parts,
-            .next = try allocator.alloc(u32, count),
+            .next = try stdx.reserve(allocator, u32, count),
         };
     }
 
     fn deinit(store: *PartStore, allocator: std.mem.Allocator) void {
-        allocator.free(store.parts);
-        allocator.free(store.next);
+        stdx.release(allocator, store.parts);
+        stdx.release(allocator, store.next);
         store.* = undefined;
     }
 
@@ -348,8 +348,8 @@ pub const Texts = struct {
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Texts {
         // Otherwise the last block would have room that nobody counts.
         assert(limits.glyphs % text.glyphs_per_block == 0);
-        const entries = try allocator.alloc(Entry, limits.texts);
-        errdefer allocator.free(entries);
+        const entries = try stdx.reserve(allocator, Entry, limits.texts);
+        errdefer stdx.release(allocator, entries);
         var slots: Slots = try .init(allocator, limits.texts);
         errdefer slots.deinit(allocator);
         var glyphs: text.GlyphStore = try .init(allocator, limits.glyphs);
@@ -372,7 +372,7 @@ pub const Texts = struct {
     }
 
     pub fn deinit(texts: *Texts, allocator: std.mem.Allocator) void {
-        allocator.free(texts.entries);
+        stdx.release(allocator, texts.entries);
         texts.slots.deinit(allocator);
         texts.parts.deinit(allocator);
         texts.glyphs.deinit(allocator);

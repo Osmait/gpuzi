@@ -180,27 +180,27 @@ pub const Update = struct {
             .said = limits.said,
         });
         errdefer builder.deinit(allocator);
-        const items = try allocator.alloc(Item, limits.descriptions);
-        errdefer allocator.free(items);
-        const views = try allocator.alloc(Described, limits.views);
-        errdefer allocator.free(views);
-        const released = try allocator.alloc(u32, limits.nodes);
-        errdefer allocator.free(released);
-        const leaving = try allocator.alloc(u32, limits.views);
-        errdefer allocator.free(leaving);
-        const returning = try allocator.alloc(Returning, limits.views);
-        errdefer allocator.free(returning);
-        const forgotten = try allocator.alloc(u32, limits.views);
-        errdefer allocator.free(forgotten);
+        const items = try stdx.reserve(allocator, Item, limits.descriptions);
+        errdefer stdx.release(allocator, items);
+        const views = try stdx.reserve(allocator, Described, limits.views);
+        errdefer stdx.release(allocator, views);
+        const released = try stdx.reserve(allocator, u32, limits.nodes);
+        errdefer stdx.release(allocator, released);
+        const leaving = try stdx.reserve(allocator, u32, limits.views);
+        errdefer stdx.release(allocator, leaving);
+        const returning = try stdx.reserve(allocator, Returning, limits.views);
+        errdefer stdx.release(allocator, returning);
+        const forgotten = try stdx.reserve(allocator, u32, limits.views);
+        errdefer stdx.release(allocator, forgotten);
         var table: Table = try .init(allocator, limits.nodes);
         errdefer table.deinit(allocator);
-        const glyphs = try allocator.alloc(text_zig.Glyph, limits.glyphs);
-        errdefer allocator.free(glyphs);
-        const spans = try allocator.alloc(text_zig.Span, limits.text_parts);
-        errdefer allocator.free(spans);
+        const glyphs = try stdx.reserve(allocator, text_zig.Glyph, limits.glyphs);
+        errdefer stdx.release(allocator, glyphs);
+        const spans = try stdx.reserve(allocator, text_zig.Span, limits.text_parts);
+        errdefer stdx.release(allocator, spans);
         const sections_max = text_zig.blocks_for(limits.glyphs);
-        const sections = try allocator.alloc(sections_zig.New, sections_max);
-        errdefer allocator.free(sections);
+        const sections = try stdx.reserve(allocator, sections_zig.New, sections_max);
+        errdefer stdx.release(allocator, sections);
         return .{
             .builder = builder,
             .items = items,
@@ -213,23 +213,23 @@ pub const Update = struct {
             .glyphs = glyphs,
             .spans = spans,
             .sections = sections,
-            .changed = try allocator.alloc(ChangedText, limits.texts),
+            .changed = try stdx.reserve(allocator, ChangedText, limits.texts),
         };
     }
 
     pub fn deinit(update: *Update, allocator: std.mem.Allocator) void {
         update.builder.deinit(allocator);
-        allocator.free(update.items);
-        allocator.free(update.views);
-        allocator.free(update.released);
-        allocator.free(update.leaving);
-        allocator.free(update.returning);
-        allocator.free(update.forgotten);
+        stdx.release(allocator, update.items);
+        stdx.release(allocator, update.views);
+        stdx.release(allocator, update.released);
+        stdx.release(allocator, update.leaving);
+        stdx.release(allocator, update.returning);
+        stdx.release(allocator, update.forgotten);
         update.table.deinit(allocator);
-        allocator.free(update.glyphs);
-        allocator.free(update.spans);
-        allocator.free(update.sections);
-        allocator.free(update.changed);
+        stdx.release(allocator, update.glyphs);
+        stdx.release(allocator, update.spans);
+        stdx.release(allocator, update.sections);
+        stdx.release(allocator, update.changed);
         update.* = undefined;
     }
 
@@ -1273,7 +1273,7 @@ const Table = struct {
     fn init(allocator: std.mem.Allocator, nodes_max: u32) std.mem.Allocator.Error!Table {
         // At most half full, so that a search always ends in an empty entry.
         const capacity = @max(size_min, std.math.ceilPowerOfTwoAssert(u32, nodes_max * 2));
-        return .{ .entries = try allocator.alloc(Entry, capacity) };
+        return .{ .entries = try stdx.reserve(allocator, Entry, capacity) };
     }
 
     /// Before each frame, with the nodes that there are: only those are looked up. A window with
@@ -1293,7 +1293,7 @@ const Table = struct {
     }
 
     fn deinit(table: *Table, allocator: std.mem.Allocator) void {
-        allocator.free(table.entries);
+        stdx.release(allocator, table.entries);
         table.* = undefined;
     }
 

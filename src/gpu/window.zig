@@ -139,7 +139,7 @@ pub const Window = struct {
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
         errdefer glyphs.deinit(allocator);
         glyphs.is_striped = options.has_stripes();
-        const staging = try allocator.alloc(u8, options.glyphs.upload_bytes);
+        const staging = try stdx.reserve(allocator, u8, options.glyphs.upload_bytes);
         device.windows_count = 1;
         return .{
             .device = device,
@@ -235,7 +235,7 @@ pub const Window = struct {
     /// The only place, with a recovery, where waiting for the whole GPU is right.
     pub fn deinit(window: *Window, allocator: std.mem.Allocator) void {
         if (window.opening) |opening| if (opening.thread) |thread| thread.join();
-        allocator.free(window.early_staging);
+        stdx.release(allocator, window.early_staging);
         var glyphs = window.detach();
         glyphs.deinit(allocator);
     }

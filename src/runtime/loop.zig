@@ -11,8 +11,12 @@ const Shown = @import("recording.zig").Shown;
 const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
-/// While the GPU works, its fences are asked again this often. They cannot wake up `wait`.
+/// While a frame waits for the GPU, its fences are asked again this often. They cannot wake up
+/// `wait`.
 const fence_interval_ms = 1;
+/// With nothing to draw they are only asked whether the last frame got there. The next frame asks
+/// them too, so while an app moves nobody wakes up for this.
+const settle_interval_ms = 100;
 /// More than an app gets between two frames, and few enough that handling them does not delay the
 /// next one. What is left waits in the queue, and the next turn starts with it (A5).
 pub const events_per_turn_max = 256;
@@ -579,7 +583,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 const part = &(slot.* orelse continue);
                 if (part.pending != .none or !loop.takes_frames(.of(index))) continue;
                 const is_due = part.needs_frame and loop.due_ns(.of(index), part) == null;
-                if (is_due or part.target.is_rendering()) result = fence_interval_ms;
+                if (is_due) return fence_interval_ms;
+                if (part.target.is_rendering()) result = settle_interval_ms;
             }
             return result;
         }
@@ -761,6 +766,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             if (!shown) {
                 part.pending = .lost;
                 loop.window.commit(window);
+            }
+            if (comptime @hasDecl(Target, "take_behind") and @hasDecl(Window, "skip_refresh")) {
+                if (part.target.take_behind()) loop.window.skip_refresh(window);
             }
             if (comptime @hasDecl(Window, "place_native_views")) if (view.native_views) |ask| {
                 loop.window.place_native_views(window, &ask(view.context, window));
@@ -1230,6 +1238,34 @@ test "loop: a frame that waits for its time wakes nobody up before" {
     try std.testing.expectEqual(null, patience.timeout_ms);
     try std.testing.expectEqual(55 * ns_per_ms, patience.deadline_ns.?);
     // What a person did is due now.
+    part.is_urgent = true;
+    try std.testing.expectEqual(fence_interval_ms, loop.patience(view).timeout_ms.?);
+}
+
+test "loop: a frame that is still drawn wakes up often only who waits for it" {
+    const allocator = std.testing.allocator;
+    var harness: Harness = .{};
+    var loop: Harness.TestLoop = .init(.{
+        .window = &harness.window,
+        .queue = &harness.queue,
+        .target = &harness.target,
+        .content = &harness.content,
+        .background = .transparent,
+        .geometry = wide(10),
+        .pace = .{},
+    });
+    harness.queue = try .init(allocator, 64);
+    defer harness.queue.deinit(allocator);
+    harness.target = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+    defer harness.target.deinit(allocator);
+    const view: View = .{ .context = &harness, .draw = &Harness.draw };
+    const part = loop.first();
+    part.needs_frame = false;
+    try std.testing.expectEqual(null, loop.patience(view).timeout_ms);
+    harness.target.schedule.slots[0] = 0;
+    defer harness.target.schedule.slots[0] = null;
+    try std.testing.expectEqual(settle_interval_ms, loop.patience(view).timeout_ms.?);
+    part.needs_frame = true;
     part.is_urgent = true;
     try std.testing.expectEqual(fence_interval_ms, loop.patience(view).timeout_ms.?);
 }

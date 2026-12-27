@@ -93,6 +93,7 @@ pub const Surface = struct {
     comes_whole: bool = false,
     /// A frame was sent and the screen has not asked for the next one.
     expects_frame: bool = false,
+    skips_refresh: bool = false,
     /// How many buttons of the mouse are down.
     buttons_count: u8 = 0,
     /// A click with control is one of the right button, until it goes up.
@@ -772,6 +773,10 @@ pub const Surface = struct {
         if (!surface.expects_frame) {
             // Nobody draws, so the screen does not wake up the app.
             send(void, surface.link, "setPaused:", .{objc.bool_of(true)});
+            return;
+        }
+        if (surface.skips_refresh) {
+            surface.skips_refresh = false;
             return;
         }
         surface.expects_frame = false;

@@ -12,6 +12,7 @@ const Family = files.Family;
 const FoundFile = files.FoundFile;
 const Map = files.Map;
 const files = @import("font_files.zig");
+const lists = @import("font_lists.zig");
 const map_file = files.map_file;
 const Names = files.Names;
 const assert = stdx.assert;
@@ -102,49 +103,50 @@ fn find_set_defaults(name: [:0]const u8) ?*const SetDefaults {
 }
 
 pub const FontFinder = struct {
-    config: *c.FcConfig,
+    /// Null until `fill`.
+    config: ?*c.FcConfig = null,
     lists: []List,
+    lists_ready: u32 = 0,
     /// Of the files that were opened, to close them at the end.
     maps: []Map,
     maps_count: u32 = 0,
 
-    pub const Options = struct {
-        families: []const Family,
-        /// How many files may be open. The same as the fonts that the app may open.
-        files_max: u32,
-    };
+    pub const Options = lists.Options;
 
-    pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
+    pub fn init(allocator: std.mem.Allocator, options: Options) lists.Error!FontFinder {
+        return lists.init_filled(FontFinder, allocator, options);
+    }
 
-    pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
+    /// With room for what `fill` finds.
+    pub fn prepare(allocator: std.mem.Allocator, options: Options) lists.Error!FontFinder {
         assert(options.families.len > 0);
         assert(options.files_max > 0);
-        const maps = try allocator.alloc(Map, options.files_max);
-        errdefer allocator.free(maps);
-        const lists = try allocator.alloc(List, options.families.len);
-        errdefer allocator.free(lists);
+        const maps = try stdx.reserve(allocator, Map, options.files_max);
+        errdefer stdx.release(allocator, maps);
+        return .{ .lists = try stdx.reserve(allocator, List, options.families.len), .maps = maps };
+    }
+
+    /// Asks the system, once. It reserves nothing, so another thread may do it.
+    pub fn fill(finder: *FontFinder, families: []const Family) lists.Error!void {
+        assert(finder.config == null);
+        assert(families.len == finder.lists.len);
         // Not the one that other libraries of the process share, so nobody else can change it.
         const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
-        errdefer c.FcConfigDestroy(config);
+        finder.config = config;
         const set_defaults = find_set_defaults("FcConfigSetDefaultSubstitute");
-        var ready: u32 = 0;
-        errdefer for (lists[0..ready]) |list| c.FcFontSetDestroy(list.set);
-        for (options.families, lists, 0..) |family, *list, index| {
+        for (families, finder.lists, 0..) |family, *list, index| {
             list.* = .{ .set = try sort(config, family, set_defaults) };
-            ready += 1;
-            if (list.used_instead_of(family)) |name| {
-                files.tell_replaced(options.families, index, name);
-            }
+            finder.lists_ready += 1;
+            if (list.used_instead_of(family)) |name| files.tell_replaced(families, index, name);
         }
-        return .{ .config = config, .lists = lists, .maps = maps };
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
         for (finder.maps[0..finder.maps_count]) |map| files.unmap_file(map);
-        for (finder.lists) |list| c.FcFontSetDestroy(list.set);
-        c.FcConfigDestroy(finder.config);
-        allocator.free(finder.lists);
-        allocator.free(finder.maps);
+        for (finder.lists[0..finder.lists_ready]) |list| c.FcFontSetDestroy(list.set);
+        if (finder.config) |config| c.FcConfigDestroy(config);
+        stdx.release(allocator, finder.lists);
+        stdx.release(allocator, finder.maps);
         finder.* = undefined;
     }
 
@@ -152,7 +154,7 @@ pub const FontFinder = struct {
         config: *c.FcConfig,
         family: Family,
         set_defaults: ?*const SetDefaults,
-    ) Error!*c.FcFontSet {
+    ) lists.Error!*c.FcFontSet {
         const pattern = c.FcPatternCreate() orelse return error.OutOfMemory;
         defer c.FcPatternDestroy(pattern);
         const weight = c.FcWeightFromOpenType(family.weight);

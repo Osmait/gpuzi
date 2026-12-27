@@ -56,13 +56,14 @@ pub const KeptShapes = struct {
         assert(shapes_max > 0 and shapes_max < none / 2);
         assert(strips_max > 0 and strips_max < none - block_len);
         const blocks_count = blocks_of(strips_max);
-        const strips = try allocator.alloc(Strip, blocks_count * block_len);
-        errdefer allocator.free(strips);
-        const links = try allocator.alloc(u32, blocks_count);
-        errdefer allocator.free(links);
-        const shapes = try allocator.alloc(Shape, shapes_max);
-        errdefer allocator.free(shapes);
-        const buckets = try allocator.alloc(u32, std.math.ceilPowerOfTwoAssert(u32, shapes_max));
+        const strips = try stdx.reserve(allocator, Strip, blocks_count * block_len);
+        errdefer stdx.release(allocator, strips);
+        const links = try stdx.reserve(allocator, u32, blocks_count);
+        errdefer stdx.release(allocator, links);
+        const shapes = try stdx.reserve(allocator, Shape, shapes_max);
+        errdefer stdx.release(allocator, shapes);
+        const buckets_count = std.math.ceilPowerOfTwoAssert(u32, shapes_max);
+        const buckets = try stdx.reserve(allocator, u32, buckets_count);
         @memset(buckets, none);
         const kept: KeptShapes = .{
             .strips = strips,
@@ -83,10 +84,10 @@ pub const KeptShapes = struct {
     }
 
     pub fn deinit(kept: *KeptShapes, allocator: std.mem.Allocator) void {
-        allocator.free(kept.buckets);
-        allocator.free(kept.shapes);
-        allocator.free(kept.links);
-        allocator.free(kept.strips);
+        stdx.release(allocator, kept.buckets);
+        stdx.release(allocator, kept.shapes);
+        stdx.release(allocator, kept.links);
+        stdx.release(allocator, kept.strips);
         kept.* = undefined;
     }
 

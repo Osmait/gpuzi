@@ -75,10 +75,29 @@ fn check_tokens(file: File, tree: *const Ast, report: *Report) void {
             const note = "changes results between builds";
             report.add(.float_mode, file.path, line_of(tree, token), note);
         }
+        if (is_library) check_reserve(file, tree, token, report);
         check_silent_catch(file, tree, token, report);
         check_run_folder(file, tree, token, report);
         if (file.deterministic) check_ambient(file, tree, token, report);
     }
+}
+
+/// Zig writes a mark in all that an allocator gives and takes back, also in `safe`, and then an app
+/// takes the memory of its limits and not the one that it uses. The tests want the marks.
+fn check_reserve(file: File, tree: *const Ast, token: Ast.TokenIndex, report: *Report) void {
+    const is_reserving = for ([_][]const u8{ "alloc", "alignedAlloc", "free" }) |name| {
+        if (follows(tree, token, &.{ "allocator", ".", name, "(" })) break true;
+    } else false;
+    if (!is_reserving or std.mem.endsWith(u8, file.path, "_test.zig")) return;
+    for ([_][]const u8{ "src/simulator/", "src/stdx/reserve.zig" }) |place| {
+        if (std.mem.startsWith(u8, file.path, place)) return;
+    }
+    for (tree.rootDecls()) |node| {
+        if (tree.nodeTag(node) != .test_decl) continue;
+        if (token > tree.firstToken(node) and token < tree.lastToken(node)) return;
+    }
+    const note = "writes in all of it in a safe build; use `stdx.reserve` and `stdx.release`";
+    report.add(.marked_reserve, file.path, line_of(tree, token), note);
 }
 
 fn check_ambient(file: File, tree: *const Ast, token: Ast.TokenIndex, report: *Report) void {

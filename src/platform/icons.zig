@@ -115,15 +115,15 @@ pub const IconFinder = struct {
     /// Reads the index of the theme and of those it inherits. A theme that is missing is not an
     /// error: hicolor and the loose files remain.
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!IconFinder {
-        const names = try allocator.alloc(u8, names_size);
-        errdefer allocator.free(names);
-        const directories = try allocator.alloc(Directory, options.directories_max);
-        errdefer allocator.free(directories);
-        const missing = try allocator.alloc(std.atomic.Value(u64), missing_max);
-        errdefer allocator.free(missing);
+        const names = try stdx.reserve(allocator, u8, names_size);
+        errdefer stdx.release(allocator, names);
+        const directories = try stdx.reserve(allocator, Directory, options.directories_max);
+        errdefer stdx.release(allocator, directories);
+        const missing = try stdx.reserve(allocator, std.atomic.Value(u64), missing_max);
+        errdefer stdx.release(allocator, missing);
         @memset(missing, .init(0));
-        const index = try allocator.alloc(u8, options.index_bytes_max);
-        defer allocator.free(index);
+        const index = try stdx.reserve(allocator, u8, options.index_bytes_max);
+        defer stdx.release(allocator, index);
         var finder: IconFinder = .{
             .names = names,
             .directories = directories,
@@ -145,9 +145,9 @@ pub const IconFinder = struct {
     }
 
     pub fn deinit(finder: *IconFinder, allocator: std.mem.Allocator) void {
-        allocator.free(finder.missing);
-        allocator.free(finder.directories);
-        allocator.free(finder.names);
+        stdx.release(allocator, finder.missing);
+        stdx.release(allocator, finder.directories);
+        stdx.release(allocator, finder.names);
         finder.* = undefined;
     }
 

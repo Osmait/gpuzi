@@ -439,19 +439,19 @@ pub const Frame = struct {
         errdefer target.deinit(allocator);
         var target_next: scene.Scene = try .init(allocator, limits.primitives);
         errdefer target_next.deinit(allocator);
-        const repaints = try allocator.alloc(u32, limits.views);
-        errdefer allocator.free(repaints);
+        const repaints = try stdx.reserve(allocator, u32, limits.views);
+        errdefer stdx.release(allocator, repaints);
         // One inside the other, so there is at most one for each depth.
-        const lit = try allocator.alloc(stdx.Handle, limits.view_depth);
-        errdefer allocator.free(lit);
+        const lit = try stdx.reserve(allocator, stdx.Handle, limits.view_depth);
+        errdefer stdx.release(allocator, lit);
         // Each list that may come has room, so none of those that wait for one is forgotten.
-        const placeless = try allocator.alloc(ElementId, limits.scrolls);
-        errdefer allocator.free(placeless);
+        const placeless = try stdx.reserve(allocator, ElementId, limits.scrolls);
+        errdefer stdx.release(allocator, placeless);
         var repeated_keys: RepeatedKeys = try .init(allocator, limits);
         errdefer repeated_keys.deinit(allocator);
-        const areas = try allocator.alloc(HitArea, lists_count * limits.hit_areas);
-        errdefer allocator.free(areas);
-        const stops = try allocator.alloc(Stop, lists_count * limits.keys);
+        const areas = try stdx.reserve(allocator, HitArea, lists_count * limits.hit_areas);
+        errdefer stdx.release(allocator, areas);
+        const stops = try stdx.reserve(allocator, Stop, lists_count * limits.keys);
         var shots: [shots_count]Shot = undefined;
         for (&shots, 2..) |*shot, position| {
             shot.* = .{
@@ -489,11 +489,11 @@ pub const Frame = struct {
         frame.engine.deinit(allocator);
         frame.scene.deinit(allocator);
         frame.next.scene.deinit(allocator);
-        allocator.free(frame.areas_all);
-        allocator.free(frame.stops_all);
-        allocator.free(frame.repaints);
-        allocator.free(frame.lit);
-        allocator.free(frame.placeless);
+        stdx.release(allocator, frame.areas_all);
+        stdx.release(allocator, frame.stops_all);
+        stdx.release(allocator, frame.repaints);
+        stdx.release(allocator, frame.lit);
+        stdx.release(allocator, frame.placeless);
         frame.repeated_keys.deinit(allocator);
         frame.* = undefined;
     }

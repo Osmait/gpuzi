@@ -67,6 +67,12 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .bad = source("const assert = std.debug.assert;\n"),
         .good = source("const assert = stdx.assert; // Not std.debug.assert.\n"),
     },
+    .marked_reserve = .{
+        .bad = source("fn init(allocator: A) !T {\n    return allocator.alloc(u8, 9);\n}\n"),
+        .good = source("fn init(allocator: A) !T {\n" ++
+            "    return stdx.reserve(allocator, u8, 9);\n}\n" ++
+            "test \"it\" {\n    allocator.free(try allocator.alloc(u8, 9));\n}\n"),
+    },
     .log_scope = .{
         .bad = source("fn run() void {\n    std.log.warn(\"late\", .{});\n}\n"),
         .good = source("fn run() void {\n    stdx.log.warn(\"late\", .{});\n}\n"),

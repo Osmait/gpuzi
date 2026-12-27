@@ -164,7 +164,7 @@ pub const Ui = struct {
             if (has_inspector) &.{Inspector.kind} else &.{},
         });
         // The store keeps what it needs of them.
-        defer allocator.free(kinds);
+        defer stdx.release(allocator, kinds);
         var store: core.Store = try .init(allocator, kinds);
         errdefer store.deinit(allocator);
         try store.reserve_shortcuts(allocator, options.shortcuts_max);
@@ -176,8 +176,8 @@ pub const Ui = struct {
         assert(options.windows <= windows_max);
         var pages: platform.SmallPages = .{ .inner = allocator };
         const small = pages.allocator();
-        const windows = try allocator.alloc(AppWindow, options.windows);
-        errdefer allocator.free(windows);
+        const windows = try stdx.reserve(allocator, AppWindow, options.windows);
+        errdefer stdx.release(allocator, windows);
         var windows_ready: usize = 0;
         errdefer for (windows[0..windows_ready]) |*window| window.deinit(allocator);
         for (windows, 0..) |*window, index| {
@@ -262,7 +262,7 @@ pub const Ui = struct {
         if (ui.inspector) |inspector| inspector.destroy(allocator, &ui.store);
         if (ui.reload) |*reload| reload.deinit(&ui.sources.channels);
         for (ui.windows) |*some| some.deinit(allocator);
-        allocator.free(ui.windows);
+        stdx.release(allocator, ui.windows);
         ui.images.deinit(allocator);
         ui.videos.deinit(allocator);
         ui.native_views.deinit();

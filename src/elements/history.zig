@@ -49,14 +49,14 @@ pub const History = struct {
         allocator: std.mem.Allocator,
         text_size_max: u32,
     ) std.mem.Allocator.Error!History {
-        const steps = try allocator.alloc(Step, steps_max);
-        errdefer allocator.free(steps);
-        return .{ .steps = steps, .bytes = try allocator.alloc(u8, text_size_max * 2) };
+        const steps = try stdx.reserve(allocator, Step, steps_max);
+        errdefer stdx.release(allocator, steps);
+        return .{ .steps = steps, .bytes = try stdx.reserve(allocator, u8, text_size_max * 2) };
     }
 
     pub fn deinit(history: *History, allocator: std.mem.Allocator) void {
-        allocator.free(history.bytes);
-        allocator.free(history.steps);
+        stdx.release(allocator, history.bytes);
+        stdx.release(allocator, history.steps);
         history.* = undefined;
     }
 

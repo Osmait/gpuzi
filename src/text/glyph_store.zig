@@ -75,15 +75,15 @@ pub const GlyphStore = struct {
         const count = blocks_for(glyphs_max);
         assert(count > 0);
         assert(count < none);
-        const blocks = try allocator.alloc(Block, count);
-        errdefer allocator.free(blocks);
-        const next = try allocator.alloc(u32, count);
+        const blocks = try stdx.reserve(allocator, Block, count);
+        errdefer stdx.release(allocator, blocks);
+        const next = try stdx.reserve(allocator, u32, count);
         return .{ .blocks = blocks, .next = next };
     }
 
     pub fn deinit(store: *GlyphStore, allocator: std.mem.Allocator) void {
-        allocator.free(store.blocks);
-        allocator.free(store.next);
+        stdx.release(allocator, store.blocks);
+        stdx.release(allocator, store.next);
         store.* = undefined;
     }
 

@@ -36,11 +36,11 @@ pub const Room = struct {
         capacity: u32,
         count_max: u32,
     ) std.mem.Allocator.Error!Room {
-        return .{ .capacity = capacity, .holes = try allocator.alloc(Span, count_max) };
+        return .{ .capacity = capacity, .holes = try stdx.reserve(allocator, Span, count_max) };
     }
 
     pub fn deinit(room: *Room, allocator: std.mem.Allocator) void {
-        allocator.free(room.holes);
+        stdx.release(allocator, room.holes);
         room.* = undefined;
     }
 

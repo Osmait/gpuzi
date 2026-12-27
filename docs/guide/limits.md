@@ -32,8 +32,11 @@ To know how much your app uses, open the inspector with Ctrl+Shift+I and press M
 
 All of it is reserved at the start, and most of it is not used yet. Many systems give pages of 2 MB, and then
 they count 2 MB from the first byte that is written in each one. gpuzi asks for small pages in what it reserves
-for a window. What your app reserves for itself is yours: if its memory looks too high, look there first. A
-program that wants small pages everywhere says it at its start, with `prctl` and `PR_SET_THP_DISABLE`.
+for a window. What your app reserves for itself is yours: if its memory looks too high, look there first.
+A program that wants small pages everywhere says it at its start, with `prctl` and `PR_SET_THP_DISABLE`.
+
+Reserve your own large lists with `gpuzi.reserve`, and give them back with `gpuzi.release`. In a `safe` build
+`alloc` writes in all that it gives, and what is written takes memory, also when nobody uses it.
 
 ## When one is not enough
 

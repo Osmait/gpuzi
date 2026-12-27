@@ -2,6 +2,8 @@
 //! answers null instead of failing.
 
 const std = @import("std");
+const reserve = @import("reserve.zig").reserve;
+const release = @import("reserve.zig").release;
 const assert = @import("assert.zig").assert;
 
 pub const Handle = struct {
@@ -21,11 +23,11 @@ pub fn Pool(comptime T: type) type {
 
         pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Self {
             assert(capacity > 0);
-            const values = try allocator.alloc(T, capacity);
-            errdefer allocator.free(values);
-            const generations = try allocator.alloc(u32, capacity);
-            errdefer allocator.free(generations);
-            const free = try allocator.alloc(u32, capacity);
+            const values = try reserve(allocator, T, capacity);
+            errdefer release(allocator, values);
+            const generations = try reserve(allocator, u32, capacity);
+            errdefer release(allocator, generations);
+            const free = try reserve(allocator, u32, capacity);
 
             @memset(generations, 0);
             for (free, 0..) |*slot, position| slot.* = capacity - 1 - @as(u32, @intCast(position));
@@ -38,9 +40,9 @@ pub fn Pool(comptime T: type) type {
         }
 
         pub fn deinit(pool: *Self, allocator: std.mem.Allocator) void {
-            allocator.free(pool.values);
-            allocator.free(pool.generations);
-            allocator.free(pool.free);
+            release(allocator, pool.values);
+            release(allocator, pool.generations);
+            release(allocator, pool.free);
             pool.* = undefined;
         }
 

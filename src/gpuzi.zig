@@ -67,6 +67,13 @@ pub const Context = core.Context;
 pub const Lease = core.Lease;
 /// Any entity, without its type: `Entity.view` gives it, for `Element.view`.
 pub const Handle = stdx.Handle;
+/// As `alloc` of an allocator, without writing in what it gives: what your app reserves for its
+/// limits takes no memory until it is used. In a debug build it is `alloc`.
+pub const reserve = stdx.reserve;
+/// The same with another alignment, as `alignedAlloc`.
+pub const reserve_aligned = stdx.reserve_aligned;
+/// What `reserve` gave.
+pub const release = stdx.release;
 /// A function of an entity with all that it takes, for a click: `Context.on`.
 pub const Handler = core.Handler;
 /// A function of an entity that is given something, such as a `Typed` in `Keys.on_text`.

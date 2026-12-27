@@ -240,12 +240,12 @@ fn Writable(comptime has_lines: bool) type {
             assert(has_lines or options.bytes_max <= line_glyphs_max);
             assert(options.box.text == null);
             assert(options.box.view == null);
-            const room = try allocator.alloc(u8, options.bytes_max);
-            errdefer allocator.free(room);
-            const joining = try allocator.alloc(u8, options.bytes_max);
-            errdefer allocator.free(joining);
-            const parts = try allocator.alloc(core.Text.Part, options.parts_max);
-            errdefer allocator.free(parts);
+            const room = try stdx.reserve(allocator, u8, options.bytes_max);
+            errdefer stdx.release(allocator, room);
+            const joining = try stdx.reserve(allocator, u8, options.bytes_max);
+            errdefer stdx.release(allocator, joining);
+            const parts = try stdx.reserve(allocator, core.Text.Part, options.parts_max);
+            errdefer stdx.release(allocator, parts);
             return .{ .data = .{
                 .allocator = allocator,
                 .editor = .{
@@ -261,9 +261,9 @@ fn Writable(comptime has_lines: bool) type {
 
         pub fn deinit(field: *Self) void {
             field.data.editor.history.deinit(field.data.allocator);
-            field.data.allocator.free(field.data.parts);
-            field.data.allocator.free(field.data.joining);
-            field.data.allocator.free(field.data.editor.room);
+            stdx.release(field.data.allocator, field.data.parts);
+            stdx.release(field.data.allocator, field.data.joining);
+            stdx.release(field.data.allocator, field.data.editor.room);
             field.* = undefined;
         }
 

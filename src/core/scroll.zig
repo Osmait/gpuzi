@@ -450,13 +450,13 @@ pub const Scrolls = struct {
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Scrolls {
         assert(capacity < std.math.maxInt(u16));
-        const entries = try allocator.alloc(Entry, capacity);
+        const entries = try stdx.reserve(allocator, Entry, capacity);
         @memset(entries, .{});
         return .{ .entries = entries };
     }
 
     pub fn deinit(scrolls: *Scrolls, allocator: std.mem.Allocator) void {
-        allocator.free(scrolls.entries);
+        stdx.release(allocator, scrolls.entries);
         scrolls.* = undefined;
     }
 

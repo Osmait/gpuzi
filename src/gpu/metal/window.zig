@@ -9,6 +9,7 @@ const Format = @import("renderer.zig").Format;
 const Frame = @import("../frame_schedule.zig").Frame;
 const FrameSchedule = @import("../frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("../glyphs.zig").Glyphs;
+const ImageQueue = @import("../image_queue.zig").ImageQueue;
 const Id = objc.Id;
 const Picture = @import("picture.zig").Picture;
 const Popup = @import("popups.zig").Popup;
@@ -41,6 +42,8 @@ pub const Window = struct {
     glyphs: Glyphs,
     durations: [frames_in_flight]?u64 = @splat(null),
     popups: [popups_max]Popup = @splat(.{}),
+    queue: ImageQueue = .{},
+    is_behind: bool = false,
 
     pub const Options = struct {
         /// The `CAMetalLayer`. It must outlive the window.
@@ -216,12 +219,14 @@ pub const Window = struct {
         defer pool.end();
         window.schedule.submitted(frame);
         // As late as it can be, because the layer has only three to lend.
+        const asked_ns = now_ns();
         const drawable = send(Id, window.layer_of(), "nextDrawable", .{}) orelse {
             // Its glyphs never left, so the next frame starts with the same ones to bring.
             window.schedule.rendered(frame.slot);
             window.schedule.released(frame.swapchain);
             return false;
         };
+        if (window.queue.waited(now_ns() - asked_ns)) window.is_behind = true;
         window.renderer.?.draw(frame.slot, .{
             .texture = send(Id, drawable, "texture", .{}),
             .size = window.frame_size(),
@@ -233,6 +238,12 @@ pub const Window = struct {
         };
         window.glyphs.submitted(frame.slot);
         return true;
+    }
+
+    /// The next refresh should pass without a frame, once: all of them are seen one later.
+    pub fn take_behind(window: *Window) bool {
+        defer window.is_behind = false;
+        return window.is_behind;
     }
 
     /// Draws a popup after a frame that `finish` accepted. Returns false when it keeps the last
@@ -328,6 +339,12 @@ pub const Window = struct {
         return null;
     }
 };
+
+fn now_ns() u64 {
+    var time: std.c.timespec = undefined;
+    assert(std.c.clock_gettime(.MONOTONIC, &time) == 0);
+    return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
+}
 
 /// Before anything is drawn in a layer, which has no device until then.
 pub fn prepare_layer(layer: Id, device: *const Device, colors: stdx.Colors) void {

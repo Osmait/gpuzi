@@ -31,11 +31,11 @@ pub const LetterSizes = struct {
     ) std.mem.Allocator.Error!LetterSizes {
         const count = std.math.clamp(shapes_max / ways, 1, buckets_max);
         const power = std.math.floorPowerOfTwo(u32, count);
-        return .{ .buckets = try allocator.alloc(Bucket, power) };
+        return .{ .buckets = try stdx.reserve(allocator, Bucket, power) };
     }
 
     pub fn deinit(sizes: *LetterSizes, allocator: std.mem.Allocator) void {
-        allocator.free(sizes.buckets);
+        stdx.release(allocator, sizes.buckets);
         sizes.* = undefined;
     }
 

@@ -58,8 +58,8 @@ pub const ImageApp = struct {
             const room_size = scene.png.encode_room_size(image.width, image.height);
             // What does not get smaller takes what it had and a little for each piece of it.
             const file_size_max = room_size + room_size / 1024 + 4096;
-            const room = try allocator.alloc(u8, room_size + file_size_max);
-            defer allocator.free(room);
+            const room = try stdx.reserve(allocator, u8, room_size + file_size_max);
+            defer stdx.release(allocator, room);
             const file = try scene.png.encode_for(
                 image.pixels,
                 image.width,

@@ -559,11 +559,11 @@ pub const Scene = struct {
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Scene {
         assert(capacity > 0);
-        return .{ .primitives = try allocator.alloc(Primitive, capacity) };
+        return .{ .primitives = try stdx.reserve(allocator, Primitive, capacity) };
     }
 
     pub fn deinit(scene: *Scene, allocator: std.mem.Allocator) void {
-        allocator.free(scene.primitives);
+        stdx.release(allocator, scene.primitives);
         scene.* = undefined;
     }
 

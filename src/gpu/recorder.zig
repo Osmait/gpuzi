@@ -37,7 +37,7 @@ pub const BlankPicture = struct {
 
     fn init(owner: *Recorder, size: Size) !BlankPicture {
         const count = picture_bytes(size) orelse return error.PictureTooLarge;
-        const pixels = try memory.alloc(u8, count);
+        const pixels = try stdx.reserve(memory, u8, count);
         @memset(pixels, 0);
         owner.pictures_alive += 1;
         return .{ .owner = owner, .size = size, .pixels = pixels };
@@ -45,7 +45,7 @@ pub const BlankPicture = struct {
 
     pub fn deinit(picture: *BlankPicture) void {
         picture.owner.pictures_alive -= 1;
-        memory.free(picture.pixels);
+        stdx.release(memory, picture.pixels);
         picture.* = undefined;
     }
 
@@ -109,20 +109,20 @@ pub const Recorder = struct {
         assert(primitives_max > 0);
         var glyphs: Glyphs = try .init(allocator, limits);
         errdefer glyphs.deinit(allocator);
-        const staging = try allocator.alloc(u8, limits.upload_bytes * frames_in_flight);
-        errdefer allocator.free(staging);
+        const staging = try stdx.reserve(allocator, u8, limits.upload_bytes * frames_in_flight);
+        errdefer stdx.release(allocator, staging);
         return .{
             .schedule = .init(size),
-            .primitives = try allocator.alloc(scene.Primitive, primitives_max),
+            .primitives = try stdx.reserve(allocator, scene.Primitive, primitives_max),
             .glyphs = glyphs,
             .staging = staging,
         };
     }
 
     pub fn deinit(recorder: *Recorder, allocator: std.mem.Allocator) void {
-        allocator.free(recorder.staging);
+        stdx.release(allocator, recorder.staging);
         recorder.glyphs.deinit(allocator);
-        allocator.free(recorder.primitives);
+        stdx.release(allocator, recorder.primitives);
         recorder.* = undefined;
     }
 

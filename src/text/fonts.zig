@@ -342,10 +342,10 @@ pub const Fonts = struct {
             .pixels = undefined,
         };
         errdefer fonts.heap.deinit(allocator);
-        fonts.fonts = try allocator.alloc(Font, limits.fonts);
-        errdefer allocator.free(fonts.fonts);
-        fonts.pixels = try allocator.alloc(u8, picture_side_max * picture_side_max * 4);
-        errdefer allocator.free(fonts.pixels);
+        fonts.fonts = try stdx.reserve(allocator, Font, limits.fonts);
+        errdefer stdx.release(allocator, fonts.fonts);
+        fonts.pixels = try stdx.reserve(allocator, u8, picture_side_max * picture_side_max * 4);
+        errdefer stdx.release(allocator, fonts.pixels);
         fonts.kept = try .init(allocator, limits.kept_size);
         errdefer fonts.kept.deinit(allocator);
         fonts.buffer = c.hb_buffer_create().?;
@@ -372,8 +372,8 @@ pub const Fonts = struct {
         assert(fonts.heap.taken_count == 0);
         c.hb_buffer_destroy(fonts.buffer);
         fonts.kept.deinit(allocator);
-        allocator.free(fonts.pixels);
-        allocator.free(fonts.fonts);
+        stdx.release(allocator, fonts.pixels);
+        stdx.release(allocator, fonts.fonts);
         fonts.heap.deinit(allocator);
         fonts.* = undefined;
     }

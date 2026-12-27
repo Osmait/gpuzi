@@ -82,11 +82,11 @@ pub const Recording = struct {
         bytes_max: u32,
     ) std.mem.Allocator.Error!Recording {
         assert(bytes_max >= size_min);
-        return .{ .bytes = try allocator.alloc(u8, bytes_max) };
+        return .{ .bytes = try stdx.reserve(allocator, u8, bytes_max) };
     }
 
     pub fn deinit(recording: *Recording, allocator: std.mem.Allocator) void {
-        allocator.free(recording.bytes);
+        stdx.release(allocator, recording.bytes);
         recording.* = undefined;
     }
 

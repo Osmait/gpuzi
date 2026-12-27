@@ -89,6 +89,7 @@ pub const MacWindow = struct {
     busy: ?Busy = null,
     /// Inside of `wait`, so what arrives has to end it.
     is_waiting: bool = false,
+    has_waited: bool = false,
     is_woken: bool = false,
     /// AppKit handles an event, which may take as long as the person holds the button.
     is_sending: bool = false,
@@ -244,7 +245,13 @@ pub const MacWindow = struct {
         const limit_ms = if (window.queue.count > 0) 0 else list.timeout(now_ns(), asked);
         window.watcher.prepare(&list);
         window.is_waiting = true;
-        window.take_events(limit_ms);
+        // The system starts the app inside of the first one, which takes long. A window that is
+        // already open gets its first frame before that.
+        const has_window = for (&window.surfaces) |*each| {
+            if (each.* != null) break true;
+        } else false;
+        if (window.has_waited or !has_window) window.take_events(limit_ms);
+        window.has_waited = true;
         window.is_waiting = false;
         if (window.failure) |failure| {
             window.failure = null;
@@ -400,6 +407,12 @@ pub const MacWindow = struct {
         const pool: objc.Pool = .start();
         defer pool.end();
         window.surfaces[which.index()].?.show_popups(boxes);
+    }
+
+    /// The frame that is on its way is told as taken one refresh later, so that the ones that wait
+    /// for the screen get there.
+    pub fn skip_refresh(window: *MacWindow, which: WindowIndex) void {
+        window.surfaces[which.index()].?.skips_refresh = true;
     }
 
     /// After the frame that left them their place.

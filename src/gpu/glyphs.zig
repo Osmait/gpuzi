@@ -162,14 +162,14 @@ pub const Glyphs = struct {
         errdefer pictures.deinit(allocator);
         return .{
             .atlases = .init(.{ .letter = letters, .picture = pictures }),
-            .upload_list = try allocator.alloc(Upload, limits.uploads_max),
+            .upload_list = try stdx.reserve(allocator, Upload, limits.uploads_max),
             .limits = limits,
             .id = made_count.fetchAdd(1, .monotonic) + 1,
         };
     }
 
     pub fn deinit(glyphs: *Glyphs, allocator: std.mem.Allocator) void {
-        allocator.free(glyphs.upload_list);
+        stdx.release(allocator, glyphs.upload_list);
         for (&glyphs.atlases.values) |*atlas| atlas.deinit(allocator);
         glyphs.* = undefined;
     }

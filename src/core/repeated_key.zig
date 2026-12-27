@@ -3,6 +3,7 @@
 //! would say why. It is a mistake of the app, so only a debug build looks.
 
 const std = @import("std");
+const stdx = @import("stdx");
 const builtin = @import("builtin");
 const ElementId = @import("keys.zig").ElementId;
 const Limits = @import("limits.zig").Limits;
@@ -40,11 +41,11 @@ pub const RepeatedKeys = struct {
     pub fn init(allocator: std.mem.Allocator, limits: Limits) !RepeatedKeys {
         // An element that says nothing of keys may scroll, and the other way around.
         const count = if (looks) limits.keys + limits.scrolls else 0;
-        return .{ .named = try allocator.alloc(Named, count) };
+        return .{ .named = try stdx.reserve(allocator, Named, count) };
     }
 
     pub fn deinit(keys: *RepeatedKeys, allocator: std.mem.Allocator) void {
-        allocator.free(keys.named);
+        stdx.release(allocator, keys.named);
         keys.* = undefined;
     }
 

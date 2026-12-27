@@ -49,6 +49,9 @@ pub const PointerShape = @import("pointer_shape.zig").PointerShape;
 pub const Pool = @import("pool.zig").Pool;
 pub const Modifiers = @import("stroke.zig").Modifiers;
 pub const Prng = @import("prng.zig").Prng;
+pub const release = @import("reserve.zig").release;
+pub const reserve = @import("reserve.zig").reserve;
+pub const reserve_aligned = @import("reserve.zig").reserve_aligned;
 pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
 pub const small_of = @import("stroke.zig").small_of;
@@ -125,6 +128,7 @@ test {
     _ = @import("pointer_shape.zig");
     _ = @import("pool.zig");
     _ = @import("prng.zig");
+    _ = @import("reserve.zig");
     _ = @import("shape.zig");
     _ = @import("stroke.zig");
     _ = @import("tray.zig");

@@ -24,14 +24,14 @@ pub const Telling = struct {
     /// With room for telling something to every entity that there may be.
     pub fn init(allocator: std.mem.Allocator, entities_max: u32) std.mem.Allocator.Error!Telling {
         const room = @max(count_least, entities_max);
-        const handlers = try allocator.alloc(Handler, room);
-        errdefer allocator.free(handlers);
-        return .{ .handlers = handlers, .depths = try allocator.alloc(u8, room) };
+        const handlers = try stdx.reserve(allocator, Handler, room);
+        errdefer stdx.release(allocator, handlers);
+        return .{ .handlers = handlers, .depths = try stdx.reserve(allocator, u8, room) };
     }
 
     pub fn deinit(telling: *Telling, allocator: std.mem.Allocator) void {
-        allocator.free(telling.handlers);
-        allocator.free(telling.depths);
+        stdx.release(allocator, telling.handlers);
+        stdx.release(allocator, telling.depths);
         telling.* = undefined;
     }
 

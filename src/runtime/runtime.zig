@@ -340,7 +340,7 @@ pub const App = struct {
             some.content.deinit(allocator);
             other.* = null;
         };
-        allocator.free(app.others);
+        stdx.release(allocator, app.others);
         app.others = &.{};
     }
 

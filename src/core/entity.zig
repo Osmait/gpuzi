@@ -880,8 +880,8 @@ const Storage = struct {
 
     fn init(allocator: std.mem.Allocator, kind: Kind, first: u32) std.mem.Allocator.Error!Storage {
         const size = @as(u64, kind.size) * kind.entities_max;
-        const values = try allocator.alignedAlloc(u8, .fromByteUnits(alignment_max), size);
-        errdefer allocator.free(values);
+        const values = try stdx.reserve_aligned(allocator, u8, .fromByteUnits(alignment_max), size);
+        errdefer stdx.release(allocator, values);
         const slots = try stdx.Pool(Slot).init(allocator, kind.entities_max);
         return .{ .kind = kind, .first = first, .slots = slots, .values = values };
     }
@@ -893,7 +893,7 @@ const Storage = struct {
             if (storage.kind.deinit) |deinit_value| deinit_value(storage.value_at(@intCast(local)));
         }
         storage.slots.deinit(allocator);
-        allocator.free(storage.values);
+        stdx.release(allocator, storage.values);
         storage.* = undefined;
     }
 
@@ -1033,13 +1033,13 @@ const ViewSet = struct {
     count: u32 = 0,
 
     fn init(allocator: std.mem.Allocator, words: usize) std.mem.Allocator.Error!ViewSet {
-        const set: ViewSet = .{ .words = try allocator.alloc(u64, words) };
+        const set: ViewSet = .{ .words = try stdx.reserve(allocator, u64, words) };
         @memset(set.words, 0);
         return set;
     }
 
     fn deinit(set: ViewSet, allocator: std.mem.Allocator) void {
-        allocator.free(set.words);
+        stdx.release(allocator, set.words);
     }
 
     /// Whoever calls knows that it is alive. Twice is the same as once.
@@ -1150,8 +1150,8 @@ pub const Store = struct {
     pub fn init(allocator: std.mem.Allocator, kinds: []const Kind) std.mem.Allocator.Error!Store {
         assert(kinds.len > 0);
         assert(kinds.len <= kinds_max);
-        const storages = try allocator.alloc(Storage, kinds.len);
-        errdefer allocator.free(storages);
+        const storages = try stdx.reserve(allocator, Storage, kinds.len);
+        errdefer stdx.release(allocator, storages);
         var total: u32 = 0;
         var ready: u32 = 0;
         errdefer for (storages[0..ready]) |*storage| storage.deinit(allocator);
@@ -1165,13 +1165,13 @@ pub const Store = struct {
             ready += 1;
             total += kind.entities_max;
         }
-        const storage_of = try allocator.alloc(u8, total);
-        errdefer allocator.free(storage_of);
+        const storage_of = try stdx.reserve(allocator, u8, total);
+        errdefer stdx.release(allocator, storage_of);
         for (storages, 0..) |storage, position| {
             @memset(storage_of[storage.first..][0..storage.kind.entities_max], @intCast(position));
         }
-        const dirty = try allocator.alloc(u64, (total + 63) / 64);
-        errdefer allocator.free(dirty);
+        const dirty = try stdx.reserve(allocator, u64, (total + 63) / 64);
+        errdefer stdx.release(allocator, dirty);
         @memset(dirty, 0);
         const moving: ViewSet = try .init(allocator, dirty.len);
         errdefer moving.deinit(allocator);
@@ -1196,15 +1196,15 @@ pub const Store = struct {
     /// Also frees the data of the entities that are left.
     pub fn deinit(store: *Store, allocator: std.mem.Allocator) void {
         for (store.storages) |*storage| storage.deinit(allocator);
-        allocator.free(store.storages);
-        allocator.free(store.storage_of);
+        stdx.release(allocator, store.storages);
+        stdx.release(allocator, store.storage_of);
         store.moving.deinit(allocator);
         store.window_readers.deinit(allocator);
         store.desktop_readers.deinit(allocator);
         store.focus_readers.deinit(allocator);
         store.telling.deinit(allocator);
-        allocator.free(store.shortcuts_room);
-        allocator.free(store.dirty);
+        stdx.release(allocator, store.shortcuts_room);
+        stdx.release(allocator, store.dirty);
         store.* = undefined;
     }
 
@@ -1493,7 +1493,7 @@ pub const Store = struct {
         count: u32,
     ) std.mem.Allocator.Error!void {
         assert(store.shortcuts_room.len == 0);
-        store.shortcuts_room = try allocator.alloc(stdx.Shortcut, count);
+        store.shortcuts_room = try stdx.reserve(allocator, stdx.Shortcut, count);
     }
 
     pub fn set_shortcuts(

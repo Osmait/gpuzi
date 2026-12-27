@@ -95,13 +95,13 @@ pub const WholeImages = struct {
         shapes_max: u32,
     ) std.mem.Allocator.Error!WholeImages {
         const count = @max(1, @min(shapes_max, entries_max));
-        const entries = try allocator.alloc(Entry, count);
+        const entries = try stdx.reserve(allocator, Entry, count);
         for (entries) |*entry| entry.is_used = false;
         return .{ .entries = entries };
     }
 
     pub fn deinit(images: *WholeImages, allocator: std.mem.Allocator) void {
-        allocator.free(images.entries);
+        stdx.release(allocator, images.entries);
         images.* = undefined;
     }
 

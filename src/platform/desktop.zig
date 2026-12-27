@@ -247,9 +247,9 @@ pub const Desktop = struct {
         var bus: Bus = try .init(allocator, if (is_real) used else unused);
         errdefer bus.deinit(allocator);
         var dialogs: [windows_max]Dialog = @splat(.{});
-        errdefer for (dialogs) |dialog| allocator.free(dialog.paths);
+        errdefer for (dialogs) |dialog| stdx.release(allocator, dialog.paths);
         for (dialogs[0..options.windows]) |*dialog| {
-            dialog.paths = try allocator.alloc(u8, if (is_real) paths_size_max else 16);
+            dialog.paths = try stdx.reserve(allocator, u8, if (is_real) paths_size_max else 16);
         }
         var instance: Instance = try .init(allocator, is_real);
         errdefer instance.deinit(allocator);
@@ -276,7 +276,7 @@ pub const Desktop = struct {
     }
 
     pub fn deinit(desktop: *Desktop, allocator: std.mem.Allocator) void {
-        for (desktop.dialogs) |dialog| allocator.free(dialog.paths);
+        for (desktop.dialogs) |dialog| stdx.release(allocator, dialog.paths);
         for (&desktop.screens) |*screen| screen.deinit();
         if (desktop.power) |*power| power.deinit(allocator);
         desktop.instance.deinit(allocator);

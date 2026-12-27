@@ -42,6 +42,7 @@ pub const IconFinder = @import("icons.zig").IconFinder;
 pub const IconPath = @import("icons.zig").Path;
 pub const FontCandidate = @import("font_files.zig").Candidate;
 pub const FontFamily = @import("font_files.zig").Family;
+pub const FontError = @import("font_lists.zig").Error;
 pub const Framing = @import("message.zig").Framing;
 pub const give_back = @import("memory.zig").give_back;
 pub const Geometry = @import("event.zig").Geometry;

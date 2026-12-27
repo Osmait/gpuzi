@@ -2,6 +2,8 @@
 //! so a deterministic layer may use it.
 
 const std = @import("std");
+const reserve = @import("reserve.zig").reserve;
+const release = @import("reserve.zig").release;
 const assert = @import("assert.zig").assert;
 const flate = std.compress.flate;
 
@@ -56,8 +58,8 @@ pub fn deflate(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     // The compressor wants some room from the start.
     var compressed: std.Io.Writer.Allocating = try .initCapacity(allocator, 4096);
     errdefer compressed.deinit();
-    const window = try allocator.alloc(u8, flate.max_window_len);
-    defer allocator.free(window);
+    const window = try reserve(allocator, u8, flate.max_window_len);
+    defer release(allocator, window);
     var compress: flate.Compress = try .init(&compressed.writer, window, .zlib, .level_6);
     try compress.writer.writeAll(bytes);
     try compress.finish();

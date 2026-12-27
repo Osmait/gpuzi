@@ -141,14 +141,14 @@ pub const Composer = struct {
         errdefer composer.fonts.deinit(allocator);
         composer.bidi = try .init(allocator, limits.characters);
         errdefer composer.bidi.deinit(allocator);
-        composer.families = try allocator.alloc(FontId, options.families);
-        errdefer allocator.free(composer.families);
-        composer.spaces = try allocator.alloc(Space, options.families);
-        errdefer allocator.free(composer.spaces);
-        composer.has_plain = try allocator.alloc(bool, options.families);
-        errdefer allocator.free(composer.has_plain);
-        composer.opened = try allocator.alloc(Opened, limits.fonts.fonts);
-        errdefer allocator.free(composer.opened);
+        composer.families = try stdx.reserve(allocator, FontId, options.families);
+        errdefer stdx.release(allocator, composer.families);
+        composer.spaces = try stdx.reserve(allocator, Space, options.families);
+        errdefer stdx.release(allocator, composer.spaces);
+        composer.has_plain = try stdx.reserve(allocator, bool, options.families);
+        errdefer stdx.release(allocator, composer.has_plain);
+        composer.opened = try stdx.reserve(allocator, Opened, limits.fonts.fonts);
+        errdefer stdx.release(allocator, composer.opened);
         composer.answers = try allocator.create([answers_count]Answer);
         errdefer allocator.destroy(composer.answers);
         @memset(composer.answers, .{});
@@ -168,10 +168,10 @@ pub const Composer = struct {
 
     pub fn deinit(composer: *Composer, allocator: std.mem.Allocator) void {
         allocator.destroy(composer.answers);
-        allocator.free(composer.opened);
-        allocator.free(composer.has_plain);
-        allocator.free(composer.spaces);
-        allocator.free(composer.families);
+        stdx.release(allocator, composer.opened);
+        stdx.release(allocator, composer.has_plain);
+        stdx.release(allocator, composer.spaces);
+        stdx.release(allocator, composer.families);
         composer.bidi.deinit(allocator);
         composer.fonts.deinit(allocator);
         composer.* = undefined;
