@@ -316,7 +316,7 @@ pub const Editor = struct {
 
     /// The end of the next word, past spaces and signs.
     fn word_after(editor: *const Editor, offset: u32) u32 {
-        const from = places.word_start_before(editor.bytes(), offset);
+        const from = text.word_start_before(editor.bytes(), offset);
         var words: text.Words = .init(editor.bytes()[from..]);
         while (words.next()) |word| {
             const start = from + word.offset;
@@ -345,13 +345,13 @@ const SearchBefore = struct {
     looked_count: u32 = 0,
 
     fn find(search: *SearchBefore) u32 {
-        var from = places.word_start_before(search.bytes, search.end);
+        var from = text.word_start_before(search.bytes, search.end);
         while (true) {
             if (search.last_of(from)) |found| return places.boundary_to(search.bytes, found);
             if (from == 0) return 0;
             // Only spaces and signs from here on, so they are not read again.
             search.end = from;
-            from = places.word_start_before(search.bytes, from);
+            from = text.word_start_before(search.bytes, from);
         }
     }
 
@@ -719,7 +719,7 @@ test "editor: in a long line, a letter, a word and a press read only what is nea
         const end: u32 = @intCast(count * piece.len);
         const written = room[0..end];
         try testing.expect(end - text.grapheme_start_before(written, end) <= 4);
-        if (piece.len > 3) try testing.expect(end - places.word_start_before(written, end) <= 16);
+        if (piece.len > 3) try testing.expect(end - text.word_start_before(written, end) <= 16);
         // A thousand million letters if each one read the line.
         var editor: Editor = .{ .room = room, .size = end, .cursor = end, .anchor = end };
         for (0..1_000) |_| {
@@ -997,4 +997,30 @@ test "editor: what is written without spaces is undone word by word, and Thai at
     for ([_][]const u8{ "ก", "ข", "ค" }) |letter| try editor.insert(letter);
     try testing.expect(editor.undo());
     try testing.expectEqualStrings("", editor.bytes());
+}
+
+test "editor: the cursor never stops between a linker that is no mark and its consonant" {
+    for ([_][]const u8{ "\u{1cf5}\u{915}", "\u{1cf6}\u{92a}", "\u{11a3a}\u{11a0b}" }) |bytes| {
+        var room: [16]u8 = undefined;
+        var editor: Editor = .{ .room = &room };
+        try editor.insert(bytes);
+        editor.move(.left, false);
+        try testing.expectEqual(0, editor.cursor);
+        editor.move(.end, false);
+        try testing.expect(editor.delete(.left));
+        try testing.expectEqual(0, editor.size);
+    }
+}
+
+test "editor: what is near is enough in a long line of any language" {
+    const room = try testing.allocator.alloc(u8, 1 << 16);
+    defer testing.allocator.free(room);
+    for ([_][]const u8{ "слово слово, ", "汉字汉字，", "한국어 단어 " }) |piece| {
+        const count = room.len / piece.len;
+        for (0..count) |index| @memcpy(room[index * piece.len ..][0..piece.len], piece);
+        const end: u32 = @intCast(count * piece.len);
+        const written = room[0..end];
+        try testing.expect(end - text.grapheme_start_before(written, end) <= 32);
+        try testing.expect(end - text.word_start_before(written, end) <= 32);
+    }
 }

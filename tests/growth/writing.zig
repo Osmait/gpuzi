@@ -10,9 +10,6 @@ const Report = growth.Report;
 
 pub const name = "growth.writing";
 
-const size_small = 2_000;
-const size_large = size_small * growth.times;
-
 const Shape = struct {
     name: []const u8,
     piece: []const u8,
@@ -21,6 +18,9 @@ const Shape = struct {
     /// Where nothing says that a word starts, or half of a flag, without reading all before it.
     has_words: bool = true,
     has_characters: bool = true,
+    /// Larger than the part of a paragraph that is shaped again. The font of the test does not have
+    /// some letters, and those cost more, so below it both sizes would differ by that.
+    size_small: u32 = 2_000,
 };
 
 const shapes = [_]Shape{
@@ -31,7 +31,10 @@ const shapes = [_]Shape{
     .{ .name = "lines", .piece = "a line of words\n", .has_paragraphs = true },
     .{ .name = "breaks", .piece = "\n", .has_paragraphs = true, .has_words = false },
     .{ .name = "windows breaks", .piece = "ab\r\n", .has_paragraphs = true },
-    .{ .name = "chinese", .piece = "漢字", .has_words = false },
+    .{ .name = "chinese", .piece = "漢字" },
+    .{ .name = "russian", .piece = "слово ", .size_small = 8_000 },
+    .{ .name = "korean", .piece = "한국어 단어 " },
+    .{ .name = "syllables", .piece = "한국", .has_words = false },
     .{ .name = "arabic", .piece = "سلام " },
     .{ .name = "thai", .piece = "ภาษา", .has_words = false },
     .{ .name = "flags", .piece = "🇪🇸", .has_words = false, .has_characters = false },
@@ -89,7 +92,8 @@ pub fn check(gpa: std.mem.Allocator, report: *Report) !void {
     for (shapes) |shape| {
         if (!report.wants(shape.name)) continue;
         var costs: [2]Costs = undefined;
-        for (&costs, [_]u32{ size_small, size_large }) |*each, size| {
+        const size_large = shape.size_small * growth.times;
+        for (&costs, [_]u32{ shape.size_small, size_large }) |*each, size| {
             try measure(gpa, report, shape, size, each);
         }
         for ([_][]const u8{ "start", "end" }, 0..) |place, index| {
@@ -100,7 +104,7 @@ pub fn check(gpa: std.mem.Allocator, report: *Report) !void {
                     @tagName(hands[act - strokes.len]);
                 const grows: growth.Grows = if (reads_all(shape, act)) .as_content else .not;
                 const both = [2]u64{ costs[0][index][act], costs[1][index][act] };
-                const more = size_large - size_small;
+                const more = size_large - shape.size_small;
                 if (act == strokes.len and !shape.has_paragraphs) {
                     try Report.expect_growth(both, more);
                 }

@@ -43,6 +43,7 @@ pub const Utf8 = @import("utf8.zig").Utf8;
 pub const Widths = @import("lines.zig").Widths;
 pub const Word = @import("word.zig").Word;
 pub const Words = @import("word.zig").Words;
+pub const word_start_before = @import("word.zig").start_before;
 pub const Written = @import("composer.zig").Written;
 pub const blocks_for = @import("glyph_store.zig").blocks_for;
 pub const count = @import("lines.zig").count;

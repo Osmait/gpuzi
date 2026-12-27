@@ -6,8 +6,10 @@
 
 const std = @import("std");
 const properties = @import("properties.zig");
+const stdx = @import("stdx");
 const unicode = @import("unicode.zig");
-const Utf8 = @import("utf8.zig").Utf8;
+const utf8 = @import("utf8.zig");
+const Utf8 = utf8.Utf8;
 
 const Class = properties.WordClass;
 
@@ -168,6 +170,36 @@ pub const Words = struct {
     }
 };
 
+/// A place before `offset` where a word starts whatever comes before, or the start of the text, to
+/// read a long text from there. After a space or a sign one starts, unless it is a sign that joins
+/// two parts of a word or of a number.
+pub fn start_before(bytes: []const u8, offset: u32) u32 {
+    var at = offset -| 1;
+    while (at > 0) : (at -= 1) if (is_start(bytes, at)) return at;
+    return 0;
+}
+
+fn is_start(bytes: []const u8, at: u32) bool {
+    const left = bytes[at - 1];
+    const right = bytes[at];
+    if (left == '\n') return true;
+    if (right < 0x80 and !std.ascii.isAlphanumeric(right)) return false;
+    if (left < 0x80 and right < 0x80) {
+        const joins = std.mem.findScalar(u8, "_.,:;'", left) != null;
+        return !joins and !std.ascii.isAlphanumeric(left);
+    }
+    const before = utf8.read_before(bytes, at) orelse return false;
+    var after: Utf8 = .init(bytes[at..]);
+    // A space, or one that joins nothing, such as each letter of Chinese.
+    const last = unicode.lookup(before.code).word;
+    if (last != .other and last != .w_seg_space) return false;
+    const next = unicode.lookup(after.next().?.code).word;
+    return switch (next) {
+        .extend, .format, .zwj => false,
+        else => last == .other or next != .w_seg_space,
+    };
+}
+
 fn expect_words(expected: []const []const u8, bytes: []const u8) !void {
     var words: Words = .init(bytes);
     for (expected) |text| {
@@ -182,4 +214,44 @@ test "word: nothing, one, and what is between them" {
     try expect_words(&.{"\xff"}, "\xff");
     const expected = [_][]const u8{ "I", " ", "can't", "  ", "pay", " ", "$", "3.14", "." };
     try expect_words(&expected, "I can't  pay $3.14.");
+}
+
+test "word: a long text is read from near the place, and it finds the same" {
+    const parts = [_][]const u8{
+        "a",       "9",        " ",      ".",        "'",        "_",    "\n",   "\r\n",
+        "\"",
+        "слово",
+        "مرحبا",
+        "汉",
+        "，",
+        "한국",
+        "カ",
+        "א",
+        "🇩🇴",
+        "👩‍👧",
+        "\u{301}", "\u{200d}", "\u{ad}", "\u{3000}", "\u{2003}", "\xff", "\xd0", "\x80",
+    };
+    for (0..4_000) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var room: [512]u8 = undefined;
+        var size: u32 = 0;
+        for (0..12) |_| {
+            const part = parts[prng.below(parts.len)];
+            @memcpy(room[size..][0..part.len], part);
+            size += @intCast(part.len);
+        }
+        const bytes = room[0..size];
+        for (1..size + 1) |place| {
+            const start = start_before(bytes, @intCast(place));
+            try std.testing.expect(start < place);
+            var whole: Words = .init(bytes);
+            var each = whole.next().?;
+            while (each.offset < start) each = whole.next().?;
+            var near: Words = .init(bytes[start..]);
+            while (near.next()) |found| : (each = whole.next() orelse break) {
+                try std.testing.expectEqual(each.offset, start + found.offset);
+                try std.testing.expectEqual(each.size, found.size);
+            }
+        }
+    }
 }

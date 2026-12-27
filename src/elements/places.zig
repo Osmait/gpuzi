@@ -34,20 +34,6 @@ pub const Hold = struct {
     }
 };
 
-/// A place before `offset` where a word starts for certain, or the start of the text. A letter
-/// after a space or a sign is one, unless it is a sign that joins two parts of a word or a number.
-pub fn word_start_before(bytes: []const u8, offset: u32) u32 {
-    var at = offset -| 1;
-    while (at > 0) : (at -= 1) {
-        const left = bytes[at - 1];
-        if (left == '\n') return at;
-        if (left >= 0x80 or !std.ascii.isAlphanumeric(bytes[at])) continue;
-        const joins = std.mem.findScalar(u8, "_.,:;'", left) != null;
-        if (!joins and !std.ascii.isAlphanumeric(left)) return at;
-    }
-    return 0;
-}
-
 /// A character starts there for certain, not after `offset` and before the end.
 fn character_start(bytes: []const u8, offset: u32) u32 {
     return if (offset == 0) 0 else text.grapheme_start_before(bytes, offset + 1);
@@ -88,7 +74,7 @@ pub fn word_at(bytes: []const u8, offset: u32) Range {
     if (offset >= bytes.len and (offset == 0 or bytes[bytes.len - 1] == '\n')) {
         return .{ .start = offset, .end = offset };
     }
-    const from = word_start_before(bytes, offset);
+    const from = text.word_start_before(bytes, offset);
     var words: text.Words = .init(bytes[from..]);
     while (words.next()) |word| {
         const start = from + word.offset;

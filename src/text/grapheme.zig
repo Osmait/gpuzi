@@ -5,7 +5,8 @@ const std = @import("std");
 const properties = @import("properties.zig");
 const stdx = @import("stdx");
 const unicode = @import("unicode.zig");
-const Utf8 = @import("utf8.zig").Utf8;
+const utf8 = @import("utf8.zig");
+const Utf8 = utf8.Utf8;
 
 const assert = stdx.assert;
 const Class = properties.GraphemeClass;
@@ -118,22 +119,16 @@ fn is_start(bytes: []const u8, at: u32) bool {
     const right = bytes[at];
     // Nothing of ASCII joins what is next to it, but for the two that end a line.
     if (left < 0x80 and right < 0x80) return left != '\r' or right != '\n';
-    // Inside of a character.
-    if (right & 0xc0 == 0x80) return false;
-    var start = at - 1;
-    while (start > 0 and at - start < 4 and bytes[start] & 0xc0 == 0x80) start -= 1;
-    var before: Utf8 = .init(bytes[start..at]);
-    const first = before.next().?;
-    // It is not UTF-8, and where its characters start depends on what is before.
-    if (first.size != at - start) return false;
+    const before = utf8.read_before(bytes, at) orelse return false;
     var after: Utf8 = .init(bytes[at..]);
-    const last = unicode.lookup(first.code);
-    const next = unicode.lookup(after.next().?.code);
-    if (next.grapheme != .other or last.grapheme == .prepend) return false;
-    if (last.grapheme == .other) return true;
-    // A linker joins consonants and a joiner pictures, but only with some of what is before them.
-    if (next.conjunct == .consonant and last.conjunct != .none) return false;
-    return !(next.pictograph and last.grapheme == .zwj);
+    const last = unicode.lookup(before.code);
+    // What is before that one is not known, so it is what would join the most.
+    return Graphemes.is_boundary(.{
+        .last = last.grapheme,
+        .is_linked = last.conjunct == .linker or last.conjunct == .extend,
+        .pictograph = if (last.grapheme == .zwj) .joined else .none,
+        .flag_is_open = last.grapheme == .regional_indicator,
+    }, unicode.lookup(after.next().?.code));
 }
 
 fn expect_sizes(expected: []const u32, bytes: []const u8) !void {
@@ -167,7 +162,7 @@ test "grapheme: a linker joins the consonant after it, whatever is before" {
 
 test "grapheme: a long text is read from near the place, and it finds the same" {
     const parts = [_][]const u8{
-        "a",        "9",       " ",       "\r",      "\n",   "\r\n",
+        "a",        "9",         " ",         "\r",      "\n",   "\r\n",
         "é",
         "e\u{301}",
         "👍🏽",
@@ -177,8 +172,9 @@ test "grapheme: a long text is read from near the place, and it finds the same" 
         "한",
         "ᄒ",
         "ᅡ",
-        "\u{200d}", "\u{600}", "\u{94d}", "\u{915}", "\xff", "\xe2",
-        "\x80",
+        "\u{200d}", "\u{600}",   "\u{94d}",   "\u{915}", "\xff", "\xe2",
+        // Linkers that are no marks.
+        "\u{1cf5}", "\u{11a3a}", "\u{11a0b}", "\x80",
     };
     for (0..2_000) |seed| {
         var prng: stdx.Prng = .init(seed);
@@ -204,7 +200,18 @@ test "grapheme: a long text is read from near the place, and it finds the same" 
         }
     }
     // However long it is, only what is next to the place is looked at.
-    for ([_][]const u8{ "a", "ñ", "漢", "م", "👍", "e\u{301}", "क\u{93f}" }) |letter| {
+    const letters = [_][]const u8{
+        "a",
+        "ñ",
+        "漢",
+        "م",
+        "👍",
+        "e\u{301}",
+        "한",
+        "क\u{93f}",
+        "\u{1112}\u{1161}",
+    };
+    for (letters) |letter| {
         var room: [4_096]u8 = undefined;
         const count: u32 = @intCast(room.len / letter.len);
         for (0..count) |index| @memcpy(room[index * letter.len ..][0..letter.len], letter);

@@ -62,6 +62,18 @@ pub const Utf8 = struct {
     }
 };
 
+/// The character that ends where another one starts. Null inside of a character, and also after
+/// what is not UTF-8: where its characters start depends on what is before.
+pub fn read_before(bytes: []const u8, at: u32) ?Character {
+    assert(at > 0 and at < bytes.len);
+    if (bytes[at] & 0xc0 == 0x80) return null;
+    var start = at - 1;
+    while (start > 0 and at - start < 4 and bytes[start] & 0xc0 == 0x80) start -= 1;
+    const found = Utf8.read(bytes[start..at]);
+    if (found.size != at - start) return null;
+    return .{ .code = found.code, .offset = start, .size = found.size };
+}
+
 fn expect_codes(expected: []const u21, bytes: []const u8) !void {
     var reader: Utf8 = .init(bytes);
     var end: u32 = 0;
