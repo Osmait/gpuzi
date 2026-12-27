@@ -56,6 +56,13 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Windows: a dialog keeps its size, and the pointer that is dragged out of a window leaves it once.
 - On a Mac, a shortcut with an arrow or an F key that the system has is said to be refused.
 - Erasing a long text, loading thousands of images and going back in time take as long as with a few.
+- In a line of any length, erasing at its end, moving by letters and dragging over it read only what is near.
+- Doing again a mark around a text selects what it did the first time, a slider goes back from its end to the
+  step before, and another text in an area starts another column.
+- With its room full, the inspector keeps its moments while nothing changes.
+- SVG: the first tag is moved and hidden as any other, a tone may be in turns, radians or gradians, a paint may
+  fall back to `currentColor`, and what a style turns off is not a reason to refuse a file.
+- PAM and PBM files with a blank or a comment in a rare place are read as other programs read them.
 
 **Changed**
 

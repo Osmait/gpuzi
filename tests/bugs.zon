@@ -1157,5 +1157,142 @@
             },
             .elsewhere = "Entities and timers, which keep a list of what is free",
         },
+        .{
+            .issue = 396,
+            .what = "Erasing at the end of a long line read the whole line for each letter",
+            .class = .speed,
+            .checks = .{
+                "test.elements.editor: in a long line, a letter, a word and a press read only what is near",
+                "test.text.grapheme: a long text is read from near the place, and it finds the same",
+            },
+            .elsewhere = "The next letter, words, presses and double presses, which also start near the place now",
+        },
+        .{
+            .issue = 397,
+            .what = "Doing again a mark around a text left the cursor after the mark",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.area: doing a mark again leaves the cursor and what was selected as the mark did",
+            },
+            .elsewhere = "What is pasted, dropped and composed, which leaves the cursor at its end",
+        },
+        .{
+            .issue = 398,
+            .what = "A slider passed over the last step when it came back from an end that is close to it",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.controls: from the end of a slider the step before is the next one, however close it is",
+            },
+            .elsewhere = "Ten steps at once, and steps that cannot be written exactly",
+        },
+        .{
+            .issue = 399,
+            .what = "An example of the guide freed a text twice when there was no room for its counter",
+            .class = .misuse,
+            .checks = .{
+                "test.guide-keys.keys: the text is freed once, also when there is no room for the counter",
+            },
+            .elsewhere = "The other examples, which make their fields in a function of their own",
+        },
+        .{
+            .issue = 400,
+            .what = "The tone of a color of an SVG was read in degrees whatever its unit",
+            .class = .logic,
+            .checks = .{
+                "test.scene.svg_style: a tone may be in any unit of angles, and in nothing else",
+            },
+            .elsewhere = "The angles of `transform`, which have no unit",
+        },
+        .{
+            .issue = 401,
+            .what = "A paint of an SVG that falls back to `currentColor` was not painted",
+            .class = .logic,
+            .checks = .{
+                "test.scene.svg: what a paint falls back to may be the color of the text",
+            },
+            .elsewhere = "Lines, which are read by the same function",
+        },
+        .{
+            .issue = 402,
+            .what = "An SVG was refused for a filter that its style takes away",
+            .class = .combination,
+            .checks = .{
+                "test.scene.svg_style: what is said last of each effect counts, and of no other one",
+            },
+            .elsewhere = "Masks, clips, blends, `vector-effect` and `transform`, which were kept in the same mark",
+        },
+        .{
+            .issue = 403,
+            .what = "The first tag of an SVG was neither moved nor hidden",
+            .class = .missing,
+            .checks = .{
+                "test.scene.svg: the first tag is moved, turned and hidden as any other one",
+            },
+            .elsewhere = "Its opacity, its clip and its visibility, which were right",
+        },
+        .{
+            .issue = 404,
+            .what = "Dragging over a text read all of a long line four times",
+            .class = .speed,
+            .checks = .{
+                "test.text.grapheme: a long text is read from near the place, and it finds the same",
+                "test.elements.editor: in a long line, a letter, a word and a press read only what is near",
+            },
+            .elsewhere = "#396, which asked the same in another place",
+        },
+        .{
+            .issue = 405,
+            .what = "With its room full, the inspector lost a moment when nothing had changed",
+            .class = .limit,
+            .checks = .{
+                "test.core.history: with a full room, a moment that is like the last one makes nobody leave",
+            },
+            .elsewhere = "Timers, which are compared at the same time",
+        },
+        .{
+            .issue = 406,
+            .what = "Another text in a `TextArea` kept the column of the one before",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.area: another text starts another column, also when it is the same one",
+            },
+            .elsewhere = "Going back to a moment, which already started another column",
+        },
+        .{
+            .issue = 407,
+            .what = "Writing a PNG divided by the alpha also where everything is opaque",
+            .class = .speed,
+            .checks = .{
+                "test.scene.png: what is opaque is copied, and the rest divided, in rows of any length",
+            },
+            .elsewhere = "Reading one, which already passed over what is opaque",
+        },
+        .{
+            .issue = 408,
+            .what = "A PAM file with a space after its last word had other colors",
+            .class = .logic,
+            .checks = .{
+                "test.scene.pnm: the pixels start after the line that ends the words, whatever they look like",
+            },
+            .elsewhere = "A carriage return before the end of that line",
+        },
+        .{
+            .issue = 409,
+            .what = "A PBM file with a comment next to its last number was refused",
+            .class = .logic,
+            .checks = .{
+                "test.scene.pnm: the pixels start after the line that ends the words, whatever they look like",
+            },
+            .elsewhere = "PGM and PPM, which are read by the same function",
+        },
+        .{
+            .issue = 410,
+            .what = "The notes of the example were other bytes when nothing had changed",
+            .class = .logic,
+            .checks = .{
+                "test.notes_book.notes_book: the same notes are the same bytes, whatever was written before",
+            },
+            .elsewhere = "The fields, the areas and the chat of the examples, which write only what is used",
+        },
     },
 }

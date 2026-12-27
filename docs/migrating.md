@@ -30,6 +30,8 @@ What an app may notice:
 - The end of a `Slider` is a step too, when the last one does not fit whole.
 - A dialog in Windows has the size that it opened with, as in the other systems.
 - A test finds a thing by all of its name, however long.
+- An SVG whose first tag has `transform` or `display="none"` is drawn as it says, and before that was passed over.
+- The moments of the inspector take up to 4 MiB more, only once their room is full.
 
 ## From 0.7.0 to 0.8.0
 
