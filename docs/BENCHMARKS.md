@@ -232,11 +232,23 @@ The list, 10,000 rows:
   times less than in zui, and sorting a million rows 7.6 times less.
 - **zui wins gpuzi in** a key, the export menu, a new size on the messages, the memory of the app, the rest, the
   start of all three, and sorting 10,000 rows.
-- **Two things of gpuzi were worse than in its own measurement of 23 December.** At rest it used 0.19 ms of CPU
-  per second, and 0.05 before: a window that nobody can see any more was drawn once for it. A new size took 2.97 ms,
-  and 2.00 before: one more yes or no in the look of a node made the compiler read several of them together and wait,
-  for 26 % more cycles in the same instructions. Both are corrected in later commits, and the tables keep what was
-  measured. How much of the second one is the governor is not known.
+- **Two things of gpuzi were worse than in its own measurement of 23 December**: the rest and a new size. Later commits
+  give back a part of it, as the next table says.
+
+The same night, only gpuzi, five short rounds in turns with everything else stopped: the version of 23 December, the one
+of the tables above, and the one with both changes (`701f68f`). The app, 3,000 rows:
+
+| Step | `982c13d` | `1daa353` | `701f68f` |
+| --- | ---: | ---: | ---: |
+| New size | **2.15** | 2.95 | 2.39 |
+| New size, on the messages | **3.45** | 4.57 | 3.88 |
+| At rest, CPU ms per second | **0.05** | 0.18 | 0.12 |
+
+- **A new size** took more because, with one more yes or no in the look of a node, the compiler read several of them
+  together and waited: 26 % more cycles in the same instructions. That is corrected. It still takes 0.24 ms more than on
+  23 December, and why is not known yet.
+- **At rest** a window that nobody can see any more was drawn once for it, and is not now. What is left is the frame
+  of when it is seen again, which is there on purpose: what is on the screen then has to be of that moment.
 
 ## An app that people use
 
