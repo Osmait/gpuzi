@@ -2376,6 +2376,16 @@
             .elsewhere = "A row that wraps, a column and the same row with another alignment. #492 was the same for an element that goes to another parent, and it said yes to every parent that wraps",
             .general = .{ .check = "simulation.layout.work_follows_change" },
         },
+        .{
+            .issue = 496,
+            .what = "X11: a size that the app asked for right after `.maximize` or `.full_screen` was lost when the window went back, because the desktop had not yet said that it was large",
+            .class = .combination,
+            .checks = .{
+                "test.platform.x11: a size asked for before the desktop makes the window large is for when it goes back",
+            },
+            .elsewhere = "Nothing more: #483 kept it once the desktop had answered, and this is the time before that",
+            .general = .{ .none = "the simulator has no desktop that answers later, and the test has the two orders" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

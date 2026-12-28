@@ -264,6 +264,29 @@ test "x11: a size asked for while a window is as large as the screen is for when
     }
 }
 
+test "x11: a size asked for before the desktop makes the window large is for when it goes back" {
+    for ([_]bool{ true, false }) |is_full| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const window = &fixture.window;
+        window.control(.main, if (is_full) .{ .full_screen = true } else .{ .maximize = true });
+        window.control(.main, .{ .size = .{ .width = 200, .height = 100 } });
+        const states = if (is_full) [_]u32{
+            fixture.atom(._NET_WM_STATE_FULLSCREEN), 0,
+        } else [_]u32{
+            fixture.atom(._NET_WM_STATE_MAXIMIZED_VERT),
+            fixture.atom(._NET_WM_STATE_MAXIMIZED_HORZ),
+        };
+        try say_states(&fixture, &states);
+        const start = pretended.heard_count();
+        try say_states(&fixture, &.{});
+        try expect_equal(1, count_since(start, configure_window, fixture.id()));
+        const asked = pretended.last(configure_window).?;
+        try expect_equal([2]u32{ 200, 100 }, asked.read([2]u32, 12));
+    }
+}
+
 test "x11: a size asked for while a window is large and hidden is for when it is not large" {
     var fixture: Fixture = undefined;
     try fixture.init();

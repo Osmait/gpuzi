@@ -45,6 +45,8 @@ pub const Surface = struct {
     /// The one that the app asked for while the window was as large as the screen, for when it goes
     /// back. In units of the app.
     size_later: ?Size = null,
+    /// The desktop was asked to make it as large as the screen, and has said nothing since.
+    may_be_large: bool = false,
     title_bar: stdx.TitleBarBy,
     state: stdx.WindowState = .{},
     /// The screen that the app asked for, for when the window takes all of it.
@@ -318,6 +320,7 @@ pub const Surface = struct {
         const name = server.atom(._NET_WM_STATE);
         const property = server.get_property(surface.id, name, 256, .keep) orelse return;
         defer property.deinit();
+        surface.may_be_large = false;
         const state = &surface.state;
         state.is_maximized = property.has(server.atom(._NET_WM_STATE_MAXIMIZED_VERT)) and
             property.has(server.atom(._NET_WM_STATE_MAXIMIZED_HORZ));
@@ -348,11 +351,10 @@ pub const Surface = struct {
     }
 
     pub fn resize(surface: *Surface, size: Size) void {
-        if (surface.state.is_maximized or surface.state.is_full_screen) {
-            surface.size_later = size;
-            return;
-        }
-        surface.size_later = null;
+        const is_large = surface.state.is_maximized or surface.state.is_full_screen;
+        surface.size_later = if (is_large or surface.may_be_large) size else null;
+        // One that may be large soon is asked for it too, because the desktop may refuse that.
+        if (is_large) return;
         const wanted: Size = .{
             .width = Geometry.pixels_of(@max(1, size.width), surface.scale_120),
             .height = Geometry.pixels_of(@max(1, size.height), surface.scale_120),
@@ -404,7 +406,8 @@ pub const Surface = struct {
         surface.ask_desktop(.WM_CHANGE_STATE, .{ iconic, 0, 0, 0, 0 });
     }
 
-    pub fn maximize(surface: *const Surface, is_on: bool) void {
+    pub fn maximize(surface: *Surface, is_on: bool) void {
+        if (is_on) surface.may_be_large = true;
         const server = surface.server;
         surface.ask_desktop(._NET_WM_STATE, .{
             if (is_on) add else remove,
@@ -415,7 +418,8 @@ pub const Surface = struct {
         });
     }
 
-    pub fn fill_screen(surface: *const Surface, is_on: bool, screens: *const Screens) void {
+    pub fn fill_screen(surface: *Surface, is_on: bool, screens: *const Screens) void {
+        if (is_on) surface.may_be_large = true;
         if (is_on) if (surface.display) |display| if (display < screens.places.len) {
             // It takes the screen that it is in.
             if (screens.places[display]) |place| {
