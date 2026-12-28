@@ -22,6 +22,8 @@ What an app may notice:
 - In Linux, `app.run` waits for the desktop to take what the app asked for right before it ended, one second at most.
   In a test, that is only when the app closes its first window, and not when the script ends.
 - A screen reader says every `.alert` and `.status` of a window that changes, and not only the last one of each.
+- With a layout without Latin letters, a shortcut of an app now has the Latin letter also on Windows and on a Mac, as
+  on Linux. One that was bound to a letter of Russian or of Greek is not heard there any more.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

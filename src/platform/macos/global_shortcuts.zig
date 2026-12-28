@@ -50,6 +50,10 @@ extern fn GetEventParameter(
 ) callconv(.c) i32;
 extern fn CopySymbolicHotKeys(*?cf.Ref) callconv(.c) i32;
 extern const kTISNotifySelectedKeyboardInputSourceChanged: Id;
+extern const kTISPropertyInputSourceIsASCIICapable: cf.Ref;
+extern fn TISCopyCurrentKeyboardLayoutInputSource() callconv(.c) ?cf.Ref;
+/// Lent, as long as the source is there.
+extern fn TISGetInputSourceProperty(source: cf.Ref, name: cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CGEventCreateKeyboardEvent(?cf.Ref, u16, u8) callconv(.c) ?cf.Ref;
 
 const signature = std.mem.readInt(u32, "gpzi", .big);
@@ -259,11 +263,38 @@ fn stroke_at(code: u16, held: stdx.Modifiers) ?stdx.Stroke {
         return null;
     // Shift and the ones like it are something else, which writes nothing.
     if (send(usize, event, "type", .{}) != type_key_down) return null;
+    return written_stroke(event, code, held);
+}
+
+/// The stroke of an event of a key, whose number the caller has.
+pub fn written_stroke(event: Id, code: u16, held: stdx.Modifiers) ?stdx.Stroke {
+    const own = given_with(event, .{ .shift = held.shift });
+    const latin: ?keys.Given = if (has_latin())
+        null
+    else
+        given_with(event, .{ .shift = held.shift, .super = true });
+    return keys.stroke_of(code, own, latin, held);
+}
+
+fn given_with(event: Id, flags: keys.Flags) keys.Given {
     const apply = "charactersByApplyingModifiers:";
-    const shift: usize = if (held.shift) 1 << 17 else 0;
-    const own = objc.bytes_of(send(Id, event, apply, .{@as(usize, 0)}));
-    const shifted = objc.bytes_of(send(Id, event, apply, .{shift}));
-    return keys.stroke_of(code, own, shifted, held);
+    var alone_flags = flags;
+    alone_flags.shift = false;
+    const without_shift: usize = @intCast(@as(u64, @bitCast(alone_flags)));
+    const with_shift: usize = @intCast(@as(u64, @bitCast(flags)));
+    return .{
+        .alone = objc.bytes_of(send(Id, event, apply, .{without_shift})),
+        .shifted = objc.bytes_of(send(Id, event, apply, .{with_shift})),
+    };
+}
+
+/// Whether the layout in use has the letters of ASCII. Under an input method, that is the layout
+/// that it writes with.
+fn has_latin() bool {
+    const layout = TISCopyCurrentKeyboardLayoutInputSource() orelse return true;
+    defer cf.CFRelease(layout);
+    const said = TISGetInputSourceProperty(layout, kTISPropertyInputSourceIsASCIICapable);
+    return cf.CFBooleanGetValue(said orelse return true) != 0;
 }
 
 fn take_keys(place: Place, number: u32, of_system: ?cf.Ref) ?Taken {

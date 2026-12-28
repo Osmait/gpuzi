@@ -9,6 +9,7 @@ const Key = @import("../input.zig").Key;
 const KeyText = @import("../input.zig").KeyText;
 const Pinch = @import("../input.zig").Pinch;
 const Push = @import("../input.zig").Push;
+const strokes = @import("../strokes.zig");
 const assert = stdx.assert;
 
 /// The bits of `NSEventModifierFlags`.
@@ -132,26 +133,21 @@ pub fn is_down(code: u16, flags: Flags) ?bool {
     };
 }
 
-/// What a key that writes is called by what it gives, asked twice to the system: `alone` as if
-/// nothing was held, and `shifted` with shift if it is held. Null for a dead key, and for what has
-/// no name.
-pub fn stroke_of(
-    code: u16,
-    alone: []const u8,
-    shifted: []const u8,
-    held: stdx.Modifiers,
-) ?stdx.Stroke {
+/// What a key gives, asked twice to the system: as if nothing was held, and with shift if it is.
+pub const Given = struct { alone: []const u8, shifted: []const u8 };
+
+/// `latin` is what the key gives with command, in a layout without Latin letters. There every
+/// layout of the system has them, for the shortcuts. Null for a dead key, and for what has no name.
+pub fn stroke_of(code: u16, own: Given, latin: ?Given, held: stdx.Modifiers) ?stdx.Stroke {
     if (named(code)) |symbol| return .{ .symbol = symbol, .modifiers = held };
-    const own = one_letter(alone) orelse return null;
-    if (is_unwritten(own)) return null;
-    const with_shift = one_letter(shifted) orelse own;
-    var used = held;
-    if (with_shift == own or stdx.small_of(with_shift) == own) {
-        return .{ .symbol = .of(own), .modifiers = used };
-    }
-    // Shift was needed to write it, so it is not part of the shortcut: "ctrl++".
-    used.shift = false;
-    return .{ .symbol = .of(with_shift), .modifiers = used };
+    const written = written_of(own) orelse return null;
+    return strokes.stroke_of(written, if (latin) |given| written_of(given) else null, held);
+}
+
+fn written_of(given: Given) ?strokes.Written {
+    const alone = one_letter(given.alone) orelse return null;
+    if (is_unwritten(alone)) return null;
+    return .{ .alone = alone, .shifted = one_letter(given.shifted) orelse alone };
 }
 
 /// What a key writes. Nothing with ctrl or command. With option it does write: on a Mac that is how
@@ -221,23 +217,45 @@ test "keys: the places are the ones of Linux, and no two keys share one" {
     }
 }
 
+fn usual(code: u16, alone: []const u8, shifted: []const u8, held: stdx.Modifiers) ?stdx.Stroke {
+    return stroke_of(code, .{ .alone = alone, .shifted = shifted }, null, held);
+}
+
+test "keys: in a layout without Latin letters a shortcut has what the key gives with command" {
+    const command: stdx.Modifiers = .{ .super = true };
+    const both: stdx.Modifiers = .{ .super = true, .shift = true };
+    const parse = stdx.Stroke.parse;
+    const own: Given = .{ .alone = "с", .shifted = "с" };
+    const latin: Given = .{ .alone = "c", .shifted = "c" };
+    try expect_equal(try parse("super+c"), stroke_of(8, own, latin, command).?);
+    const capital: Given = .{ .alone = "с", .shifted = "С" };
+    // With command some layouts give the small letter also with shift, and others the capital one.
+    try expect_equal(try parse("super+shift+c"), stroke_of(8, capital, latin, both).?);
+    const large: Given = .{ .alone = "c", .shifted = "C" };
+    try expect_equal(try parse("super+shift+c"), stroke_of(8, capital, large, both).?);
+    // A dead key is none, and one that gives nothing with command keeps its own.
+    try expect_equal(null, stroke_of(8, .{ .alone = "", .shifted = "" }, latin, command));
+    const nothing: Given = .{ .alone = "", .shifted = "" };
+    try expect_equal(try parse("super+с"), stroke_of(8, own, nothing, command).?);
+}
+
 test "keys: a stroke has the letter without its capital, and shift only when it counts" {
     const shift: stdx.Modifiers = .{ .shift = true };
     const command: stdx.Modifiers = .{ .super = true };
-    try expect_equal(try stdx.Stroke.parse("super+s"), stroke_of(1, "s", "s", command).?);
-    try expect_equal(try stdx.Stroke.parse("shift+ñ"), stroke_of(41, "ñ", "Ñ", shift).?);
-    try expect_equal(try stdx.Stroke.parse("shift+ž"), stroke_of(41, "ž", "Ž", shift).?);
-    try expect_equal(try stdx.Stroke.parse("+"), stroke_of(24, "=", "+", shift).?);
-    try expect_equal(try stdx.Stroke.parse("shift+space"), stroke_of(49, " ", " ", shift).?);
-    try expect_equal(try stdx.Stroke.parse("shift+tab"), stroke_of(48, "\t", "\x19", shift).?);
-    try expect_equal(try stdx.Stroke.parse("page_down"), stroke_of(121, "\x0c", "\x0c", .{}).?);
-    try expect_equal(try stdx.Stroke.parse("f12"), stroke_of(111, "\x10", "\x10", .{}).?);
+    try expect_equal(try stdx.Stroke.parse("super+s"), usual(1, "s", "s", command).?);
+    try expect_equal(try stdx.Stroke.parse("shift+ñ"), usual(41, "ñ", "Ñ", shift).?);
+    try expect_equal(try stdx.Stroke.parse("shift+ž"), usual(41, "ž", "Ž", shift).?);
+    try expect_equal(try stdx.Stroke.parse("+"), usual(24, "=", "+", shift).?);
+    try expect_equal(try stdx.Stroke.parse("shift+space"), usual(49, " ", " ", shift).?);
+    try expect_equal(try stdx.Stroke.parse("shift+tab"), usual(48, "\t", "\x19", shift).?);
+    try expect_equal(try stdx.Stroke.parse("page_down"), usual(121, "\x0c", "\x0c", .{}).?);
+    try expect_equal(try stdx.Stroke.parse("f12"), usual(111, "\x10", "\x10", .{}).?);
     // The system gives the arrow up as 0x1e, and both of these as 0x7f or 0x08.
-    try expect_equal(try stdx.Stroke.parse("up"), stroke_of(126, "\x1e", "\x1e", .{}).?);
-    try expect_equal(try stdx.Stroke.parse("backspace"), stroke_of(51, "\x08", "\x08", .{}).?);
-    try expect_equal(try stdx.Stroke.parse("delete"), stroke_of(117, "\x7f", "\x7f", .{}).?);
-    try expect_equal(null, stroke_of(33, "", "", .{}));
-    try expect_equal(null, stroke_of(0, "\xff", "", .{}));
+    try expect_equal(try stdx.Stroke.parse("up"), usual(126, "\x1e", "\x1e", .{}).?);
+    try expect_equal(try stdx.Stroke.parse("backspace"), usual(51, "\x08", "\x08", .{}).?);
+    try expect_equal(try stdx.Stroke.parse("delete"), usual(117, "\x7f", "\x7f", .{}).?);
+    try expect_equal(null, usual(33, "", "", .{}));
+    try expect_equal(null, usual(0, "\xff", "", .{}));
 }
 
 test "keys: what is written, and what only does something" {

@@ -625,8 +625,8 @@ pub const Surface = struct {
         const text = surface.take_text(kind, virtual);
         const key = keys.key_of(said) orelse return surface.write(text.slice());
         const held = owner.held();
-        const alone = letter_of(virtual, said, false);
-        const shifted = if (held.shift) letter_of(virtual, said, true) else alone;
+        const alone = letter_of(virtual, said.scan, false);
+        const shifted = if (held.shift) letter_of(virtual, said.scan, true) else alone;
         // With the key at the right of the space many layouts write, and Windows says that it is
         // ctrl and alt.
         const writes_with_alt = held.ctrl and held.alt and text.size > 0;
@@ -635,7 +635,7 @@ pub const Surface = struct {
         const meant: stdx.Modifiers = if (writes_with_alt) .{ .shift = held.shift } else held;
         const pressed: @import("../input.zig").KeyPress = .{
             .key = key,
-            .stroke = keys.stroke_of(virtual, alone, shifted, meant),
+            .stroke = keys.stroke_of(virtual, alone, shifted, meant, owner.layout_has_latin),
             .text = KeyText.take(&rest),
         };
         const is_first = !said.was_down;
@@ -811,14 +811,14 @@ fn place_of(edge: stdx.WindowEdge) usize {
 }
 
 /// What the key writes alone or with shift, without a word to the dead key that may wait.
-fn letter_of(virtual: usize, said: keys.Place, with_shift: bool) ?u21 {
+pub fn letter_of(virtual: usize, scan: u8, with_shift: bool) ?u21 {
     var held: [256]u8 = @splat(0);
     if (with_shift) held[win32.virtual.shift] = 0x80;
     var units: [8]u16 = undefined;
     const changes_nothing = 4;
     const count = win32.ToUnicodeEx(
         @intCast(virtual),
-        said.scan,
+        scan,
         &held,
         &units,
         units.len,

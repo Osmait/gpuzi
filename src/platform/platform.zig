@@ -123,6 +123,10 @@ test {
     _ = @import("tray.zig");
     _ = @import("tray_item_test.zig");
     _ = @import("voice.zig");
+    _ = @import("strokes.zig");
+    // They call no system, so they are looked at in all of them.
+    _ = @import("macos/keys.zig");
+    _ = @import("windows/keys.zig");
     _ = @import("windows/system_keys.zig");
     _ = system;
 }

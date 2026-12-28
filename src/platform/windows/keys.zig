@@ -4,6 +4,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const Key = @import("../input.zig").Key;
+const strokes = @import("../strokes.zig");
 
 /// What the long number of a message of a key says.
 pub const Place = packed struct(u32) {
@@ -63,6 +64,19 @@ fn named(virtual: usize) ?stdx.Symbol {
     };
 }
 
+/// The names that Windows gives to the keys with letters, in every layout.
+pub const letter_first = 'A';
+pub const letter_count = 26;
+
+/// Whether a layout has Latin letters, by what these keys write alone.
+pub fn has_latin(codes: *const [letter_count]?u21) bool {
+    for (codes) |code| {
+        const own = code orelse continue;
+        if (own < 0x80 and std.ascii.isAlphabetic(@intCast(own))) return true;
+    }
+    return false;
+}
+
 /// `alone` is what the key writes with nothing held, and `shifted` with shift if it is held. Null
 /// for a dead key, and for a key without a name.
 pub fn stroke_of(
@@ -70,18 +84,35 @@ pub fn stroke_of(
     alone: ?u21,
     shifted: ?u21,
     held: stdx.Modifiers,
+    layout_has_latin: bool,
 ) ?stdx.Stroke {
     if (named(virtual)) |symbol| return .{ .symbol = symbol, .modifiers = held };
-    const own = stdx.small_of(alone orelse return null);
+    const own = alone orelse return null;
     if (is_control(own)) return null;
-    const with_shift = shifted orelse own;
-    var used = held;
-    if (with_shift == own or stdx.small_of(with_shift) == own) {
-        return .{ .symbol = .of(own), .modifiers = used };
-    }
-    // Shift was needed to write it, so it is not part of the shortcut: "ctrl++".
-    used.shift = false;
-    return .{ .symbol = .of(with_shift), .modifiers = used };
+    const written: strokes.Written = .{ .alone = own, .shifted = shifted orelse own };
+    const latin = if (layout_has_latin) null else latin_of(virtual, held.shift);
+    return strokes.stroke_of(written, latin, held);
+}
+
+/// The name that Windows gives to a key is the one that it has in a layout of Latin letters, also
+/// in Russian, and every program copies with the one that is called "C".
+fn latin_of(virtual: usize, with_shift: bool) ?strokes.Written {
+    const sign: u8 = switch (virtual) {
+        '0'...'9', 'A'...'Z' => @intCast(virtual),
+        0xba => ';',
+        0xbb => '=',
+        0xbc => ',',
+        0xbd => '-',
+        0xbe => '.',
+        0xbf => '/',
+        0xc0 => '`',
+        0xdb => '[',
+        0xdc => '\\',
+        0xdd => ']',
+        0xde => '\'',
+        else => return null,
+    };
+    return strokes.of_first_keyboard(sign, with_shift);
 }
 
 /// A key with ctrl gives one of these, and it writes nothing.
@@ -140,12 +171,40 @@ test "windows keys: the places are the ones of Linux, and no two keys share one"
 test "windows keys: a stroke has the letter without its capital, and shift only when it counts" {
     const ctrl: stdx.Modifiers = .{ .ctrl = true };
     const both: stdx.Modifiers = .{ .ctrl = true, .shift = true };
-    try expect_equal(try stdx.Stroke.parse("ctrl+s"), stroke_of('S', 's', null, ctrl).?);
-    try expect_equal(try stdx.Stroke.parse("ctrl+shift+ñ"), stroke_of(0xc0, 'ñ', 'Ñ', both).?);
-    try expect_equal(try stdx.Stroke.parse("ctrl++"), stroke_of(0xbb, '=', '+', both).?);
-    try expect_equal(try stdx.Stroke.parse("ctrl+f12"), stroke_of(0x7b, null, null, ctrl).?);
-    try expect_equal(null, stroke_of(0xde, null, null, .{}));
-    try expect_equal(null, stroke_of(0x10, null, null, .{ .shift = true }));
+    const parse = stdx.Stroke.parse;
+    try expect_equal(try parse("ctrl+s"), stroke_of('S', 's', null, ctrl, true).?);
+    try expect_equal(try parse("ctrl+shift+ñ"), stroke_of(0xc0, 'ñ', 'Ñ', both, true).?);
+    try expect_equal(try parse("ctrl++"), stroke_of(0xbb, '=', '+', both, true).?);
+    try expect_equal(try parse("ctrl+f12"), stroke_of(0x7b, null, null, ctrl, false).?);
+    for ([_]bool{ false, true }) |is_latin| {
+        try expect_equal(null, stroke_of(0xde, null, null, .{}, is_latin));
+        try expect_equal(null, stroke_of(0x10, null, null, .{ .shift = true }, is_latin));
+    }
+}
+
+test "windows keys: in a layout without Latin letters a shortcut has the name of the key" {
+    const ctrl: stdx.Modifiers = .{ .ctrl = true };
+    const both: stdx.Modifiers = .{ .ctrl = true, .shift = true };
+    const parse = stdx.Stroke.parse;
+    try expect_equal(try parse("ctrl+c"), stroke_of('C', 'с', 'с', ctrl, false).?);
+    try expect_equal(try parse("ctrl+shift+c"), stroke_of('C', 'с', 'С', both, false).?);
+    try expect_equal(try parse("ctrl+["), stroke_of(0xdb, 'х', 'х', ctrl, false).?);
+    try expect_equal(try parse("ctrl+q"), stroke_of('Q', ';', ';', ctrl, false).?);
+    // The keys that Windows has no name for keep what they write.
+    try expect_equal(try parse("ctrl+ё"), stroke_of(0xe2, 'ё', 'ё', ctrl, false).?);
+}
+
+test "windows keys: which layouts have Latin letters" {
+    var codes: [letter_count]?u21 = @splat(null);
+    try std.testing.expect(!has_latin(&codes));
+    var russian = (try std.unicode.Utf8View.init("фисвуапршолдьтщзйкыегмцчня")).iterator();
+    for (&codes) |*code| code.* = russian.nextCodepoint().?;
+    try std.testing.expect(!has_latin(&codes));
+    // The signs of Greek and of Hebrew are no letters.
+    codes['Q' - letter_first] = ';';
+    try std.testing.expect(!has_latin(&codes));
+    codes['Z' - letter_first] = 'z';
+    try std.testing.expect(has_latin(&codes));
 }
 
 test "windows keys: letters in halves are joined, and what writes nothing is left out" {

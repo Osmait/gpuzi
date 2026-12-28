@@ -2128,6 +2128,19 @@
             .elsewhere = "The two that say them, for Linux and for a Mac, take them from the same place. On a Mac it was read and not heard, and there two urgent ones at once may cut each other. The focus, the value and the window are one in each window",
             .general = .{ .none = "what has to be said is in the order in which an app changes its form, which the random forms of the first test have. It is of the module, because no simulation has somebody who listens" },
         },
+        .{
+            .issue = 480,
+            .what = "On Windows and on a Mac a shortcut with a letter did nothing in a layout without Latin letters, as those of Russian and Greek",
+            .class = .platform,
+            .checks = .{
+                "test.platform.strokes: a layout without Latin letters has the shortcuts of one that has them",
+                "test.platform.windows keys: in a layout without Latin letters a shortcut has the name of the key",
+                "test.platform.keys: in a layout without Latin letters a shortcut has what the key gives with command",
+                "test.platform.keymap: in Greek a shortcut has the letter of a key that writes a sign",
+            },
+            .elsewhere = "On Linux the letters worked, and `ctrl+q` in Greek did not, because that key writes a semicolon there. The shortcuts of a Mac that are heard in any app find their key with the same function. What a Mac gives with command, and what it says of its layouts, was only read: it compiles, and no Mac ran it. Wine only has the keyboard of the United States, so the layouts of Windows were not seen either",
+            .general = .{ .none = "the layouts are of each system. What is done with what they write is in one place, which the tests of the three go through" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

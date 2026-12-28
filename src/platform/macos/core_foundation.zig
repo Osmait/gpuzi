@@ -15,6 +15,7 @@ pub extern const kCFTypeDictionaryValueCallBacks: ValueCallbacks;
 pub extern const kCFRunLoopCommonModes: Ref;
 
 pub extern fn CFRelease(Ref) callconv(.c) void;
+pub extern fn CFBooleanGetValue(Ref) callconv(.c) u8;
 pub extern fn CFRetain(Ref) callconv(.c) Ref;
 pub extern fn CFArrayGetCount(Ref) callconv(.c) Index;
 pub extern fn CFArrayGetValueAtIndex(Ref, Index) callconv(.c) Ref;

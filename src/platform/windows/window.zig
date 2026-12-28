@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const keys = @import("keys.zig");
 const sockets = @import("sockets.zig");
 const win32 = @import("win32.zig");
 const Clipboard = @import("../clipboard.zig").Clipboard;
@@ -21,6 +22,7 @@ const Surroundings = @import("../surroundings.zig").Surroundings;
 const WinClipboard = @import("clipboard.zig").WinClipboard;
 const WindowIndex = stdx.WindowIndex;
 const Writing = @import("../writing.zig").Writing;
+const letter_of = @import("surface.zig").letter_of;
 const now_ns = @import("../clock.zig").now_ns;
 const require_size = @import("../event.zig").require_size;
 const scale_of = @import("surface.zig").scale_of;
@@ -67,6 +69,8 @@ pub const WinWindow = struct {
     /// What of ctrl, shift, alt and super the app knows.
     told_held: stdx.Modifiers = .{},
     told_caps_lock: bool = false,
+    /// Without them the shortcuts go by the names of the keys.
+    layout_has_latin: bool = true,
     /// Whoever wrote last, for the input method.
     writing: ?Writing = null,
     /// Of a turn inside of a callback, which cannot return an error. A turn draws and hears, so
@@ -440,6 +444,11 @@ pub const WinWindow = struct {
 
     pub fn learn_layout(window: *WinWindow) void {
         var units: [layout_size_max]u16 = undefined;
+        var letters: [keys.letter_count]?u21 = undefined;
+        for (&letters, keys.letter_first..) |*code, virtual| {
+            code.* = letter_of(virtual, 0, false);
+        }
+        window.layout_has_latin = keys.has_latin(&letters);
         const layout = @intFromPtr(win32.GetKeyboardLayout(0));
         const count = LCIDToLocaleName(@truncate(layout & 0xffff), &units, units.len, 0);
         if (count <= 1) return;

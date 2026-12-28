@@ -53,6 +53,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In Linux, a link, a file or a notice that the app asks for right before it closes arrives. It was lost, so a launcher that closes at once opened nothing.
 - The guide closes the channel of a thread before it waits for it. In the order that it gave, an app whose thread had more to say than the app had read never ended.
 - A screen reader says each `.alert` and each `.status` of a window when its text changes, up to 32. It only said the last one, so what was wrong with the first field of a form was not heard.
+- On Windows and on a Mac, shortcuts with letters work with the layouts of Russian, Greek and others without Latin letters. On Linux, `ctrl+q` of Greek and `ctrl+w` of Hebrew do too.
 
 ## 0.9.0, 2026-12-27
 

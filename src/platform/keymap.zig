@@ -10,6 +10,7 @@ const std = @import("std");
 const c = @import("libraries");
 const stdx = @import("stdx");
 const Key = @import("input.zig").Key;
+const strokes = @import("strokes.zig");
 const assert = stdx.assert;
 
 /// xkbcommon numbers the keys as X11 did, which left the first ones out.
@@ -298,14 +299,16 @@ const Layout = struct {
     const Latin = struct { symbol: u32, needs_shift: bool };
 
     /// What the key has in the first layout with Latin letters, when the one in use has none. Null
-    /// when the key already means something that everybody can write.
+    /// when it is called by what it writes.
     fn latin_symbol(layout: *const Layout, code: u32, own: u32) ?Latin {
         const latin = layout.latin orelse return null;
-        if (c.xkb_keysym_to_utf32(own) < 0x80) return null;
         const current = c.xkb_state_key_get_layout(layout.state, code);
         if (current < layouts_max and layout.latin_ones.isSet(current)) return null;
         const level = c.xkb_state_key_get_level(layout.state, code, latin);
         const symbol = symbol_at(layout.keymap, code, latin, level) orelse return null;
+        const latin_code = c.xkb_keysym_to_utf32(symbol);
+        const held = layout.modifiers(0);
+        if (!strokes.gives_way(c.xkb_keysym_to_utf32(own), latin_code, held)) return null;
         const alone = symbol_at(layout.keymap, code, latin, 0) orelse symbol;
         return .{ .symbol = symbol, .needs_shift = symbol != alone };
     }

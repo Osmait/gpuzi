@@ -28,6 +28,7 @@ const image_of = @import("picture.zig").image_of;
 const input_method = @import("input_method.zig");
 const keys = @import("keys.zig");
 const now_ns = @import("../clock.zig").now_ns;
+const written_stroke = @import("global_shortcuts.zig").written_stroke;
 const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
@@ -809,15 +810,10 @@ fn press_of(event: Id) ?KeyPress {
     const code = send(c_ushort, event, "keyCode", .{});
     const key = keys.key_of(code) orelse return null;
     const held = flags_of(event).held();
-    const shift: usize = if (held.shift) 1 << 17 else 0;
-    const none: usize = 0;
-    const apply = "charactersByApplyingModifiers:";
-    const alone = objc.bytes_of(send(Id, event, apply, .{none}));
-    const shifted = objc.bytes_of(send(Id, event, apply, .{shift}));
     var text = keys.text_of(objc.bytes_of(send(Id, event, "characters", .{})), held);
     return .{
         .key = key,
-        .stroke = keys.stroke_of(code, alone, shifted, held),
+        .stroke = written_stroke(event, code, held),
         // No key of a keyboard writes more than what fits.
         .text = KeyText.take(&text),
     };
