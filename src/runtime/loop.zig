@@ -1045,7 +1045,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// A new frame takes the place of the one that waits, which no longer counts. False when
         /// the window closed meanwhile.
         fn give_up_pending(loop: *Self, view: View, window: WindowIndex, part: *Part) bool {
-            part.target.taken();
+            part.target.replaced();
             return loop.tell(view, window, .replaced);
         }
 

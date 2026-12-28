@@ -386,8 +386,15 @@ pub const Window = struct {
         return window.popup_mode != null;
     }
 
-    /// The compositor took a frame, or a newer one takes its place.
+    /// The compositor took a frame.
     pub fn taken(window: *Window) void {
+        window.schedule.taken();
+        // It has all that was told. When it is not known what it has, that stays so.
+        if (window.schedule.waiting_count == 0 and window.untold != null) window.untold = .nothing;
+    }
+
+    /// A newer frame takes the place of the one that waits, which may never reach the compositor.
+    pub fn replaced(window: *Window) void {
         window.schedule.taken();
     }
 
@@ -471,10 +478,7 @@ pub const Window = struct {
         const frame = started.frame.?;
         const swapchain = &window.swapchains[frame.swapchain];
         const image = &swapchain.images[started.image.?];
-        const before: Damage = if (window.untold) |untold|
-            if (window.schedule.waiting_count == 0) .nothing else untold
-        else
-            .everything;
+        const before: Damage = window.untold orelse .everything;
         const untold = before.joined(change);
         window.untold = null;
         // Whatever happens next, the compositor was already promised a frame and will answer.

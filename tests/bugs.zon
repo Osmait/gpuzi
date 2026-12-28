@@ -1855,6 +1855,13 @@
             .elsewhere = "Grids, where browsers count from the edge, and the heights, which nothing limits there",
             .general = .{ .check = "fault.absolute_box_forgets_the_padding" },
         },
+        .{
+            .what = "What a frame changed was not told again to the compositor when another took its place",
+            .class = .combination,
+            .checks = .{"test.faults.faults: the compositor hears again what a replaced frame changed"},
+            .elsewhere = "A Mac, which draws in images of its own and compares each of them",
+            .general = .{ .none = "the simulated compositor has no picture that a region of less could leave old" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

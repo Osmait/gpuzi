@@ -183,6 +183,11 @@ pub const Window = struct {
         window.schedule.taken();
     }
 
+    /// A newer frame takes the place of the one that waits.
+    pub fn replaced(window: *Window) void {
+        window.schedule.taken();
+    }
+
     /// Null when there is nothing to do yet. Otherwise `finish` must follow.
     pub fn start(window: *Window) Renderer.Error!?Started {
         if (window.schedule.window.is_empty()) return null;

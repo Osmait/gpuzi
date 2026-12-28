@@ -150,6 +150,10 @@ pub const Recorder = struct {
         recorder.schedule.taken();
     }
 
+    pub fn replaced(recorder: *Recorder) void {
+        recorder.schedule.taken();
+    }
+
     pub fn can_replace(recorder: *const Recorder) bool {
         return recorder.replaces;
     }

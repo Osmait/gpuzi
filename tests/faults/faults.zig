@@ -788,6 +788,45 @@ test "faults: the compositor hears what changed since the last frame that it sur
     }
 }
 
+/// As the loop does when a frame takes the place of one that waits: `replaced` comes before
+/// `finish`.
+fn draw_replaced(allocator: std.mem.Allocator) !void {
+    const driver = &fake_driver.driver;
+    var display: u32 = 0;
+    var surface: u32 = 0;
+    var device: gpu.Device = undefined;
+    device.prepare(.{ .loader = &fake_driver.loader, .display = &display, .in_threads = false });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surface,
+        .size = .{ .width = 40, .height = 30 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    const one: gpu.Damage = .{ .left = 2, .top = 3, .right = 6, .bottom = 8 };
+    const other: gpu.Damage = .{ .left = 20, .top = 1, .right = 25, .bottom = 4 };
+    for ([_]gpu.Damage{ .everything, one, other }, 0..) |change, index| {
+        var started = (try window.start()).?;
+        if (!try window.take_image(&started)) return error.DeviceLost;
+        // The first one was taken by the compositor, and the second one is replaced.
+        if (index == 1) window.taken();
+        if (index == 2) window.replaced();
+        try std.testing.expect(try window.finish(started, white, &.{}, change));
+    }
+    try std.testing.expect(window.can_replace());
+    const region = driver.region.?;
+    try std.testing.expectEqual(2, region.offset.x);
+    try std.testing.expectEqual(23, region.extent.width);
+    window.taken();
+}
+
+test "faults: the compositor hears again what a replaced frame changed" {
+    start_again();
+    try draw_replaced(std.testing.allocator);
+    try expect_clean();
+}
+
 test "faults: a window that hears its size while the device opens is drawn" {
     start_again();
     try draw_sized_late(std.testing.allocator);
