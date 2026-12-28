@@ -337,6 +337,8 @@ test "faults: a popup is asked for where its float is, as far as it still touche
             try std.testing.expectEqual([2]i32{ 30, 9 }, popup.size);
             try window.wait(.{});
             try std.testing.expect(window.popup_state(.main, 0) == .ready);
+            // The next one is another popup, because this one was never seen.
+            try window.show_popups(.main, &.{});
         }
     }
     try std.testing.expectEqual(null, calls.misuse);
@@ -539,6 +541,54 @@ test "faults: a popup that changes its box moves there, and is seen all the time
         }
         try std.testing.expectEqual(null, calls.misuse);
     }
+}
+
+test "faults: a popup that moves before its first image is seen on the way, and ends in its place" {
+    // How many times it moves, one in each frame. After once nothing asks for a frame but its news.
+    for ([_]u32{ 1, 10 }) |moves| for ([_]u32{ 3, 2 }) |version| {
+        start_again();
+        const desk = &fake_popups.desk;
+        fake_wayland.compositor.version = version;
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 64);
+        defer queue.deinit(allocator);
+        var window: platform.Window = undefined;
+        try window.init(&queue, .{
+            .title = "menus",
+            .app_id = "dev.gpuzi.menus",
+            .size = .{ .width = 90, .height = 90 },
+        });
+        {
+            defer window.deinit();
+            try std.testing.expect(try is_told_size(&window));
+            var box: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 9 };
+            try show_in_popups(&window, .main, &.{box});
+            for (0..moves) |_| {
+                box.y += 1;
+                box.height += 1;
+                try show_in_popups(&window, .main, &.{box});
+            }
+            // One that is too old for that opens again each time, and is seen when it stops.
+            const moves_there = version == 3;
+            if (moves > 1) try std.testing.expectEqual(moves_there, desk.open_one(0).?.is_seen);
+            for (0..10) |_| {
+                const has_news = while (queue.pop()) |entry| {
+                    if (entry.event == .popups_changed) break true;
+                } else false;
+                if (!has_news) break;
+                try show_in_popups(&window, .main, &.{box});
+            } else return error.NeverStill;
+            const popup = desk.open_one(0).?;
+            try std.testing.expect(popup.is_seen);
+            const corner = box.corner();
+            const size = box.size();
+            try std.testing.expectEqual(corner, popup.place);
+            const sides = [2]i32{ @intCast(size.width), @intCast(size.height) };
+            try std.testing.expectEqual(sides, popup.size);
+            try std.testing.expectEqual(if (moves_there) 1 else moves + 1, desk.popup_count);
+        }
+        try std.testing.expectEqual(null, calls.misuse);
+    };
 }
 
 test "faults: what does not fit in the socket leaves as soon as there is room" {

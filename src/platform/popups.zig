@@ -143,6 +143,8 @@ pub const Popups = struct {
             serial: ?u32 = null,
             /// Something was presented in it, which is still there when it is dismissed.
             has_buffer: bool = false,
+            /// The compositor was told another box than the last one of the app.
+            is_late: bool = false,
         };
 
         fn open(slot: *Slot, parent: Parent, box: Box) !void {
@@ -178,15 +180,19 @@ pub const Popups = struct {
 
         /// The same popup in another box, so it is seen all the time. Its next image may come at
         /// once. It goes to its new place with the first one after the compositor answered.
-        /// Returns false when it has to be opened again: nothing was seen in it yet, or the
-        /// compositor is too old.
+        /// Before its first image nobody may ask for that, so it is seen for a moment where it
+        /// opened, and goes from there. Opened again in each frame, it would never be seen.
+        /// Returns false when it has to be opened again, because the compositor is too old.
         fn move(slot: *Slot, parent: Parent, box: Box) !bool {
-            const role = slot.role orelse return false;
-            if (!role.has_buffer or role.popup.getVersion() < repositions_since) return false;
-            const positioner = try positioner_of(parent, box);
-            defer positioner.destroy();
-            // Nobody asks which one of the answers it is: the last one counts.
-            role.popup.reposition(positioner, 0);
+            const role = &(slot.role orelse return false);
+            if (role.popup.getVersion() < repositions_since) return false;
+            role.is_late = !role.has_buffer;
+            if (role.has_buffer) {
+                const positioner = try positioner_of(parent, box);
+                defer positioner.destroy();
+                // Nobody asks which one of the answers it is: the last one counts.
+                role.popup.reposition(positioner, 0);
+            }
             slot.box = box;
             try slot.tell_input(parent, box.takes_input);
             return true;
@@ -269,6 +275,7 @@ pub const Popups = struct {
                 .popup_done => {
                     const role = &(slot.role orelse return);
                     role.step = .dismissed;
+                    role.is_late = false;
                     slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
@@ -288,7 +295,8 @@ pub const Popups = struct {
         const same_count = for (boxes, 0..) |box, index| {
             const slot = &popups.slots[index];
             const role = slot.role orelse break index;
-            if (is_same_place(slot.box, box)) {
+            const may_go = role.is_late and role.has_buffer;
+            if (is_same_place(slot.box, box) and !may_go) {
                 // A view that floats may change what it answers, and it is drawn again when it
                 // does.
                 try slot.tell_input(parent, box.takes_input);
@@ -334,6 +342,8 @@ pub const Popups = struct {
             viewport.setSource(.fromInt(0), .fromInt(0), width, height);
         }
         role.has_buffer = true;
+        // It may go to its place after this image, and perhaps nothing else asks for a frame.
+        if (role.is_late) slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
     }
 };
 

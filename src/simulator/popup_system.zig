@@ -121,7 +121,7 @@ fn show(slots: *[popups_max]Slot, boxes: []const platform.PopupBox, opened: *u32
             continue;
         }
         if (slot.state != .closed and std.meta.eql(slot.box, boxes[index])) continue;
-        if (slot.state == .placed) {
+        if (slot.state == .placed or slot.state == .waiting) {
             slot.box = boxes[index];
             continue;
         }

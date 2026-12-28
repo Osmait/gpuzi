@@ -2309,6 +2309,16 @@
             .elsewhere = "Windows that hide, a finger that the desktop takes to move a window, to change its size or to drag something out, and the mouse: after a window closed with a button held, the next press moved no window. All of it was seen with the compositor of the tests, and not with a finger",
             .general = .{ .check = "test.faults.faults: the script of every system" },
         },
+        .{
+            .issue = 489,
+            .what = "On Wayland, what floats and moved or grew from its first frame was closed and opened again in each one, so nobody saw it until it stopped",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: a popup that moves before its first image is seen on the way, and ends in its place",
+            },
+            .elsewhere = "One that is resized in its first frames, which is the same, and a compositor too old for this, where it is opened again as before. In X11 and on a Mac a popup is placed at once. The simulator opened it again too, and does now as the platform",
+            .general = .{ .none = "the simulator has a compositor of its own, and what is asked of a real one is only in the platform" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

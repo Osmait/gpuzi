@@ -44,5 +44,7 @@ already exists, and the coordinates of its input are the ones that were tested.
 - A float that the compositor moved is seen where the compositor put it, and clicked as if it were
   where the frame placed it. Both are the same box, so a click on what is seen is a click on the same
   element.
+- A popup may only be asked to move once it has an image. One that moves before that is seen for a moment where it
+  opened, and goes from there (#489).
 - Popups are drawn after the window in the same turn. A popup that is not ready yet shows its last image.
 - Each popup needs its own swapchain, which is the slow part the first time (ADR 0034).
