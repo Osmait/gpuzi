@@ -312,7 +312,11 @@ const Reader = struct {
         if (!(size.width <= side_max and size.height <= side_max)) return error.TooLarge;
         const inner = box orelse [4]f32{ 0, 0, size.width, size.height };
         if (inner[2] == 0 or inner[3] == 0) return error.Unsupported;
-        reader.view = .{ .width = inner[2], .height = inner[3] };
+        reader.view = .{
+            .width = inner[2],
+            .height = inner[3],
+            .has_names = style_zig.has_names(reader.tags.bytes),
+        };
         const placed = place(inner, size, root.get("preserveAspectRatio") orelse "");
         const unit: Matrix = .{ .a = 1 / size.width, .d = 1 / size.height };
         try reader.words.put_floats(&.{ size.width, size.height });
@@ -918,6 +922,7 @@ const Reader = struct {
                 try reader.search(bytes_per_stop);
                 if (!std.mem.eql(u8, tag.name, "stop")) continue;
                 var style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
+                if (style.own.beyond.variable) return error.Unsupported;
                 if (style.own.stop_color == .current) {
                     const around = try reader.style_around(gradient);
                     const inner: Style = try .of(gradient, &around, &reader.sheet, reader.view);

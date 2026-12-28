@@ -4537,4 +4537,164 @@
         .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" style=\"width:64px;height:64px;x:3px\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"30\" height=\"20\" fill=\"red\" /></svg>",
         .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA5SYmlpaWlpaWlpaWlpaW/wAA/wAA/wAA5SYmlpaWlpaWlpaWlpaWy0tLy0tLy0tLvV5elpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
     },
+    .{
+        .name = "variable 1",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c, red)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 2",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" style=\"fill:var(--c, currentColor)\" color=\"lime\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAP8AAP8AAP8AAP8AAP8AlpaWlpaWlpaWAP8AAP8AAP8AAP8AAP8AlpaWlpaWlpaWAP8AAP8AAP8AAP8AAP8AlpaWlpaWlpaWAP8AAP8AAP8AAP8AAP8AlpaWlpaWlpaWAP8AAP8AAP8AAP8AAP8AlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 3",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 4",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g fill=\"red\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c)\"/></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 9",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"VAR(--c,red)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 12",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"red\" opacity=\"var(--o)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 17",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><style>:root{--d:red}</style><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c, lime)\"/></svg>",
+        .refused = true,
+    },
+    .{
+        .name = "variable 18",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c, rgb(255, 0, 0))\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 20",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c,)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 23",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c, wrong)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 24",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><g fill=\"red\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c, inherit)\"/></g></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 25",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><linearGradient id=\"a\"><stop stop-color=\"var(--c, red)\"/><stop offset=\"1\" stop-color=\"var(--d, blue)\"/></linearGradient><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"url(#a)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW5gAaswBNgACATQCzGgDmlpaWlpaWlpaW5gAaswBNgACATQCzGgDmlpaWlpaWlpaW5gAaswBNgACATQCzGgDmlpaWlpaWlpaW5gAaswBNgACATQCzGgDmlpaWlpaWlpaW5gAaswBNgACATQCzGgDmlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 27",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"red\" transform=\"var(--t, scale(.5))\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 33",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var( --c , red )\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 34",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c red)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 35",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"var(--c, red\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 36",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"red\" filter=\"var(--f, none)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 37",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"red\" filter=\"var(--f)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 38",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"red\" clip-path=\"var(--f)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "variable 39",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" style=\"fill:var(--c, red)!important\" fill=\"lime\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 1",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(0 0% 0%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 2",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(120 20% 30%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWM7MzM7MzM7MzM7MzM7MzlpaWlpaWlpaWM7MzM7MzM7MzM7MzM7MzlpaWlpaWlpaWM7MzM7MzM7MzM7MzM7MzlpaWlpaWlpaWM7MzM7MzM7MzM7MzM7MzlpaWlpaWlpaWM7MzM7MzM7MzM7MzM7MzlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 3",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(200deg 10% 20% / .5)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWWJOxWJOxWJOxWJOxWJOxlpaWlpaWlpaWWJOxWJOxWJOxWJOxWJOxlpaWlpaWlpaWWJOxWJOxWJOxWJOxWJOxlpaWlpaWlpaWWJOxWJOxWJOxWJOxWJOxlpaWlpaWlpaWWJOxWJOxWJOxWJOxWJOxlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 4",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(60 80% 80%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWgICAgICAgICAgICAgICAlpaWlpaWlpaWgICAgICAgICAgICAgICAlpaWlpaWlpaWgICAgICAgICAgICAgICAlpaWlpaWlpaWgICAgICAgICAgICAgICAlpaWlpaWlpaWgICAgICAgICAgICAgICAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 5",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(.5turn 0% 50%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAICAAICAAICAAICAAICAlpaWlpaWlpaWAICAAICAAICAAICAAICAlpaWlpaWlpaWAICAAICAAICAAICAAICAlpaWlpaWlpaWAICAAICAAICAAICAAICAlpaWlpaWlpaWAICAAICAAICAAICAAICAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 6",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"HWB(0 0% 0%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaW/wAA/wAA/wAA/wAA/wAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 7",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(0, 0%, 0%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 8",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(-90 10% 10%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWfxrmfxrmfxrmfxrmfxrmlpaWlpaWlpaWfxrmfxrmfxrmfxrmfxrmlpaWlpaWlpaWfxrmfxrmfxrmfxrmfxrmlpaWlpaWlpaWfxrmfxrmfxrmfxrmfxrmlpaWlpaWlpaWfxrmfxrmfxrmfxrmfxrmlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 10",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(0 0% 0% / 50%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWy0tLy0tLy0tLy0tLy0tLlpaWlpaWlpaWy0tLy0tLy0tLy0tLy0tLlpaWlpaWlpaWy0tLy0tLy0tLy0tLy0tLlpaWlpaWlpaWy0tLy0tLy0tLy0tLy0tLlpaWlpaWlpaWy0tLy0tLy0tLy0tLy0tLlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 11",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(0 120% 0%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW////////////////////lpaWlpaWlpaW////////////////////lpaWlpaWlpaW////////////////////lpaWlpaWlpaW////////////////////lpaWlpaWlpaW////////////////////lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 12",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(0 0%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWAAAAAAAAAAAAAAAAAAAAlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
+    .{
+        .name = "white and black 13",
+        .file = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 64 64\"><rect x=\"8\" y=\"8\" width=\"40\" height=\"40\" fill=\"hwb(210 40% 60%)\"/></svg>",
+        .pixels = "lpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWZmZmZmZmZmZmZmZmZmZmlpaWlpaWlpaWZmZmZmZmZmZmZmZmZmZmlpaWlpaWlpaWZmZmZmZmZmZmZmZmZmZmlpaWlpaWlpaWZmZmZmZmZmZmZmZmZmZmlpaWlpaWlpaWZmZmZmZmZmZmZmZmZmZmlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaW",
+    },
 }

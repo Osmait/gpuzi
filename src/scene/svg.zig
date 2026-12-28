@@ -342,3 +342,46 @@ test "svg: what moves or changes a shape and is not drawn is refused, and the re
     const root = "<svg width='1' height='1' transform='scale(1)' transform-origin='0 0'>";
     try std.testing.expectError(error.Unsupported, pixel_of(root ++ shape ++ "/></svg>"));
 }
+
+test "svg: a value of a name that nobody says is the one after its comma, or none" {
+    const start = "<svg width='1' height='1' color='lime' fill='blue'>";
+    const shape = "<path d='M0 0h1v1H0z' ";
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const lime = [4]u8{ 0, 255, 0, 255 };
+    const blue = [4]u8{ 0, 0, 255, 255 };
+    for ([_]struct { []const u8, [4]u8 }{
+        .{ shape ++ "fill='var(--c, red)'/>", red },
+        .{ shape ++ "style='fill:VAR( --c , currentColor )'/>", lime },
+        .{ shape ++ "fill='var(--a, var(--b-2, rgb(255, 0, 0)))'/>", red },
+        .{ shape ++ "fill='var(--c, red'/>", red },
+        // As if the tag did not say it, or as if it said something wrong.
+        .{ shape ++ "fill='var(--c)'/>", blue },
+        .{ shape ++ "fill='var(--c, wrong)'/>", blue },
+        .{ shape ++ "style='fill:red;fill:var(--c)'/>", blue },
+        .{ shape ++ "style='fill:red;fill:var(c, lime)'/>", red },
+        // So do the browsers with all that is not a color.
+        .{ shape ++ "fill='red' opacity='var(--o, 0)'/>", .{ 0, 0, 0, 0 } },
+        .{ shape ++ "fill='red' visibility='var(--v, visible)'/>", red },
+        .{ shape ++ "fill='red' filter='var(--f)'/>", red },
+        // It has names, and does not ask for them.
+        .{ "<style>:root{--c:lime}</style>" ++ shape ++ "fill='red'/>", red },
+    }) |case| {
+        errdefer std.debug.print("{s}\n", .{case[0]});
+        var room: [512]u8 = undefined;
+        const file = try std.fmt.bufPrint(&room, "{s}{s}</svg>", .{ start, case[0] });
+        try std.testing.expectEqual(case[1], try pixel_of(file));
+    }
+    for ([_][]const u8{
+        "<style>:root{--c:red}</style>" ++ shape ++ "fill='var(--c, lime)'/>",
+        "<g style='--c : red'>" ++ shape ++ "fill='var(--c)'/></g>",
+        shape ++ "fill='rgb(var(--r, 255), 0, 0)'/>",
+        shape ++ "fill='red' stroke='red' stroke-dasharray='var(--a, 1) var(--b, 2)'/>",
+        "<linearGradient id='a'><stop stop-color='rgb(var(--c), 0, 0)'/></linearGradient>" ++
+            shape ++ "fill='url(#a)'/>",
+    }) |inside| {
+        errdefer std.debug.print("{s}\n", .{inside});
+        var room: [512]u8 = undefined;
+        const file = try std.fmt.bufPrint(&room, "{s}{s}</svg>", .{ start, inside });
+        try std.testing.expectError(error.Unsupported, pixel_of(file));
+    }
+}

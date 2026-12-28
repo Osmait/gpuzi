@@ -35,6 +35,8 @@ pub const Rule = enum(u32) { nonzero, evenodd };
 pub const View = struct {
     width: f32,
     height: f32,
+    /// The file gives a value to some name of its own, as in `--main: red`.
+    has_names: bool = false,
 
     pub fn diagonal(view: View) f32 {
         return std.math.hypot(view.width, view.height) / std.math.sqrt2;
@@ -90,13 +92,15 @@ pub const Style = struct {
     pub const Sizes = std.EnumSet(Size);
 
     /// Each one by itself, because what a rule says last may take away only one of them.
-    const Beyond = packed struct(u5) {
+    const Beyond = packed struct(u6) {
         filter: bool = false,
         mask: bool = false,
         blend: bool = false,
         vector_effect: bool = false,
         /// A shape that is said right there, such as `circle()`.
         clip: bool = false,
+        /// A value that has to be worked out from the names of the file.
+        variable: bool = false,
     };
 
     const End = enum { start, mid, end };
@@ -261,7 +265,30 @@ pub const Style = struct {
         outer: *const Style,
         view: View,
     ) bool {
-        const value = text.trim(raw);
+        const value = switch (resolve(text.trim(raw))) {
+            .value => |value| value,
+            .fallback => |value| {
+                style.own.beyond.variable = style.own.beyond.variable or view.has_names;
+                // One that is not right is as none.
+                const is_right = value.len > 0 and style.set_value(property, value, outer, view);
+                return is_right or style.set_value(property, "unset", outer, view);
+            },
+            .wrong => return false,
+            .beyond => {
+                style.own.beyond.variable = true;
+                return true;
+            },
+        };
+        return style.set_value(property, value, outer, view);
+    }
+
+    fn set_value(
+        style: *Style,
+        property: Property,
+        value: []const u8,
+        outer: *const Style,
+        view: View,
+    ) bool {
         if (whole_words.get(value)) |word| {
             // What a tag has before it says anything.
             var fresh = outer.*;
@@ -419,6 +446,67 @@ fn origin_of(value: []const u8) ?Style.Origin {
     return if (count >= 2 and is_start) .start else .elsewhere;
 }
 
+const Resolved = union(enum) {
+    value: []const u8,
+    /// Of a name that nobody gives a value to. Empty when it says nothing for that.
+    fallback: []const u8,
+    wrong,
+    beyond,
+};
+
+/// `var(--name, value)`. A page may give a value to the name, and an image by itself has only the
+/// one that comes after the comma, which may be another one of these.
+fn resolve(whole: []const u8) Resolved {
+    const start = "var(";
+    const depth_max = 8;
+    var value = whole;
+    for (0..depth_max) |depth| {
+        const at = std.ascii.findIgnoreCase(value, start) orelse {
+            return if (depth == 0) .{ .value = value } else .{ .fallback = value };
+        };
+        if (at > 0) return .beyond;
+        const inside = inside_of(value[start.len..]) orelse return .beyond;
+        const comma = std.mem.indexOfScalar(u8, inside, ',') orelse inside.len;
+        const name = text.trim(inside[0..comma]);
+        if (!std.mem.startsWith(u8, name, "--")) return .wrong;
+        for (name) |byte| if (!is_of_name(byte)) return .wrong;
+        if (comma == inside.len) return .{ .fallback = "" };
+        value = text.trim(inside[comma + 1 ..]);
+    }
+    return .beyond;
+}
+
+/// Up to the parenthesis that ends it, or up to the end when nothing does. Null when something
+/// comes after.
+fn inside_of(value: []const u8) ?[]const u8 {
+    var depth: u32 = 1;
+    for (value, 0..) |byte, index| {
+        if (byte == '(') depth += 1;
+        if (byte != ')') continue;
+        depth -= 1;
+        if (depth == 0) return if (index + 1 == value.len) value[0..index] else null;
+    }
+    return value;
+}
+
+fn is_of_name(byte: u8) bool {
+    return std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_' or byte >= 0x80;
+}
+
+/// Whether a file gives a value to some name, in any of its styles. What only looks like it counts
+/// too, and changes nothing where no name is asked for.
+pub fn has_names(file: []const u8) bool {
+    var at: usize = 0;
+    while (std.mem.indexOfPos(u8, file, at, "--")) |start| {
+        at = start + 2;
+        while (at < file.len and is_of_name(file[at])) at += 1;
+        const end = at;
+        while (at < file.len and std.ascii.isWhitespace(file[at])) at += 1;
+        if (end > start + 2 and at < file.len and file[at] == ':') return true;
+    }
+    return false;
+}
+
 /// The name in `url(#name)`, and what comes after.
 fn parse_url(value: []const u8) ?struct { name: []const u8, rest: []const u8 } {
     if (!std.ascii.startsWithIgnoreCase(value, "url(")) return null;
@@ -469,14 +557,16 @@ fn parse_hexadecimal(digits: []const u8) ?Color {
     return color;
 }
 
-/// `rgb()` and `hsl()`, with commas or without them.
+/// `rgb()`, `hsl()` and `hwb()`, with commas or without them. The last one has none.
 fn parse_function(value: []const u8) ?Color {
     var scanner: Scanner = .{ .bytes = value };
     const name = scanner.word();
     if (!scanner.take('(')) return null;
     const is_rgb = std.ascii.eqlIgnoreCase(name, "rgb") or std.ascii.eqlIgnoreCase(name, "rgba");
     const is_hsl = std.ascii.eqlIgnoreCase(name, "hsl") or std.ascii.eqlIgnoreCase(name, "hsla");
-    if (!is_rgb and !is_hsl) return null;
+    const is_hwb = std.ascii.eqlIgnoreCase(name, "hwb");
+    if (!is_rgb and !is_hsl and !is_hwb) return null;
+    if (is_hwb and std.mem.indexOfScalar(u8, value, ',') != null) return null;
     var parts: [4]f32 = .{ 0, 0, 0, 1 };
     var count: u32 = 0;
     scanner.skip_space();
@@ -486,8 +576,9 @@ fn parse_function(value: []const u8) ?Color {
         if (!std.math.isFinite(number)) return null;
         const whole: f32 = if (count == 3) 1 else 255;
         const has_sign = scanner.take('%');
-        parts[count] = if (has_sign) number / 100 * whole else number;
-        if (is_hsl and count == 0) {
+        const is_part = has_sign or (is_hwb and (count == 1 or count == 2));
+        parts[count] = if (is_part) number / 100 * whole else number;
+        if (!is_rgb and count == 0) {
             if (has_sign) return null;
             parts[0] *= degrees_in(scanner.word()) orelse return null;
             if (!std.math.isFinite(parts[0])) return null;
@@ -498,6 +589,7 @@ fn parse_function(value: []const u8) ?Color {
     }
     if (count < 3 or !scanner.is_done()) return null;
     if (is_hsl) parts = from_hue(parts[0], parts[1] / 255, parts[2] / 255, parts[3]);
+    if (is_hwb) parts = from_mix(parts[0], parts[1] / 255, parts[2] / 255, parts[3]);
     return .{ byte_of(parts[0]), byte_of(parts[1]), byte_of(parts[2]), byte_of(parts[3] * 255) };
 }
 
@@ -523,6 +615,16 @@ fn from_hue(hue: f32, saturation: f32, light: f32, alpha: f32) [4]f32 {
         const high = @max(-1, @min(k - 3, @min(9 - k, 1)));
         part.* = 255 * (l - s * @min(l, 1 - l) * high);
     }
+    return parts;
+}
+
+/// A pure color with so much white and so much black. With more than there is room for, a gray.
+fn from_mix(hue: f32, white: f32, dark: f32, alpha: f32) [4]f32 {
+    const more = @max(0, white);
+    const less = @max(0, dark);
+    const total = @max(1, more + less);
+    var parts = from_hue(hue, 1, 0.5, alpha);
+    for (parts[0..3]) |*part| part.* = part.* * (1 - (more + less) / total) + 255 * more / total;
     return parts;
 }
 
@@ -1099,12 +1201,16 @@ test "svg_style: a color is said in many ways" {
         .{ "rgb(300,-5,0)", .{ 255, 0, 0, 255 } },
         .{ "hsl(120, 100%, 25%)", .{ 0, 128, 0, 255 } },
         .{ "hsl(0deg 0% 50%)", .{ 128, 128, 128, 255 } },
+        .{ "hwb(120 20% 30%)", .{ 51, 179, 51, 255 } },
+        .{ "hwb(.5turn 0 50 / 50%)", .{ 0, 128, 128, 128 } },
+        .{ "HWB(60 80% 80%)", .{ 128, 128, 128, 255 } },
         .{ "Tomato", .{ 255, 99, 71, 255 } },
         .{ "transparent", .{ 0, 0, 0, 0 } },
     };
     for (cases) |case| try std.testing.expectEqual(case[1], parse_color(case[0]).?);
     const wrong = [_][]const u8{
-        "", "#", "#ff", "#fffff", "#ggg", "#+12", "rgb(1,2)", "rgb(1,2,3", "nothing",
+        "",               "#", "#ff", "#fffff", "#ggg", "#+12", "rgb(1,2)", "rgb(1,2,3", "nothing",
+        "hwb(0, 0%, 0%)",
     };
     for (wrong) |value|
         try std.testing.expectEqual(null, parse_color(value));

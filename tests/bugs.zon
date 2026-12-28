@@ -2031,6 +2031,18 @@
             .elsewhere = "The news that another device took the place of the last one, which bring their own places, and the windows and the keyboard, which are asked again after the last of their news",
             .general = .{ .none = "the simulated computer says how far a wheel went, and only the protocol of X11 has places that are asked for while others are on their way, so the check at random is a test of the platform" },
         },
+        .{
+            .issue = 467,
+            .what = "A color of an SVG said as `var(--name, color)` or `hwb()` was painted black, or as the tag around",
+            .class = .missing,
+            .checks = .{
+                "images.drawings",
+                "test.scene.svg: a value of a name that nobody says is the one after its comma, or none",
+                "test.scene.svg_style: a color is said in many ways",
+            },
+            .elsewhere = "Every property that a style or an attribute says, the stops of a gradient, and the functions that only the browsers know, such as `oklch()`, which librsvg and resvg pass over as here",
+            .general = .{ .check = "images.drawings" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
