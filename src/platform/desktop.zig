@@ -101,6 +101,10 @@ const text_scale_max = 4;
 /// a window of its own.
 const first_wait_ns = 2 * std.time.ns_per_s;
 
+/// How long an app that ends waits for the desktop to take what it was asked last. It answers at
+/// once, unless it has to start first, and a desktop that never does keeps nobody from ending.
+const last_wait_ns = std.time.ns_per_s;
+
 /// What the desktop says of something that the person chose.
 fn Setting(comptime Value: type) type {
     return struct {
@@ -164,6 +168,10 @@ pub const Desktop = struct {
     dialogs_unwanted: [2 * windows_max]?Serial = @splat(null),
     notices: [notices_max]Shown = @splat(.{}),
     ticket_last: u32 = 0,
+    /// The links and files that were given to be opened and have no answer yet, the last ones.
+    openings: [openings_max]?Serial = @splat(null),
+    /// The app ends, so it takes nothing more from others.
+    is_leaving: bool = false,
     /// What the compositor wants to hear to raise a window for the notice that was pressed last.
     token_bytes: [256]u8 = undefined,
     token_size: u16 = 0,
@@ -174,6 +182,8 @@ pub const Desktop = struct {
     has_unheard: bool = false,
     shortcuts: ShortcutBooks,
     shortcut_portal: ShortcutPortal = .{},
+
+    const openings_max = 4;
 
     pub const Options = struct {
         /// For people.
@@ -390,6 +400,39 @@ pub const Desktop = struct {
         return false;
     }
 
+    /// Before the app ends: what it asked for last leaves, and gets its answer. Without the wait
+    /// it would be lost, because the portal asks the bus who wants a link open, and a service that
+    /// has to start first gets nothing from who is gone.
+    pub fn leave(desktop: *Desktop) void {
+        if (desktop.is_scripted) return;
+        assert(!desktop.is_leaving);
+        desktop.is_leaving = true;
+        defer desktop.is_leaving = false;
+        const end_ns = now_ns() + last_wait_ns;
+        while (true) {
+            var list: PollList = .{};
+            desktop.prepare_wait(&list);
+            const now = now_ns();
+            if (!desktop.is_owed() or now >= end_ns) return;
+            list.wait(@intCast((end_ns - now) / std.time.ns_per_ms + 1));
+            desktop.after_wait(&list);
+        }
+    }
+
+    /// Whether something that the app asked for did not leave yet, or nobody said that it arrived.
+    /// What the app itself waits for, as a dialog or a password, is not of these.
+    fn is_owed(desktop: *const Desktop) bool {
+        const bus = &desktop.bus;
+        if (bus.state == .closed) return false;
+        if (bus.has_more_to_say()) return true;
+        for (desktop.openings) |opening| if (opening != null) return true;
+        for (&desktop.notices) |*shown| switch (shown.state) {
+            .asked, .unwanted => return true,
+            .shown, .elsewhere, .closed => {},
+        };
+        return false;
+    }
+
     // What the app asks for.
 
     /// False when this window has a dialog already. Otherwise there will be an answer, also when
@@ -517,7 +560,14 @@ pub const Desktop = struct {
         draft.values.string(parent);
         draft.values.string(link);
         draft.values.close_array(draft.values.open_array("{sv}"));
-        _ = draft.send() catch return;
+        desktop.keep_opening(draft.send() catch return);
+    }
+
+    /// The oldest one gives its place, and then only the others are waited for.
+    fn keep_opening(desktop: *Desktop, serial: Serial) void {
+        const last = openings_max - 1;
+        @memmove(desktop.openings[0..last], desktop.openings[1..]);
+        desktop.openings[last] = serial;
     }
 
     /// In the program that the person opens such files with. Nobody says whether it worked.
@@ -557,7 +607,7 @@ pub const Desktop = struct {
         draft.values.string(parent);
         draft.values.file();
         draft.values.close_array(draft.values.open_array("{sv}"));
-        _ = draft.send() catch return;
+        desktop.keep_opening(draft.send() catch return);
     }
 
     /// Returns how to call it from here on. With too many of them the oldest one is not heard
@@ -653,7 +703,11 @@ pub const Desktop = struct {
         const head = &message.head;
         var body = message.body;
         if (head.kind == .call) {
-            return desktop.hear_call(message);
+            // Another process of the app opens its links itself when it is told so.
+            return if (desktop.is_leaving)
+                desktop.bus.decline(message)
+            else
+                desktop.hear_call(message);
         }
         if (try desktop.instance.hear_answer(&desktop.bus, message)) return;
         if (desktop.secrets.hear(&desktop.bus, message)) return;
@@ -856,8 +910,13 @@ pub const Desktop = struct {
         return desktop.hear_shown(message);
     }
 
-    /// What became of a dialog or a notice.
+    /// What became of a dialog, a notice, or something that was opened.
     fn hear_shown(desktop: *Desktop, message: *const Message) Reader.Error!void {
+        for (&desktop.openings) |*opening| {
+            if (!message.head.answers(opening.*)) continue;
+            opening.* = null;
+            return;
+        }
         const is_good = message.head.kind == .reply;
         var body = message.body;
         for (&desktop.dialogs_unwanted) |*unwanted| {

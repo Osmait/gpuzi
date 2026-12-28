@@ -19,6 +19,8 @@ What an app may notice:
 - A font that only has pictures in black and white, as Terminus in its `.otb`, is not in `list_font_families`, and
   the next one that has the letters is used in its place. `Ui.init` refuses it with `error.BadFont` when the app
   brings it.
+- In Linux, `app.run` waits for the desktop to take what the app asked for right before it ended, one second at most.
+  In a test, that is only when the app closes its first window, and not when the script ends.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

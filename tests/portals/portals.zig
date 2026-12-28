@@ -35,6 +35,9 @@ const notifier_name = "org.freedesktop.Notifications";
 /// Whether the app takes its last notice away when one closes.
 var tidies = false;
 
+/// Whether the app asks for some things and ends, as a launcher does.
+var leaves = false;
+
 /// What the view read the last time that it was described.
 var seen: struct { text_scale: f32 = 0, buttons: gpuzi.TitleButtons = .{}, saves: bool = false } =
     .{};
@@ -111,6 +114,12 @@ const Asker = struct {
     }
 
     pub fn ask(asker: *Asker, context: *Context, wish: Wish) void {
+        if (leaves) {
+            context.open_link("https://example.org/");
+            context.open_file("/etc/passwd");
+            context.close_notice(context.show_notice(.{ .title = "Bye" }, context.on(.noticed)));
+            return context.close_window(.main);
+        }
         switch (wish) {
             .find_secret => context.find_secret(secret_place, context.on(.hear_secret)),
             .forget_secret => context.forget_secret(secret_place, context.on(.hear_secret)),
@@ -1025,6 +1034,32 @@ const Bystander = struct {
     }
 };
 
+/// An app that asks for things and ends in the same moment. The desktop gets all of them, and with
+/// one that never answers the app ends too.
+fn last_wishes(gpa: std.mem.Allocator) !void {
+    leaves = true;
+    defer leaves = false;
+    for ([_]bool{ true, false }) |answers| {
+        var case: Case = undefined;
+        try case.init(gpa);
+        defer case.deinit(gpa);
+        case.desk.answers_at_once = answers;
+        var bystander: Bystander = .{ .desk = &case.desk };
+        const thread: std.Thread = try .spawn(.{}, Bystander.run, .{&bystander});
+        const result = case.stage.click(case.stage.root.view(), 1);
+        bystander.is_over.store(true, .release);
+        thread.join();
+        try result;
+        if (bystander.failure) |failure| return failure;
+        try case.desk.listen();
+        try expect(case.desk.opened_count == 2, "the link and the file arrived");
+        try expect(case.desk.notice_serial != 0, "and the notice");
+        // Only who shows it can say how it is called.
+        const wanted: u32 = if (answers) Desk.notice_at_once else 0;
+        try expect(case.desk.closed_id == wanted, "which was taken away");
+    }
+}
+
 fn give(case: *Case, arguments: []const [:0]const u8) !bool {
     var bystander: Bystander = .{ .desk = &case.desk };
     const thread: std.Thread = try .spawn(.{}, Bystander.run, .{&bystander});
@@ -1172,6 +1207,8 @@ pub fn main(init: std.process.Init) !void {
     if (@import("builtin").os.tag == .linux) try energy(gpa);
     try old_portals(gpa);
     try calls(gpa);
+    try last_wishes(gpa);
+    std.debug.print("portals: what an app asks for in the moment in which it ends\n", .{});
     try instances(gpa);
     std.debug.print("portals: one process of an app, which gets what the others are given\n", .{});
     try dialogs(gpa);
@@ -1191,6 +1228,7 @@ pub fn main(init: std.process.Init) !void {
     const checks = [_][]const u8{
         "portals.dialogs",
         "portals.instances",
+        "portals.last_wishes",
         "portals.notifications",
         "portals.screens",
     };

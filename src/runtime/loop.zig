@@ -323,6 +323,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// The same for the buttons and the keys.
         input: platform.InputState = .{},
         closing: bool = false,
+        /// The end of `run` is not the one of the app, as when a script has nothing more to say.
+        runs_again: bool = false,
         /// Who ends the surface and the target of a window that closes.
         closer: ?Closer = null,
 
@@ -496,6 +498,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             if (view.runs) |say| say(view.context, true);
             defer if (view.runs) |say| say(view.context, false);
             while (!loop.closing) try loop.step(view);
+            if (loop.runs_again) return;
+            if (view.sources) |sources| sources.leave();
         }
 
         /// Waits for something to happen and reacts to it: a limited number of events, and then at

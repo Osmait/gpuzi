@@ -253,6 +253,11 @@ pub const Bus = struct {
         _ = try draft.send();
     }
 
+    /// Whether something that was said waits for the socket to take it.
+    pub fn has_more_to_say(bus: *const Bus) bool {
+        return bus.state != .closed and bus.out_start < bus.out_end;
+    }
+
     /// The other side is slow to take what was said. Who answers it waits, so that every answer
     /// has at least half of the buffer.
     pub fn is_crowded(bus: *const Bus) bool {

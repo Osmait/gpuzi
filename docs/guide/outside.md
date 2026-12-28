@@ -188,6 +188,9 @@ or write the file: that is for your program.
 A file that is a program may be run, so give `open_file` only what the person can trust: not a path that came
 from outside. Neither says whether it worked, and `open_link` does not either.
 
+An app may ask for any of them, or show a notice, and close at once, as a launcher does. In Linux `app.run` then
+returns when the desktop has taken it, or after one second.
+
 ## Passwords
 
 `context.keep_secret(place, .{ .account = …, .secret = … }, handler)` gives a password to whoever keeps those

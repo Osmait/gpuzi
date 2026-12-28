@@ -160,6 +160,11 @@ pub const WinDesktop = struct {
         return desktop.books.give_to_first(arguments);
     }
 
+    /// The system has what the app asked for as soon as it was asked.
+    pub fn leave(desktop: *WinDesktop) void {
+        desktop.books.leave();
+    }
+
     pub fn take_token(desktop: *WinDesktop) ?[:0]const u8 {
         return desktop.books.take_token();
     }

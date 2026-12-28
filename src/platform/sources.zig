@@ -140,6 +140,11 @@ pub const Sources = struct {
         return sources.channels.is_behind();
     }
 
+    /// The app ends, and what it asked for last has to arrive.
+    pub fn leave(sources: *Sources) void {
+        if (sources.desktop) |*desktop| desktop.leave();
+    }
+
     fn prepare_wait(sources: *Sources, list: *PollList, queue: *const EventQueue) void {
         if (sources.clock) |*clock| clock.prepare_wait(list);
         if (sources.desktop) |*desktop| desktop.prepare_wait(list);

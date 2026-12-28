@@ -2086,6 +2086,7 @@ gpuzi.low.Sources: struct, used through its functions
   fn hears_power(*const low.Sources) bool
   fn deinit(*low.Sources, mem.Allocator) void
   fn is_behind(*const low.Sources) bool
+  fn leave(*low.Sources) void
 
 gpuzi.low.Message: struct
   channel: ChannelIndex

@@ -315,6 +315,11 @@ pub const MacDesktop = struct {
         return desktop.books.give_to_first(arguments);
     }
 
+    /// The system has what the app asked for as soon as it was asked.
+    pub fn leave(desktop: *MacDesktop) void {
+        desktop.books.leave();
+    }
+
     pub fn take_token(desktop: *MacDesktop) ?[:0]const u8 {
         if (!desktop.is_own) return desktop.books.take_token();
         defer desktop.notices.raises = false;

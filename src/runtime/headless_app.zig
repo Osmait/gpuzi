@@ -195,6 +195,7 @@ pub const HeadlessApp = struct {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 if (which == .main) {
                     driver.loop.closing = true;
+                    driver.loop.runs_again = false;
                 } else if (driver.loop.is_open(which)) driver.loop.close(which);
             }
 
@@ -444,6 +445,8 @@ pub const HeadlessApp = struct {
             loop.open(.of(index), some.part());
         };
         var driver: Driver(Window) = .{ .app = app, .loop = &loop };
+        // A script closes the window when it ends, and only the app says that it is over.
+        loop.runs_again = true;
         loop.closer = .{ .context = &driver, .close = &Driver(Window).closed };
         if (view.windows) |tell| tell(view.context, .{
             .context = &driver,

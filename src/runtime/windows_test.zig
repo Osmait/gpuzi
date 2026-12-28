@@ -707,3 +707,61 @@ test "windows: when what was heard is lost, nobody goes on composing in any of t
     case.send(.main, .{ .reset = .{ .lost_count = 1 } }, .{});
     try expect_equal(0, frame.composition.size);
 }
+
+/// One press opens a link and closes the app, which has nothing else to do.
+const Launcher = struct {
+    const Context = core.Context(Launcher);
+
+    state: struct {} = .{},
+
+    pub fn go(_: *Launcher, context: *Context) void {
+        context.open_link("https://example.org/");
+        context.close_window(.main);
+    }
+
+    pub fn describe(_: *const Launcher, context: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 100 } },
+            .on_click = context.on(.go),
+        });
+    }
+};
+
+test "windows: what is asked of the desktop right before the app closes is sent" {
+    const allocator = std.testing.allocator;
+    // The bus of the session, which hears all and never answers. The app ends all the same.
+    const ends = platform.ChannelEnd.pair() orelse return error.NoPair;
+    defer ends[1].close();
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Launcher, 1)},
+        .limits = .{ .nodes = 8, .keys = 4 },
+        .fonts = null,
+        .sources = .{
+            .desktop = .{ .name = "Launcher" },
+            .voice = null,
+            .linux = .{ .session_bus = "" },
+        },
+    });
+    defer ui.deinit(allocator);
+    const desktop = &ui.sources.desktop.?;
+    // The ones of a Mac and of Windows have the one of the bus inside.
+    const books = if (@hasField(@TypeOf(desktop.*), "books")) &desktop.books else desktop;
+    books.bus.adopt(ends[0].socket);
+    ui.show(try ui.store.create(Launcher, .{}));
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 100 } });
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 1 },
+        .{ .time_ns = 2, .event = .{ .input = .{ .pointer_entered = middle } } },
+        .{ .time_ns = 3, .event = .{ .input = .{ .button_pressed = .left } } },
+        .{ .time_ns = 4, .event = .{ .input = .{ .button_released = .left } } },
+        .{ .time_ns = 5 },
+    });
+    books.bus.close();
+    // All that ever left.
+    var room: [4 << 10]u8 = undefined;
+    var size: usize = 0;
+    while (ends[1].receive(room[size..])) |part| size += part.len;
+    try std.testing.expect(std.mem.find(u8, room[0..size], "https://example.org/") != null);
+}

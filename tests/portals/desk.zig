@@ -55,11 +55,17 @@ pub const Desk = struct {
     first_answers: bool = true,
     /// The first process ends before it hears the other one, and then its name is free.
     first_ends: bool = false,
+    /// It answers what is opened and what is shown as soon as it hears of it.
+    answers_at_once: bool = false,
+    /// The links and the files that the app gave it to open.
+    opened_count: u32 = 0,
     line: [512]u8 = undefined,
     line_size: u32 = 0,
 
     const app_name = ":1.7";
     pub const portal_sender = ":1.2";
+    /// How the notices are called that are answered at once.
+    pub const notice_at_once = 77;
     const portal = "org.freedesktop.portal.";
     const notifier = "org.freedesktop.Notifications";
     const appearance = "org.freedesktop.appearance";
@@ -160,12 +166,14 @@ pub const Desk = struct {
             desk.line_size = 0;
             const parent = try body.string();
             try desk.note("OpenURI |{s}| {s} |", .{ parent, try body.string() });
+            try desk.note_opened(head.serial);
         } else if (std.mem.eql(u8, head.interface, portal ++ "OpenURI")) {
             desk.line_size = 0;
             const parent = try body.string();
             // Which one it is only its number, and the files come apart from the bytes.
             try std.testing.expectEqualStrings("h", body.next_type().?);
             try desk.note("{s} |{s}| {d} |", .{ head.member, parent, head.files });
+            try desk.note_opened(head.serial);
         } else if (std.mem.eql(u8, head.interface, portal ++ "ScreenCast")) {
             desk.screen_serial = head.serial;
             try desk.note_screen(head.member, &body);
@@ -184,9 +192,18 @@ pub const Desk = struct {
         } else if (message.is_call(notifier, "Notify")) {
             desk.notice_serial = head.serial;
             try desk.note_notice(&body);
+            if (desk.answers_at_once) desk.show_notice(notice_at_once);
         } else if (message.is_call(notifier, "CloseNotification")) {
             desk.closed_id = try body.number(u32);
         } else return error.UnknownCall;
+    }
+
+    fn note_opened(desk: *Desk, serial: u32) !void {
+        desk.opened_count += 1;
+        if (!desk.answers_at_once) return;
+        var draft = desk.answer(serial, "o");
+        draft.values.path("/request/opened");
+        _ = try draft.send();
     }
 
     /// Remembers who asked for it, to answer later.

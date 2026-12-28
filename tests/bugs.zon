@@ -2091,6 +2091,20 @@
             .elsewhere = "The width that follows a height, which had the same error, also in a grid and out of the flow, and random trees laid out by Chromium and by Firefox: what is still different is in ADR 0151",
             .general = .{ .check = "fault.aspect_forgets_the_height_inside" },
         },
+        .{
+            .issue = 472,
+            .what = "What an app asked of the desktop in the same moment in which it ended never left, as a link that a launcher opens before it closes",
+            .class = .platform,
+            .checks = .{
+                "portals.last_wishes",
+                "test.runtime.windows: what is asked of the desktop right before the app closes is sent",
+                "test.platform.desktop: who ends waits until what it opened has an answer",
+                "test.platform.desktop: who ends takes away the notice that it does not want any more",
+                "test.platform.desktop: who ends takes no links from another process, which opens them itself",
+            },
+            .elsewhere = "Files, folders and notices go through the same bus. A password tells the app when it is kept, a dialog has nobody to answer to any more, and the icon in the tray and the shortcuts go away with the bus. What was copied is gone with the app in Linux whatever it waits (ADR 0134). A Mac and Windows take links and files in the call itself, which was read and not seen",
+            .general = .{ .none = "the end of the app and what it asked for in its last turn need a desktop at the other end of a bus that goes on after it, which only `portals-check` has" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
