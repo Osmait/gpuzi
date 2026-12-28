@@ -645,6 +645,7 @@ pub const Frame = struct {
         const update = &frame.update;
         const root_changes = tree.root == none or
             !std.meta.eql(tree.views[tree.root].handle, root);
+        const was_seen = frame.sees_caret();
         update.prepare(tree, source, .{
             .root = root,
             .view_depth = frame.limits.view_depth,
@@ -685,6 +686,7 @@ pub const Frame = struct {
         }
         scrolling.place_rows(frame);
         frame.follow_caret();
+        if (needs_layout and was_seen) scrolling.keep_caret(frame);
         scrolling.settle_scrolls(frame, needs_layout);
         frame.repaint(described_count);
         if (frame.compose()) |refusal| return refusal;
@@ -1565,7 +1567,8 @@ pub const Frame = struct {
     }
 
     /// Scrolls whatever is around the focus to show the row of its caret, when the caret or the
-    /// text changed. Scrolled away by other means, it stays away until then.
+    /// text changed. Scrolled away by other means, it stays away until then. `keep_caret` is for
+    /// when only the room around it changed.
     fn follow_caret(frame: *Frame) void {
         const id = frame.focus.current orelse return;
         const node = frame.node_of(id) orelse return;
@@ -1577,17 +1580,31 @@ pub const Frame = struct {
         const seen: Followed = .{ .id = id, .offset = at.offset, .text = entry.fingerprint };
         if (std.meta.eql(frame.followed, seen)) return;
         frame.followed = seen;
-        const box = frame.text_box_of(node, slot);
-        const caret = texts.caret_in(slot, box).?;
+        scrolling.reveal_part(frame, node, frame.caret_row(node, slot));
+    }
+
+    fn sees_caret(frame: *Frame) bool {
+        const id = frame.focus.current orelse return false;
+        const node = frame.node_of(id) orelse return false;
+        const slot = frame.tree.nodes.items(.text)[node];
+        if (slot == none or frame.tree.texts.entries[slot].marks.caret == null) return false;
+        return scrolling.sees_part(frame, node, frame.caret_row(node, slot));
+    }
+
+    /// All of the row of the caret, from the corner of the element that has the text.
+    fn caret_row(frame: *Frame, node: u32, slot: u32) scene.Rect {
+        const texts = &frame.tree.texts;
+        const entry = &texts.entries[slot];
+        const caret = texts.caret_in(slot, frame.text_box_of(node, slot)).?;
         const row_height = @max(caret.height, entry.style.line_height * entry.style.size);
         const row_top = caret.y - (row_height - caret.height) / 2;
         const outer = frame.bounds_of(node);
-        scrolling.reveal_part(frame, node, .{
+        return .{
             .x = caret.x - outer.x,
             .y = row_top - outer.y,
             .width = caret.width,
             .height = row_height,
-        });
+        };
     }
 
     // What the mouse does over what is seen, in `frame_mouse.zig`.

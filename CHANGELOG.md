@@ -84,6 +84,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A question about a secret while the app waits for the answer of another one hears `failed`. It heard nothing.
 - A call to open links that is not whole opens none of them. They were opened with the next good one.
 - On Wayland, a popup whose first image fails is not asked to move until it has been drawn.
+- A caret that was seen is still seen after the window, or what scrolls around it, gets smaller.
 
 ## 0.9.0, 2026-12-27
 

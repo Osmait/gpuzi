@@ -2515,6 +2515,16 @@
             .elsewhere = "Nothing more: a window and a layer do not ask for another place",
             .general = .{ .none = "the simulator of the popups has no driver that fails, and the pretended compositor does" },
         },
+        .{
+            .issue = 510,
+            .what = "The caret of a text area went out of sight when its window got shorter, and came back only after the next letter",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.area: the caret is still seen after the window gets shorter, if it was before",
+            },
+            .elsewhere = "Nothing more: what has the focus and is no text does not follow either, as ADR 0120 says",
+            .general = .{ .none = "the simulator of the scrolls has no caret, and that of the texts nothing that scrolls" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

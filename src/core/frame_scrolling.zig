@@ -87,6 +87,27 @@ fn has_limit(frame: *Frame, entry: *const ScrollEntry) bool {
     return false;
 }
 
+/// What is seen of its content.
+fn room_in(frame: *const Frame, entry: *const ScrollEntry) layout.Size {
+    const padding = frame.tree.nodes.items(.style)[entry.node].padding;
+    const rect = frame.engine.rects[entry.node];
+    return .{
+        .width = @max(0, rect.width - padding.left - padding.right),
+        .height = @max(0, rect.height - padding.top - padding.bottom),
+    };
+}
+
+/// The caret was seen before this layout. If something that scrolls has less room now, as when the
+/// window gets shorter, it is shown again.
+pub fn keep_caret(frame: *Frame) void {
+    for (frame.tree.scrolls.entries) |*entry| {
+        if (!entry.is_live) continue;
+        const room = room_in(frame, entry);
+        const is_smaller = room.height < entry.down.viewport or room.width < entry.across.viewport;
+        if (is_smaller and frame.focus_to_show == null) frame.focus_to_show = frame.focus.current;
+    }
+}
+
 /// Now that everything has its size, brings each thing that scrolls inside its limits. A list
 /// may have more rows without any change in those that are described.
 pub fn settle_scrolls(frame: *Frame, is_laid_out: bool) void {
@@ -103,14 +124,14 @@ pub fn settle_scrolls(frame: *Frame, is_laid_out: bool) void {
     for (tree.scrolls.entries) |*entry| {
         if (!entry.is_live) continue;
         const padding = tree.nodes.items(.style)[entry.node].padding;
-        const rect = frame.engine.rects[entry.node];
+        const room = room_in(frame, entry);
         var down: Extent = .{
-            .viewport = @max(0, rect.height - padding.top - padding.bottom),
+            .viewport = room.height,
             .start = entry.down.start,
             .end = entry.down.end,
         };
         var across: Extent = .{
-            .viewport = @max(0, rect.width - padding.left - padding.right),
+            .viewport = room.width,
             .end = entry.across.end,
         };
         if (is_laid_out) {
@@ -441,6 +462,15 @@ pub fn reveal_node(frame: *Frame, node: u32) void {
 /// The same for a part of it, from its corner. What is around a view that floats does not
 /// scroll it.
 pub fn reveal_part(frame: *Frame, node: u32, part: scene.Rect) void {
+    _ = look_at(frame, node, part, .show);
+}
+
+/// Whether nothing around it has to scroll to show that part of it.
+pub fn sees_part(frame: *Frame, node: u32, part: scene.Rect) bool {
+    return look_at(frame, node, part, .leave);
+}
+
+fn look_at(frame: *Frame, node: u32, part: scene.Rect, what: enum { show, leave }) bool {
     const nodes = frame.tree.nodes;
     var top: f64 = part.y;
     var left: f64 = part.x;
@@ -458,15 +488,21 @@ pub fn reveal_part(frame: *Frame, node: u32, part: scene.Rect) void {
             const side = left - padding.left;
             // Of an axis that does not scroll nobody knows how much is seen.
             const axes = entry.scroll.axes;
-            const has_down = goes_along(axes, .down) and
-                entry.down.reveal(start, start + part.height);
-            const has_across = goes_along(axes, .across) and
-                entry.across.reveal(side, side + part.width);
-            if (has_down or has_across) scrolled(frame, entry);
+            var down = entry.down;
+            var across = entry.across;
+            const has_down = goes_along(axes, .down) and down.reveal(start, start + part.height);
+            const has_across = goes_along(axes, .across) and across.reveal(side, side + part.width);
+            if (has_down or has_across) {
+                if (what == .leave) return false;
+                entry.down = down;
+                entry.across = across;
+                scrolled(frame, entry);
+            }
             top -= entry.down.offset;
             left -= entry.across.offset;
         }
-        if (frame.floats_now(parent)) return;
+        if (frame.floats_now(parent)) return true;
         at = parent;
     }
+    return true;
 }

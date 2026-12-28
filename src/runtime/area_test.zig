@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const elements = @import("elements");
 const files = @import("test_fonts");
+const layout = @import("layout");
 const platform = @import("platform");
 const scene = @import("scene");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
@@ -37,8 +38,10 @@ const Page = struct {
     }
 
     pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
+        // As tall as the window, for an area that grows with it.
+        const style: layout.Style = .{ .grow = 1, .min_height = .{ .points = 0 } };
         try builder.open(.{ .style = .{ .align_items = .start } });
-        try builder.leaf(.{ .view = page.state.area.view() });
+        try builder.leaf(.{ .view = page.state.area.view(), .style = style });
         builder.close();
     }
 };
@@ -851,5 +854,37 @@ test "area: an end of the row is done after the function, and a lost one takes n
         case.press_with(4, true);
         try expect_equal(size, case.editor().size);
         try expect_equal(4, case.editor().cursor);
+    }
+}
+
+test "area: the caret is still seen after the window gets shorter, if it was before" {
+    for ([_]bool{ true, false }) |was_seen| {
+        var case: Case = try .init();
+        defer case.deinit();
+        {
+            var lease = case.ui.store.lease(case.area).?;
+            defer lease.release();
+            // All of the window, which is 60 tall.
+            const style = &lease.value.data.options.box.style;
+            style.height = .auto;
+            style.grow = 1;
+            style.basis = .{ .points = 0 };
+            style.min_height = .{ .points = 0 };
+            lease.context.notify();
+        }
+        try case.type_text("a\nb\nc\nd\ne\nf\ng\nh");
+        try expect_equal(20, case.scrolled());
+        if (!was_seen) {
+            try case.run(&.{
+                .{ .pointer_entered = .{ .x = 10, .y = 10 } },
+                .{ .scrolled = .{ .x = 0, .y = -40 } },
+            });
+            try expect_equal(0, case.scrolled());
+        }
+        case.app.geometry.size.height = 40;
+        try case.run(&.{});
+        // Four rows are seen now. Who scrolled away from the caret stays there.
+        const wanted: f64 = if (was_seen) 40 else 0;
+        try expect_equal(wanted, case.scrolled());
     }
 }
