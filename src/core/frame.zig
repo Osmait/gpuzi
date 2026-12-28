@@ -1517,7 +1517,7 @@ pub const Frame = struct {
         if (!is_same) return error.NotLaidOut;
         assert(wish.from <= wish.text_size);
         const box = frame.text_box_of(node, slot);
-        const caret = texts.caret_at(slot, box, wish.from);
+        const caret = texts.caret_among_letters(slot, box, wish.from);
         var x = caret.x;
         if (frame.row_goal) |goal| {
             const is_kept = !wish.is_new_column and std.meta.eql(goal.id, wish.id) and

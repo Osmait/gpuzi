@@ -659,3 +659,21 @@ test "area: another text starts another column, also when it is the same one" {
         try expect_equal(each.up, case.editor().cursor);
     }
 }
+
+test "area: the caret is seen after spaces at the end of a full row" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // Ten letters fit in a row, and the spaces at its end go with it.
+    try case.type_text("aaaa bbbb");
+    try expect_equal([2]f32{ 45, 0 }, try case.caret());
+    try case.type_text(" ");
+    for (0..4) |_| {
+        try expect_equal([2]f32{ 48, 0 }, try case.caret());
+        const place = case.ui.frame_of(.main).writing_place().?;
+        try expect_equal(48, place.x);
+        try case.type_text(" ");
+    }
+    // The next letter goes to the next row, and the caret after it.
+    try case.type_text("c");
+    try expect_equal([2]f32{ 5, 10 }, try case.caret());
+}

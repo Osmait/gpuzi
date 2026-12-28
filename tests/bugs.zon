@@ -2260,6 +2260,17 @@
             .elsewhere = "All the limits that an app gives: those of the windows, of the glyphs of each kind of app, of the images, of the drawings and of the fonts, and how many windows. The clipboard and the events take any number",
             .general = .{ .none = "the test gives many values to each limit in turn, and a new limit without a rule does not compile. A simulation chooses limits that work" },
         },
+        .{
+            .issue = 477,
+            .what = "In a TextArea, the caret was not seen after two or more spaces at the end of a full row, because those spaces go on out of the box and the caret went with them",
+            .class = .logic,
+            .checks = .{
+                "test.core.texts: in a text that wraps the caret stays in its box after the spaces of a row",
+                "test.runtime.area: the caret is seen after spaces at the end of a full row",
+            },
+            .elsewhere = "Where an input method opens its list, which asks the same function; the moves by rows, which keep the real place; one line, which moves sideways; and rows from right to left or at the end of their box",
+            .general = .{ .none = "the random keys of the text area compare the text and the place of the caret in it, and not where it is painted" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

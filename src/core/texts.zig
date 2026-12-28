@@ -748,8 +748,24 @@ pub const Texts = struct {
         return texts.caret_at(slot, box, caret.offset);
     }
 
-    /// Where a caret at this byte would go.
+    /// Where a caret at this byte would be painted. The spaces at the end of a row that wraps go on
+    /// out of its box, and a caret after them waits at the edge, where it can be seen.
     pub fn caret_at(texts: *Texts, slot: u32, box: scene.Rect, offset: u32) scene.Rect {
+        var caret = texts.caret_among_letters(slot, box, offset);
+        // One line moves sideways to show it.
+        if (!texts.entries[slot].style.wraps) return caret;
+        const last = @floor(box.x + box.width - caret_width);
+        caret.x = @max(@round(box.x), @min(caret.x, last));
+        return caret;
+    }
+
+    /// Where it is among the letters of its row, also out of the box. The moves by rows keep it.
+    pub fn caret_among_letters(
+        texts: *Texts,
+        slot: u32,
+        box: scene.Rect,
+        offset: u32,
+    ) scene.Rect {
         const entry = &texts.entries[slot];
         const size = entry.style.size;
         // The last line that starts at the caret or before it, and what there is after it.

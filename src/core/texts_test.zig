@@ -422,6 +422,28 @@ test "texts: a long text moves to show the caret, and no more than needed" {
     try expect_equal(15, box_of(&window, blue).?[0]);
 }
 
+test "texts: in a text that wraps the caret stays in its box after the spaces of a row" {
+    const Alignment = @import("texts.zig").Alignment;
+    const Case = struct { bytes: []const u8, alignment: Alignment, is_back: bool, x: f32 };
+    for ([_]Case{
+        .{ .bytes = "01234567  ", .alignment = .start, .is_back = false, .x = 38 },
+        .{ .bytes = "01  ", .alignment = .end, .is_back = false, .x = 38 },
+        .{ .bytes = "01  ", .alignment = .start, .is_back = false, .x = 20 },
+        .{ .bytes = "01234567  ", .alignment = .start, .is_back = true, .x = 0 },
+        .{ .bytes = "01  ", .alignment = .start, .is_back = true, .x = 20 },
+    }) |case| {
+        var window: Window = .{ .plain = .{ .is_right_to_left = case.is_back } };
+        try window.init(40);
+        defer window.deinit();
+        var element = field(case.bytes, &caret_at(@intCast(case.bytes.len)));
+        element.text.?.style.wraps = true;
+        element.text.?.style.alignment = case.alignment;
+        try expect_equal(null, window.build(&.{element}));
+        const caret: ?[4]f32 = .{ case.x, 0, 2, 10 };
+        try expect_equal(caret, box_of(&window, blue));
+    }
+}
+
 test "texts: from right to left the caret is where the letters are, also after spaces" {
     var window: Window = .{ .plain = .{ .is_right_to_left = true } };
     try window.init(40);
