@@ -2319,6 +2319,15 @@
             .elsewhere = "One that is resized in its first frames, which is the same, and a compositor too old for this, where it is opened again as before. In X11 and on a Mac a popup is placed at once. The simulator opened it again too, and does now as the platform",
             .general = .{ .none = "the simulator has a compositor of its own, and what is asked of a real one is only in the platform" },
         },
+        .{
+            .what = "On Wayland a popup stayed where it was when its window or its screen ended somewhere else: apart from a window that got shorter, or outside of the screen",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: a popup is placed again when its window or its screen ends somewhere else",
+            },
+            .elsewhere = "X11 and a Mac place them again when the window moves, and a Mac when its size changes too. A window that got shorter was seen in labwc. A screen that ends somewhere else was only seen with the compositor of the tests: the protocol promises it since version 3 of the shell, and not every desktop may do it",
+            .general = .{ .none = "the simulator has no edge of a window nor of a screen, and the test has both" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

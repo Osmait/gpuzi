@@ -591,6 +591,45 @@ test "faults: a popup that moves before its first image is seen on the way, and 
     };
 }
 
+test "faults: a popup is placed again when its window or its screen ends somewhere else" {
+    for ([_]u32{ 3, 2 }) |version| {
+        start_again();
+        const desk = &fake_popups.desk;
+        fake_wayland.compositor.version = version;
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 64);
+        defer queue.deinit(allocator);
+        var window: platform.Window = undefined;
+        try window.init(&queue, .{
+            .title = "menus",
+            .app_id = "dev.gpuzi.menus",
+            .size = .{ .width = 90, .height = 90 },
+        });
+        {
+            defer window.deinit();
+            try std.testing.expect(try is_told_size(&window));
+            desk.window = .{ 90, 90 };
+            const box: platform.PopupBox = .{ .x = 5, .y = 80, .width = 30, .height = 20 };
+            for (0..3) |_| try show_in_popups(&window, .main, &.{box});
+            try std.testing.expectEqual([2]i32{ 5, 80 }, desk.open_one(0).?.place);
+            // The place in the window is the same, and the window does not reach it any more.
+            fake_wayland.say_tiled(90, 60);
+            desk.window = .{ 90, 60 };
+            for (0..4) |_| try show_in_popups(&window, .main, &.{box});
+            try std.testing.expectEqual([2]i32{ 5, 60 }, desk.open_one(0).?.place);
+            try std.testing.expect(desk.open_one(0).?.is_seen);
+            // Only the desktop knows where the screen ends, and an old one never says it later.
+            desk.bottom = 70;
+            for (0..4) |_| try show_in_popups(&window, .main, &.{box});
+            const top: i32 = if (version == 3) 50 else 60;
+            try std.testing.expectEqual([2]i32{ 5, top }, desk.open_one(0).?.place);
+            const opened: u32 = if (version == 3) 1 else 2;
+            try std.testing.expectEqual(opened, desk.popup_count);
+        }
+        try std.testing.expectEqual(null, calls.misuse);
+    }
+}
+
 test "faults: what does not fit in the socket leaves as soon as there is room" {
     start_again();
     const compositor = &fake_wayland.compositor;

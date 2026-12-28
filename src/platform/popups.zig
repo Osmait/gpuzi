@@ -21,7 +21,8 @@ const zwlr = wayland.client.zwlr;
 const assert = stdx.assert;
 
 pub const popups_max = 4;
-/// Of `xdg_popup`: since this version one that is open may move.
+/// Of the shell: since this version a popup that is open may move, and the compositor may be asked
+/// to place it again when the screen ends somewhere else.
 const repositions_since = 3;
 
 pub fn State(comptime Surface: type) type {
@@ -120,6 +121,8 @@ pub const Popups = struct {
         /// What the surface is for the compositor, while the popup is open.
         role: ?Role = null,
         box: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+        /// Where it was asked for, which also depends on where the window ends.
+        place: [2]i32 = .{ 0, 0 },
         /// What was said of the surface, which stays from one popup to the next.
         takes_input: bool = true,
         queue: ?*EventQueue = null,
@@ -168,6 +171,7 @@ pub const Popups = struct {
             popup.setListener(*Slot, on_popup, slot);
             if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
             slot.box = box;
+            slot.place = box.touching(parent.window);
             try slot.tell_input(parent, box.takes_input);
             slot.surface.?.commit();
         }
@@ -194,6 +198,7 @@ pub const Popups = struct {
                 role.popup.reposition(positioner, 0);
             }
             slot.box = box;
+            slot.place = box.touching(parent.window);
             try slot.tell_input(parent, box.takes_input);
             return true;
         }
@@ -216,6 +221,8 @@ pub const Popups = struct {
             positioner.setGravity(.bottom_right);
             // Moved, never cut, when the screen ends.
             positioner.setConstraintAdjustment(.{ .slide_x = true, .slide_y = true });
+            // Also later, when the window moves or the screen is another.
+            if (positioner.getVersion() >= repositions_since) positioner.setReactive();
             return positioner;
         }
 
@@ -296,7 +303,8 @@ pub const Popups = struct {
             const slot = &popups.slots[index];
             const role = slot.role orelse break index;
             const may_go = role.is_late and role.has_buffer;
-            if (is_same_place(slot.box, box) and !may_go) {
+            const is_there = std.meta.eql(slot.place, box.touching(parent.window));
+            if (is_same_place(slot.box, box) and is_there and !may_go) {
                 // A view that floats may change what it answers, and it is drawn again when it
                 // does.
                 try slot.tell_input(parent, box.takes_input);

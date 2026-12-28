@@ -20,6 +20,10 @@ pub const Popup = struct {
     /// Its first corner, from the one of the window.
     place: [2]i32,
     size: [2]i32,
+    /// Where it was asked for, wherever the screen ends.
+    wanted: [2]i32,
+    /// The app wants to hear when the desktop has to put it somewhere else.
+    is_reactive: bool,
     is_configured: bool = false,
     /// It was asked to be somewhere else. It goes there with the first image after the app took
     /// the answer.
@@ -27,6 +31,8 @@ pub const Popup = struct {
         place: [2]i32,
         size: [2]i32,
         state: enum { asked, answered, taken } = .asked,
+        /// Not by the app: the screen ends somewhere else now.
+        is_of_desk: bool = false,
     } = null,
     /// It has an image, so it is on the screen.
     is_seen: bool = false,
@@ -56,6 +62,7 @@ const Asked = struct {
     /// The first corner of the anchor, and its size.
     anchor: [4]i32 = @splat(0),
     offset: [2]i32 = .{ 0, 0 },
+    is_reactive: bool = false,
 };
 
 pub const Desk = struct {
@@ -89,6 +96,10 @@ pub var desk: Desk = .{};
 
 /// Every request goes through here too, with the object that it created.
 pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Proxy) void {
+    const set_reactive = 7;
+    const is_positioner = std.mem.eql(u8, proxy.name, "xdg_positioner");
+    // The only one that says something without arguments.
+    if (is_positioner and opcode == set_reactive) desk.asked.is_reactive = true;
     const some = arguments orelse return;
     const Object = enum {
         xdg_wm_base,
@@ -135,7 +146,12 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Prox
             const popup = popup_of_object(proxy).?;
             // Only one that is shown may move.
             if (!popup.is_seen) blame("xdg_popup");
-            popup.next = .{ .place = place_asked(), .size = desk.asked.size };
+            popup.wanted = place_asked();
+            popup.is_reactive = desk.asked.is_reactive;
+            popup.next = .{
+                .place = on_screen(popup.wanted, desk.asked.size),
+                .size = desk.asked.size,
+            };
         },
         .wl_region => if (opcode == 1) {
             proxy.is_empty = false;
@@ -160,8 +176,7 @@ fn hear_positioner(opcode: u32, arguments: [*]const Argument) void {
     }
 }
 
-/// Down and to the right from the first corner of the anchor, as the app always asks. It is moved
-/// up when it does not fit.
+/// Down and to the right from the first corner of the anchor, as the app always asks.
 fn place_asked() [2]i32 {
     const asked = &desk.asked;
     if (desk.window) |window| for (0..2) |axis| {
@@ -169,12 +184,13 @@ fn place_asked() [2]i32 {
         const start = asked.anchor[axis];
         if (start < 0 or start + asked.anchor[axis + 2] > window[axis]) blame("xdg_positioner");
     };
-    var place: [2]i32 = .{
-        asked.anchor[0] + asked.offset[0],
-        asked.anchor[1] + asked.offset[1],
-    };
-    if (desk.bottom) |bottom| place[1] = @min(place[1], bottom - asked.size[1]);
-    return place;
+    return .{ asked.anchor[0] + asked.offset[0], asked.anchor[1] + asked.offset[1] };
+}
+
+/// It is moved up when it does not fit.
+fn on_screen(place: [2]i32, size: [2]i32) [2]i32 {
+    const bottom = desk.bottom orelse return place;
+    return .{ place[0], @min(place[1], bottom - size[1]) };
 }
 
 fn open(xdg_surface: *Proxy, object: *Proxy) void {
@@ -182,8 +198,10 @@ fn open(xdg_surface: *Proxy, object: *Proxy) void {
     desk.popups[desk.popup_count] = .{
         .object = object,
         .xdg_surface = xdg_surface,
-        .place = place_asked(),
+        .place = on_screen(place_asked(), desk.asked.size),
         .size = desk.asked.size,
+        .wanted = place_asked(),
+        .is_reactive = desk.asked.is_reactive,
     };
     desk.popup_count += 1;
 }
@@ -223,9 +241,15 @@ fn popup_of(surface: *const Proxy) ?*Popup {
 pub fn act() void {
     for (desk.popups[0..desk.popup_count]) |*popup| {
         if (!popup.object.alive) continue;
+        if (popup.is_seen and popup.is_reactive and popup.next == null) {
+            const place = on_screen(popup.wanted, popup.size);
+            if (!std.meta.eql(place, popup.place)) {
+                popup.next = .{ .place = place, .size = popup.size, .is_of_desk = true };
+            }
+        }
         if (popup.next) |*next| if (next.state == .asked) {
             next.state = .answered;
-            send(popup.object, 2, &.{.{ .number = 0 }});
+            if (!next.is_of_desk) send(popup.object, 2, &.{.{ .number = 0 }});
             send(popup.object, 0, &.{
                 of(next.place[0]), of(next.place[1]), of(next.size[0]), of(next.size[1]),
             });
