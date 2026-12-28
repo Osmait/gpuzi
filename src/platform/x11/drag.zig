@@ -94,7 +94,7 @@ pub const X11Drag = struct {
             drag.move(event);
         } else if (kind == server.atom(.XdndLeave)) {
             const coming = drag.coming orelse return true;
-            drag.coming = null;
+            drag.end_coming();
             drag.push(coming.window, .left);
         } else if (kind == server.atom(.XdndDrop)) {
             drag.take(event.read(u32, 20));
@@ -113,8 +113,11 @@ pub const X11Drag = struct {
         const window = drag.places.index_of(id) orelse return;
         const source = event.read(u32, 12);
         const flags = event.read(u32, 16);
+        drag.end_coming();
         drag.coming = .{ .source = source, .window = window, .id = id };
         const server = drag.server_of();
+        // It may end without a word. The windows of this app are heard already.
+        if (drag.places.index_of(source) == null) server.watch(source, true);
         const has_list = flags & 1 != 0;
         if (has_list) {
             const list = server.atom(.XdndTypeList);
@@ -124,6 +127,22 @@ pub const X11Drag = struct {
         }
         const three = event.read([12]u8, 20);
         drag.learn_names(&three);
+    }
+
+    fn end_coming(drag: *X11Drag) void {
+        const coming = drag.coming orelse return;
+        drag.coming = null;
+        if (drag.places.index_of(coming.source) != null) return;
+        if (drag.clipboard.is_sending_to(coming.source)) return;
+        drag.server_of().watch(coming.source, false);
+    }
+
+    /// A window of another program is gone.
+    pub fn source_closed(drag: *X11Drag, id: u32) void {
+        const coming = drag.coming orelse return;
+        if (coming.source != id) return;
+        drag.coming = null;
+        drag.push(coming.window, .left);
     }
 
     fn learn_names(drag: *X11Drag, names: []const u8) void {
@@ -170,7 +189,7 @@ pub const X11Drag = struct {
     /// It was let go. What it is comes later.
     fn take(drag: *X11Drag, time: u32) void {
         const coming = drag.coming orelse return;
-        drag.coming = null;
+        drag.end_coming();
         if (drag.start_reading(&coming, time)) return;
         drag.tell_finished(coming.source, coming.id, false);
         drag.push(coming.window, .left);
@@ -342,9 +361,7 @@ pub const X11Drag = struct {
     /// It closed. What comes for it is not of the next one with its number.
     pub fn forget_window(drag: *X11Drag, window: WindowIndex) void {
         drag.said.forget(window);
-        if (drag.coming) |coming| if (coming.window == window) {
-            drag.coming = null;
-        };
+        if (drag.coming) |coming| if (coming.window == window) drag.end_coming();
         const reading = drag.reading orelse return;
         if (reading.window != window) return;
         drag.reading = null;

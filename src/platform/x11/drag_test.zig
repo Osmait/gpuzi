@@ -239,3 +239,23 @@ test "x11: what is over a window that closes is not over the next one" {
     try say(&fixture, id, .XdndPosition, .{ 0, 20 << 16 | 20, 100 });
     try expect_equal(0, fixture.count(.drop));
 }
+
+test "x11: when the program that drags something over a window ends, nothing is over it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try come_over(&fixture, .main);
+    fixture.forget();
+    pretended.say_numbers(17, &.{ .{ 4, source }, .{ 8, source } });
+    try fixture.hear();
+    const news = fixture.queue.pop() orelse return error.NothingHeard;
+    try expect_equal(.left, news.event.drop);
+    // The server says it only to who asked for it.
+    const change_window = 2;
+    const structure_change = 1 << 17;
+    const is_told = for (pretended.heard_since(0)) |*request| {
+        if (request.major() != change_window or request.read(u32, 4) != source) continue;
+        if (request.read(u32, 12) & structure_change != 0) break true;
+    } else false;
+    try expect(is_told);
+}

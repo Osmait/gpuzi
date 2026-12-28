@@ -2420,6 +2420,16 @@
             .elsewhere = "The model of the page that scrolls, which left the rounding out already",
             .general = .{ .none = "the model was wrong and not the library, and the faults of the same checks are still noticed" },
         },
+        .{
+            .issue = 498,
+            .what = "X11: when a program ended while something of it was dragged over the app, the place under it stayed lit",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: when the program that drags something over a window ends, nothing is over it",
+            },
+            .elsewhere = "Nothing more: a Wayland compositor says itself that the thing left",
+            .general = .{ .none = "the simulator has no other program that ends, and the test is the server that says it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

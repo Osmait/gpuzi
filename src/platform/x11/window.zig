@@ -377,7 +377,9 @@ pub const X11Window = struct {
                 if (surface.told) |told| window.push(surface.index, .{ .geometry = told });
             },
             17 => {
-                const surface = window.surface_of(event.read(u32, 8)) orelse return;
+                const id = event.read(u32, 8);
+                if (window.clipboard) |*clipboard| clipboard.drag.source_closed(id);
+                const surface = window.surface_of(id) orelse return;
                 window.push(surface.index, .close_requested);
             },
             19 => {

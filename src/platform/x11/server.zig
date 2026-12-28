@@ -425,6 +425,19 @@ pub const Server = struct {
         server.send_event(to, if (to == server.screen.root) substructure else 0, event);
     }
 
+    /// Of a window of another program: when it goes away, and what changes in its properties. Each
+    /// time says all that is wanted of it.
+    pub fn watch(server: *const Server, window: u32, is_on: bool) void {
+        const structure: u32 = 1 << 17;
+        const properties: u32 = 1 << 22;
+        const events = if (is_on) structure | properties else 0;
+        server.send(&wire.Change{
+            .head = .{ .major = 2 },
+            .id = window,
+            .mask = 1 << 11,
+        }, std.mem.asBytes(&events));
+    }
+
     pub fn send_event(server: *const Server, to: u32, mask: u32, event: [32]u8) void {
         server.send(&wire.SendEvent{
             .head = .{ .major = 25 },

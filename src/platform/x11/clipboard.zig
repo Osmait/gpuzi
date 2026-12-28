@@ -499,14 +499,7 @@ pub const X11Clipboard = struct {
         const server = clipboard.server;
         // To hear when each piece is taken. Any program may name the window of this one, which
         // hears that and much more already.
-        if (window != clipboard.window) {
-            const property_change: u32 = 1 << 22;
-            server.send(&wire.Change{
-                .head = .{ .major = 2 },
-                .id = window,
-                .mask = 1 << 11,
-            }, std.mem.asBytes(&property_change));
-        }
+        if (window != clipboard.window) server.watch(window, true);
         server.set_numbers(window, property, server.atom(.INCR), &.{@intCast(bytes.len)});
         slot.* = .{
             .of = of,
@@ -517,6 +510,13 @@ pub const X11Clipboard = struct {
             .due_ns = now_ns() + duration_ns_max,
         };
         return true;
+    }
+
+    pub fn is_sending_to(clipboard: *const X11Clipboard, window: u32) bool {
+        for (clipboard.sendings) |slot| if (slot) |sending| {
+            if (sending.window == window) return true;
+        };
+        return false;
     }
 
     fn send_piece(clipboard: *X11Clipboard, sending: *Sending) void {
