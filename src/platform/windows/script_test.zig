@@ -14,6 +14,7 @@ const message = win32.message;
 const Side = struct {
     pub const hidden_takes_none = true;
     pub const can_hide = true;
+    pub const has_fingers = false;
     /// The system gives it to another window when one goes, and to one that opens.
     pub const moves_focus = true;
 
@@ -67,6 +68,7 @@ const Side = struct {
             .pointer_left => side.tell(which, message.mouse_leave, 0, 0),
             .pressed => side.tell(which, message.left_down, left_button, at),
             .released => side.tell(which, message.left_up, 0, at),
+            .finger_pressed, .finger_released => unreachable,
             .close_asked => side.tell(which, message.close, 0, 0),
             .resized => |size| side.fixture.window.control(which, .{ .size = size }),
         }

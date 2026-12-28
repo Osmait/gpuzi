@@ -14,6 +14,7 @@ const WindowIndex = stdx.WindowIndex;
 const Side = struct {
     pub const hidden_takes_none = true;
     pub const can_hide = true;
+    pub const has_fingers = false;
     pub const moves_focus = false;
 
     window: *platform.Window,
@@ -116,6 +117,7 @@ const Side = struct {
             .pressed, .released => fake_wayland.send(pointer, 3, &.{
                 zero, zero, left_button, .{ .number = @intFromBool(said == .pressed) },
             }),
+            .finger_pressed, .finger_released => unreachable,
             .close_asked => fake_wayland.send(side.part(which, "toplevel"), 1, &.{}),
             .resized => |size| side.tell_size(which, .{ size.width, size.height }),
         }

@@ -7,6 +7,7 @@
 //!
 //! `hidden_takes_none` is whether a window that nobody sees takes no frames, `moves_focus` whether
 //! the system gives the focus to somebody by itself, and `can_hide` whether the test can hide one.
+//! `has_fingers` is whether the test can touch a window.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -26,6 +27,8 @@ pub const Said = union(enum) {
     pointer_left,
     pressed,
     released,
+    finger_pressed,
+    finger_released,
     close_asked,
     resized: Size,
 };
@@ -37,6 +40,7 @@ const Model = struct {
     focus: ?WindowIndex = null,
     pointer: ?WindowIndex = null,
     is_held: bool = false,
+    finger: ?WindowIndex = null,
 
     fn is_shown(model: *const Model, which: WindowIndex) bool {
         return model.places[which.index()] == .shown;
@@ -45,6 +49,7 @@ const Model = struct {
     /// Nobody is in a window that is not on the screen.
     fn leave(model: *Model, which: WindowIndex) void {
         if (model.focus == which) model.focus = null;
+        if (model.finger == which) model.finger = null;
         if (model.pointer != which) return;
         model.pointer = null;
         model.is_held = false;
@@ -64,6 +69,8 @@ const Model = struct {
             },
             .pressed => model.is_held = true,
             .released => model.is_held = false,
+            .finger_pressed => model.finger = which,
+            .finger_released => model.finger = null,
             .resized => |size| model.sizes[which.index()] = size,
             .close_asked => {},
         }
@@ -90,7 +97,10 @@ fn compare(side: anytype, model: *const Model) !void {
     if ((state.pointer != null) != (model.pointer != null)) return error.PointerDiffers;
     if (model.pointer) |which| if (state.pointer_window != which) return error.PointerInAnother;
     if (state.holds_button(.left) != model.is_held) return error.ButtonDiffers;
-    if (state.held_count != @intFromBool(model.is_held)) return error.SomethingElseIsHeld;
+    if ((state.finger != null) != (model.finger != null)) return error.FingerDiffers;
+    if (model.finger) |which| if (state.finger_window != which) return error.FingerInAnother;
+    const held = @as(u32, @intFromBool(model.is_held)) + @intFromBool(model.finger != null);
+    if (state.held_count != held) return error.SomethingElseIsHeld;
     for (model.places, model.sizes, 0..) |place, size, index| {
         const which: WindowIndex = .of(index);
         // A Mac takes the frames of a window that nobody sees.
@@ -106,7 +116,12 @@ fn compare(side: anytype, model: *const Model) !void {
 }
 
 /// What may happen now to this window. Null for something that does not make sense.
-fn choose(random: std.Random, model: *const Model, which: WindowIndex) ?Said {
+fn choose(
+    random: std.Random,
+    model: *const Model,
+    which: WindowIndex,
+    has_fingers: bool,
+) ?Said {
     if (!model.is_shown(which)) return null;
     const is_in = model.pointer == which;
     const is_own = model.is_held and !is_in;
@@ -118,6 +133,8 @@ fn choose(random: std.Random, model: *const Model, which: WindowIndex) ?Said {
         .pointer_left => if (is_in and !model.is_held) .pointer_left else null,
         .pressed => if (is_in and !model.is_held) .pressed else null,
         .released => if (is_in and model.is_held) .released else null,
+        .finger_pressed => if (has_fingers and model.finger == null) .finger_pressed else null,
+        .finger_released => if (model.finger == which) .finger_released else null,
         .close_asked => .close_asked,
         .resized => .{ .resized = .{
             .width = random.intRangeAtMost(u32, 200, 500),
@@ -205,7 +222,8 @@ fn take_step(side: anytype, random: std.Random, model: *Model) !void {
             return learn(side, model);
         },
         else => {
-            const said = choose(random, model, which) orelse return;
+            const has_fingers = @TypeOf(side.*).has_fingers;
+            const said = choose(random, model, which, has_fingers) orelse return;
             errdefer std.debug.print("it said {t}\n", .{said});
             const before = model.sizes[which.index()];
             model.hear(which, said);

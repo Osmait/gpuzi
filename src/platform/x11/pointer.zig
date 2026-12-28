@@ -259,7 +259,9 @@ pub const X11Pointer = struct {
     fn touch(pointer: *X11Pointer, event: View, window: WindowIndex, at: Point, kind: Kind) void {
         const which = event.read(u32, 16);
         if (kind == .touch_begin) {
-            if (pointer.finger != null) return;
+            // The queue ends it with its window, and the server never says that it goes up there.
+            const goes_on = pointer.finger != null and pointer.queue.state.finger != null;
+            if (goes_on) return;
             pointer.finger = which;
             pointer.time = event.read(u32, 12);
             return pointer.push(window, .{ .finger_pressed = at });

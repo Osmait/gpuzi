@@ -535,13 +535,16 @@ pub const X11Window = struct {
         const kind = event.read(u16, 8);
         const button_press = 4;
         const touch_begin = 18;
+        const touch_end = 20;
         if (kind == button_press or kind == touch_begin) {
             if (window.surface_of(event.read(u32, 24))) |surface| window.take_focus(surface);
         }
         const device_changed = 1;
         if (kind == device_changed) return pointer.hear(event, .main, 1, .{ .x = 0, .y = 0 });
         const id = event.read(u32, 24);
-        if (window.clipboard) |*clipboard| if (clipboard.drag.has_pointer()) {
+        // The fingers are not of who drags with the mouse.
+        const is_mouse = kind < touch_begin or kind > touch_end;
+        if (window.clipboard) |*clipboard| if (is_mouse and clipboard.drag.has_pointer()) {
             const button_release = 5;
             const motion = 6;
             const at = [2]f32{ event.fixed(32), event.fixed(36) };

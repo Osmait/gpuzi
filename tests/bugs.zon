@@ -1888,6 +1888,18 @@
                 .check = "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
             },
         },
+        .{
+            .issue = 453,
+            .what = "In X11 no finger was heard any more after a window closed with one on it",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: a finger in a window that closes does not end all the fingers",
+                "test.platform.x11: a finger that goes up while something is dragged with the mouse has ended",
+                "test.platform.x11: the script of every system",
+            },
+            .elsewhere = "Windows that hide, fingers that go up while the mouse drags, and Wayland, where each one is told",
+            .general = .{ .check = "test.platform.x11: the script of every system" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

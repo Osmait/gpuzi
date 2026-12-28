@@ -32,6 +32,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - An absolute element without insets wraps what is inside before the edge of its parent, and no longer goes out.
 - In X11, moving the wheel while something is dragged out of the app does not let it go there.
 - In X11, what is dragged out of the app over a program that does not answer can be let go in the next one.
+- In X11, fingers go on working after a window closes with one on it, or after one goes up while the mouse drags.
 
 ## 0.9.0, 2026-12-27
 

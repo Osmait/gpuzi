@@ -478,6 +478,38 @@ test "x11: when the window that something is dragged from closes, the mouse is o
     try expect_equal(1, fixture.presses());
 }
 
+test "x11: a finger in a window that closes does not end all the fingers" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const touch_begin = 18;
+    const id = try open_second(&fixture, .{});
+    try fixture.point_in(id, touch_begin, 1, 10, 10);
+    // As the runtime does.
+    fixture.queue.forget_window(second);
+    fixture.window.close_window(second);
+    fixture.forget();
+    // The server gives another number to each finger.
+    try fixture.point(touch_begin, 2, 20, 20);
+    try expect_equal(1, fixture.fingers());
+}
+
+test "x11: a finger that goes up while something is dragged with the mouse has ended" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const touch_begin = 18;
+    const touch_end = 20;
+    try fixture.point(touch_begin, 1, 10, 10);
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try fixture.window.clipboard_access().drag(.main, .{ .text = "a card" });
+    try fixture.point(touch_end, 1, 10, 10);
+    fixture.forget();
+    try fixture.point(touch_begin, 2, 20, 20);
+    try expect_equal(1, fixture.fingers());
+}
+
 test "x11: the keyboard goes back to who had it, also from a window that is hidden" {
     var fixture: Fixture = undefined;
     try fixture.init();

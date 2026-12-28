@@ -54,6 +54,16 @@ pub const Fixture = struct {
         return found;
     }
 
+    /// How many times the app heard that a finger came down.
+    pub fn fingers(fixture: *Fixture) usize {
+        var found: usize = 0;
+        while (fixture.queue.pop()) |entry| switch (entry.event) {
+            .input => |input| found += @intFromBool(input == .finger_pressed),
+            else => {},
+        };
+        return found;
+    }
+
     /// How many times the app heard that a button went down.
     pub fn presses(fixture: *Fixture) usize {
         var found: usize = 0;

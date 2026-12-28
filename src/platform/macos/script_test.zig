@@ -18,6 +18,7 @@ const Side = struct {
     pub const hidden_takes_none = false;
     pub const moves_focus = false;
     pub const can_hide = false;
+    pub const has_fingers = false;
 
     window: *MacWindow,
     queue: *EventQueue,
@@ -82,6 +83,7 @@ const Side = struct {
             .pointer_left => it.exited(.{ .x = -9000, .y = -9000 }, 0),
             .pressed => side.point(which, "mouseDown:", 1),
             .released => side.point(which, "mouseUp:", 2),
+            .finger_pressed, .finger_released => unreachable,
             .close_asked => _ = send(objc.Bool, it.view, "windowShouldClose:", .{nobody}),
             .resized => |size| side.window.control(which, .{ .size = size }),
         }

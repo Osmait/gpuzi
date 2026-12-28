@@ -13,10 +13,13 @@ const WindowIndex = stdx.WindowIndex;
 const Side = struct {
     pub const hidden_takes_none = true;
     pub const can_hide = true;
+    pub const has_fingers = true;
     pub const moves_focus = false;
 
     fixture: *Fixture,
     queue: *EventQueue,
+    /// The server gives another number to each one.
+    finger: u32 = 0,
 
     fn id(side: *const Side, which: WindowIndex) u32 {
         return side.fixture.window.surfaces[which.index()].?.id;
@@ -87,6 +90,11 @@ const Side = struct {
             .pointer_left => return fixture.point_in(window, 8, 0, 5, 5),
             .pressed => return fixture.point_in(window, 4, button, 5, 5),
             .released => return fixture.point_in(window, 5, button, 5, 5),
+            .finger_pressed => {
+                side.finger += 1;
+                return fixture.point_in(window, 18, side.finger, 5, 5);
+            },
+            .finger_released => return fixture.point_in(window, 20, side.finger, 5, 5),
             .close_asked => pretended.say_numbers(33, &.{
                 .{ 4, window },
                 .{ 8, fixture.atom(.WM_PROTOCOLS) },
