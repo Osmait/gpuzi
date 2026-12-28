@@ -98,10 +98,10 @@ pub const Damage = struct {
             };
         }
         const clipped: Damage = .{
-            .left = @max(box.left, shape.clip.left - 1),
-            .top = @max(box.top, shape.clip.top - 1),
-            .right = @min(box.right, shape.clip.right + 1),
-            .bottom = @min(box.bottom, shape.clip.bottom + 1),
+            .left = @max(box.left, shape.clip.left - 1, -far),
+            .top = @max(box.top, shape.clip.top - 1, -far),
+            .right = @min(box.right, shape.clip.right + 1, far),
+            .bottom = @min(box.bottom, shape.clip.bottom + 1, far),
         };
         // What the clip hides whole changes nothing, and it could be far from everything.
         const is_seen = clipped.left < clipped.right and clipped.top < clipped.bottom;
@@ -144,6 +144,16 @@ fn test_box(x: f32, y: f32, width: f32, height: f32) Primitive {
         .border_color = .transparent,
         .kind = .rectangle,
     };
+}
+
+test "damage: what is farther than any window is inside of everything" {
+    var shape = test_box(5, 5, 10, 3_000_000);
+    shape.clip = .{ .left = -4e6, .top = -4e6, .right = 4e6, .bottom = 4e6 };
+    const changed: Damage = .between(&.{}, &.{shape}, false);
+    try std.testing.expectEqual(Damage.everything.bottom, changed.bottom);
+    try std.testing.expectEqual(Damage.everything, changed.joined(.everything));
+    shape.bounds[1] = 2_000_000;
+    try std.testing.expectEqual(Damage.nothing, Damage.between(&.{}, &.{shape}, false));
 }
 
 test "damage: two frames that are the same change one pixel, because an image has to be drawn" {

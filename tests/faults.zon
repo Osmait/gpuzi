@@ -620,7 +620,7 @@
         .find = "if (!std.math.isFinite(pinch.scale) or pinch.scale <= 0) return null;",
         .replace = "",
         .system = "queue",
-        .failure = "error: ToldWrong",
+        .failure = "error: QueueCountDiffers",
     },
     .{
         .name = "quit_forgotten_for_a_close",
