@@ -607,7 +607,7 @@ pub const Scene = struct {
         if (rectangle.gradient != null or rectangle.sides != null or rectangle.is_dashed) {
             return scene.add_in_two(rectangle);
         }
-        const rounding: Rounding = .of(rectangle.radius, rectangle.corners);
+        const rounding: Rounding = .of(rectangle.radius, rectangle.corners, rectangle.bounds);
         try scene.add(turned(.from(rectangle.bounds), rectangle.turn), .{
             .bounds = corner_and_size(rectangle.bounds),
             .clip = scene.current_clip(),
@@ -634,7 +634,7 @@ pub const Scene = struct {
             const is_whole = has_border and !rectangle.is_dashed;
             const hides = is_whole and rectangle.border_color.alpha == 255;
             const inner = under(rectangle, if (hides) sides else .{});
-            const rounding: Rounding = .of(inner.radius, inner.corners);
+            const rounding: Rounding = .of(inner.radius, inner.corners, inner.bounds);
             const angle = if (rectangle.gradient) |gradient| gradient.angle else 0;
             assert(std.math.isFinite(angle));
             try scene.add(turned(.from(inner.bounds), rectangle.turn), .{
@@ -654,7 +654,7 @@ pub const Scene = struct {
             });
         }
         if (!has_border) return;
-        const rounding: Rounding = .of(rectangle.radius, rectangle.corners);
+        const rounding: Rounding = .of(rectangle.radius, rectangle.corners, rectangle.bounds);
         const parts = sides.array();
         try scene.add(turned(.from(rectangle.bounds), rectangle.turn), .{
             .bounds = corner_and_size(rectangle.bounds),
@@ -701,7 +701,7 @@ pub const Scene = struct {
         reach.top -= shadow.blur;
         reach.right += shadow.blur;
         reach.bottom += shadow.blur;
-        const rounding: Rounding = .of(shadow.radius, shadow.corners);
+        const rounding: Rounding = .of(shadow.radius, shadow.corners, shadow.bounds);
         try scene.add(reach, .{
             .bounds = corner_and_size(shadow.bounds),
             .clip = scene.current_clip(),
@@ -717,7 +717,7 @@ pub const Scene = struct {
         shadow.bounds.check();
         assert(shadow.radius >= 0 and shadow.blur >= 0);
         assert(std.math.isFinite(shadow.spread) and std.math.isFinite(shadow.turn));
-        const rounding: Rounding = .of(shadow.radius, shadow.corners);
+        const rounding: Rounding = .of(shadow.radius, shadow.corners, shadow.bounds);
         // The light does not turn with the box, and the shader works before it turns.
         const cosine = @cos(shadow.turn);
         const sine = @sin(shadow.turn);
@@ -754,7 +754,7 @@ pub const Scene = struct {
             .squares => |squares| width = squares.side,
         }
         assert(width > 0 and std.math.isFinite(width + period));
-        const rounding: Rounding = .of(box.radius, box.corners);
+        const rounding: Rounding = .of(box.radius, box.corners, box.bounds);
         try scene.add(turned(.from(box.bounds), box.turn), .{
             .bounds = corner_and_size(box.bounds),
             .clip = scene.current_clip(),
@@ -793,7 +793,7 @@ pub const Scene = struct {
         video.bounds.check();
         assert(std.math.isFinite(video.turn));
         assert(video.index < Video.count_max);
-        const rounding: Rounding = .of(0, video.corners);
+        const rounding: Rounding = .of(0, video.corners, video.bounds);
         const sides = [2]u16{ @intCast(video.size[0]), @intCast(video.size[1]) };
         assert(sides[0] > 0 and sides[1] > 0);
         try scene.add(turned(.from(video.bounds), video.turn), .{
@@ -846,7 +846,7 @@ pub const Scene = struct {
         assert(std.math.isFinite(bounds.x) and std.math.isFinite(bounds.y));
         assert(bounds.width >= 0 and bounds.height >= 0);
         if (bounds.width == 0 or bounds.height == 0 or pose.scale == 0) return;
-        const rounding: Rounding = .of(0, image.corners);
+        const rounding: Rounding = .of(0, image.corners, bounds);
         const fit = @backingInt(image.fit) +
             if (pose.is_still()) 0 else NamedImage.fits_count;
         const seen: Clip = .from(.{
@@ -992,10 +992,16 @@ const Rounding = struct {
     radius: f32,
     reductions: u32,
 
-    fn of(radius: f32, corners: ?Corners) Rounding {
-        const each = (corners orelse return .{ .radius = radius, .reductions = 0 }).array();
+    fn of(radius: f32, corners: ?Corners, box: Rect) Rounding {
+        var each = (corners orelse return .{ .radius = radius, .reductions = 0 }).array();
+        // The shader cuts them to half of this. A number that is much larger, to say as round as it
+        // can be, would leave the small ones without any part of it. The box may grow by a pixel.
+        const limit = @min(box.width, box.height) + 1;
+        for (&each) |*corner| {
+            assert(corner.* >= 0 and std.math.isFinite(corner.*));
+            corner.* = @min(corner.*, limit);
+        }
         const largest = @max(each[0], each[1], each[2], each[3]);
-        assert(@min(each[0], each[1], each[2], each[3]) >= 0 and std.math.isFinite(largest));
         if (largest == 0) return .{ .radius = 0, .reductions = 0 };
         var reductions: [4]u8 = undefined;
         for (&reductions, each) |*reduction, corner| reduction.* = 255 - part_of(corner, largest);
@@ -1371,4 +1377,61 @@ test "scene: only what one shape has no room for takes two" {
     try scene.add_rectangle(box);
     try std.testing.expectEqual(1, scene.count);
     try std.testing.expectEqual(.gradient, scene.items()[0].kind);
+}
+
+/// How round each corner is painted, as `primitive.vert` works it out.
+fn painted_corners(primitive: *const Primitive) [4]f32 {
+    const half = @min(primitive.bounds[2], primitive.bounds[3]) / 2;
+    const reductions: [4]u8 = @bitCast(primitive.name);
+    var result: [4]f32 = undefined;
+    for (&result, reductions) |*corner, reduction| {
+        const part = 1 - @as(f32, @floatFromInt(reduction)) / 255;
+        corner.* = @min(primitive.parameters[0] * part, half);
+    }
+    return result;
+}
+
+test "scene: a corner is as round as it is said, however round the others are" {
+    var scene: Scene = try .init(std.testing.allocator, 8);
+    defer scene.deinit(std.testing.allocator);
+    var prng: stdx.Prng = .init(7);
+    for (0..2_000) |_| {
+        scene.clear();
+        const width: f32 = @floatFromInt(1 + prng.below(400));
+        const height: f32 = @floatFromInt(1 + prng.below(400));
+        const half = @min(width, height) / 2;
+        var corners: [4]f32 = undefined;
+        for (&corners) |*corner| corner.* = switch (prng.below(4)) {
+            0 => 0,
+            1 => 9_999,
+            2 => std.math.floatMax(f32) / 4,
+            else => half * @as(f32, @floatFromInt(prng.below(100))) / 100,
+        };
+        const said: Corners = .{
+            .top_left = corners[0],
+            .top_right = corners[1],
+            .bottom_right = corners[2],
+            .bottom_left = corners[3],
+        };
+        const bounds: Rect = .{ .x = 0, .y = 0, .width = width, .height = height };
+        const color: Color = .{ .red = 1, .green = 2, .blue = 3 };
+        try scene.add_rectangle(.{ .bounds = bounds, .color = color, .corners = said });
+        try scene.add_shadow(.{ .bounds = bounds, .color = color, .corners = said, .blur = 2 });
+        try scene.add_rectangle(.{
+            .bounds = bounds,
+            .color = color,
+            .corners = said,
+            .border_width = 1,
+            .border_color = color,
+            .is_dashed = true,
+        });
+        for (scene.items()) |*primitive| {
+            if (primitive.kind == .gradient) continue;
+            for (painted_corners(primitive), corners) |painted, corner| {
+                // A step of a byte of the shorter side.
+                const step = (2 * half + 1) / 255;
+                try std.testing.expectApproxEqAbs(@min(corner, half), painted, step);
+            }
+        }
+    }
 }

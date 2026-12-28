@@ -1025,7 +1025,9 @@ pub const Picture = struct {
         const height = bounds[3] + 2 * more;
         if (!shadow.is_seen() or width < 0 or height < 0) return;
         const radius = if (said.corners) |each| each.top_left else element.radius;
-        const rounded = if (radius > 0) @max(radius + more, 0) else 0;
+        const grown = if (radius > 0) @max(radius + more, 0) else 0;
+        const box = [4]f32{ 0, 0, width, height };
+        const rounded = if (said.corners == null) grown else limited(grown, box);
         picture.add(clip, shadow.blur, .{
             .bounds = .{ bounds[0] + shadow.x - more, bounds[1] + shadow.y - more, width, height },
             .clip = undefined,
@@ -1101,6 +1103,11 @@ pub const Picture = struct {
         });
     }
 
+    /// Of a box that says its corners one by one, a little more than what fits in it.
+    fn limited(radius: f32, bounds: [4]f32) f32 {
+        return @min(radius, @min(bounds[2], bounds[3]) + 1);
+    }
+
     /// Returns what its children start from.
     fn paint_one(picture: *Picture, visit: Visit) Visit {
         const element = picture.element[visit.node];
@@ -1112,7 +1119,7 @@ pub const Picture = struct {
         const y = visit.origin[1] + offset[1];
         const bounds = [4]f32{ x, y, rect.width, rect.height };
         const corners = if (element.paint) |said| said.corners else null;
-        const radius = if (corners) |each| each.top_left else element.radius;
+        const radius = if (corners) |each| limited(each.top_left, bounds) else element.radius;
         // How much smaller than the first one each corner is. The others have none.
         const name: u32 = if (corners == null) 0 else 0xffff_ff00;
         const said: core.Paint = if (element.paint) |its| its.* else .{};
@@ -1190,11 +1197,14 @@ pub const Picture = struct {
         const hidden: f32 = if (has_border and border.alpha == 255) width else 0;
         const x = @min(hidden, bounds[2]) / 2;
         const y = @min(hidden, bounds[3]) / 2;
+        const inside = [4]f32{
+            bounds[0] + x, bounds[1] + y, bounds[2] - x - x, bounds[3] - y - y,
+        };
         if (from.alpha > 0 or to.alpha > 0) picture.add(clip, 0, .{
-            .bounds = .{ bounds[0] + x, bounds[1] + y, bounds[2] - x - x, bounds[3] - y - y },
+            .bounds = inside,
             .clip = undefined,
             .parameters = .{
-                @max(0, element.radius - @max(x, y)),
+                limited(@max(0, element.radius - @max(x, y)), inside),
                 // Its edge is not seen, so it does not go to a whole pixel.
                 if (hidden > 0) 1 else 0,
                 element.turn,
@@ -1266,12 +1276,13 @@ pub const Picture = struct {
         const most = @min(bounds[2], bounds[3]) / 2;
         const left = padding.left;
         const right = padding.right;
-        const radii = [4]f32{
+        var radii = [4]f32{
             @max(0, @min(first, most) - @max(left, padding.top)),
             @max(0, @min(others, most) - @max(right, padding.top)),
             @max(0, @min(others, most) - @max(right, padding.bottom)),
             @max(0, @min(others, most) - @max(left, padding.bottom)),
         };
+        for (&radii) |*radius| radius.* = limited(radius.*, .{ x, y, width, height });
         const largest = @max(radii[0], radii[1], radii[2], radii[3]);
         var smaller: [4]u8 = @splat(0);
         if (largest > 0) for (&smaller, radii) |*less, radius| {

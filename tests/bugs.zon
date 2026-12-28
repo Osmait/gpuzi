@@ -2010,6 +2010,16 @@
             .elsewhere = "The mouse and the keyboard, which were right, and what a screen reader presses, sets or selects",
             .general = .{ .none = "the random person of the whole app has no shortcut of two keys that begins with a letter, and only somebody who writes in two fields sees where it went, so the check at random is a test of the runtime" },
         },
+        .{
+            .issue = 461,
+            .what = "A small corner was painted sharp when the others were said with a large number, as round as they can be",
+            .class = .logic,
+            .checks = .{
+                "test.scene.scene: a corner is as round as it is said, however round the others are",
+            },
+            .elsewhere = "Rectangles, borders, shadows, patterns, images and videos, which all keep their corners in the same four bytes",
+            .general = .{ .none = "the simulation of the frame has the same numbers as the scene, and what they look like is only worked out in the shader, so the check at random is a test of the scene that does the same as it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
