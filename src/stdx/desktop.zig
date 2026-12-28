@@ -165,7 +165,7 @@ pub const SecretAnswer = enum(u8) {
     nothing,
     /// The person did not let the app have it.
     refused,
-    /// There is nobody to ask, or it is too long.
+    /// There is nobody to ask, it is too long, or the app waits for another answer.
     failed,
 };
 

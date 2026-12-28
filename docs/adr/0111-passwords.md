@@ -11,7 +11,7 @@ Closes: nothing.
    person: the Secret Service on Linux, and the keychain on a Mac. No library is needed for either.
 2. **A place has one account and one secret.** Keeping another account takes the place of the one before.
 3. **One question at a time in the whole app**, and each one has one answer: `done`, `nothing`, `refused` or
-   `failed`.
+   `failed`. One that is asked while another one waits hears `failed`.
 4. **The secret lives as long as the function that hears it.** The copies of gpuzi are written over after it.
 5. **A recording has how long a secret was, and not what it said.**
 

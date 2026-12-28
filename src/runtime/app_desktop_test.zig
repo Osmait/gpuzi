@@ -18,7 +18,7 @@ const Verb = enum { open };
 const Page = struct {
     const Context = core.Context(Page);
 
-    state: struct { asks: Asks = .files, told: u32 = 0 } = .{},
+    state: struct { asks: Asks = .files, told: u32 = 0, failed: u32 = 0 } = .{},
 
     pub fn ask(page: *Page, context: *Context) void {
         switch (page.state.asks) {
@@ -38,7 +38,8 @@ const Page = struct {
         page.hear(context);
     }
 
-    pub fn hear_secret(page: *Page, context: *Context, _: stdx.SecretAnswer) void {
+    pub fn hear_secret(page: *Page, context: *Context, answered: stdx.SecretAnswer) void {
+        page.state.failed += @intFromBool(answered == .failed);
         page.hear(context);
     }
 
@@ -289,4 +290,20 @@ test "app desktop: a file to open is its path, and anything else is the link as 
         if (state.count == count) continue;
         try std.testing.expectEqualStrings(pair[1], state.told[0..state.told_size]);
     }
+}
+
+test "app desktop: a question about a secret while another one waits is answered too" {
+    var case: Case = try .init(.secret);
+    defer case.deinit();
+    var script: Script = .{};
+    script.add(.main, null);
+    script.click(.of(1));
+    script.click(.of(1));
+    script.add(.main, null);
+    script.add(.main, .{ .desktop = .{ .secret = .{ .answer = .nothing } } });
+    script.add(.main, null);
+    try case.app.run(case.ui.view(), script.all());
+    // The second one hears that it failed, and the first one its own answer.
+    try expect_equal(2, case.told());
+    try expect_equal(1, case.ui.store.read(case.page).?.state.failed);
 }

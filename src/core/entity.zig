@@ -579,8 +579,9 @@ pub fn Context(comptime T: type) type {
         }
 
         /// Asks for the password that the desktop keeps for `place`, such as an address. It is in
-        /// `told_secret()` when `handler` hears `done`. One question at a time in the whole app,
-        /// and the person may be asked for a password of the desktop first.
+        /// `told_secret()` when `handler` hears `done`. One question at a time in the whole app:
+        /// another one before its answer hears `failed`. The person may be asked for a password of
+        /// the desktop first.
         pub fn find_secret(
             context: *Self,
             place: []const u8,

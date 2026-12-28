@@ -2485,6 +2485,16 @@
             .elsewhere = "An absolute one that gets taller, in a column, a row and a grid. A cell of a grid is #502. In a row the widths are shared, so there the others have to be asked",
             .general = .{ .check = "simulation.layout.work_follows_change" },
         },
+        .{
+            .issue = 506,
+            .what = "The answer about a secret never came to who asked while the app waited for another answer, so what waited for it stayed so",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.app desktop: a question about a secret while another one waits is answered too",
+            },
+            .elsewhere = "Nothing more: `choose_files` says itself that nothing happens then, and a question outside of a turn is another case",
+            .general = .{ .none = "the simulator asks the desktop for nothing" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

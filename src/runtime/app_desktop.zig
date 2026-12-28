@@ -304,6 +304,8 @@ pub const AppDesktop = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (!ui.sources.desktop.?.ask_secret(asked)) {
             stdx.log.warn("the app waits for the answer about another secret", .{});
+            // Later, as every answer: one that asks again at once would go around without end.
+            _ = ui.store.timers.after(listener.with(.failed), 0) catch .none;
             return;
         }
         ui.desktop.on_secret = .{ .handler = listener, .window = ui.at };
