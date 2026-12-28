@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const AppKeyboard = @import("app_keyboard.zig").AppKeyboard;
 const Gesture = @import("gesture.zig").Gesture;
 const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
@@ -60,6 +61,8 @@ pub const Finger = struct {
 
     fn press(finger: *Finger, ui: *Ui, event: InputEvent, point: platform.Point) void {
         finger.* = .{ .start = point, .last = point };
+        // A letter that waits is written before the tap takes the focus somewhere else.
+        AppKeyboard.forget_chord(ui);
         // The mouse holds something, and there is only one thing to hold.
         if (event.state.holds_button(.left)) return;
         const state = as_pointer(event.state, point);

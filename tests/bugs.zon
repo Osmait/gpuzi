@@ -1999,6 +1999,17 @@
             .elsewhere = "What the mouse and a finger drag, which is held by its key, and the bar of a list, by its area. A wheel has no start, and moves what is under the pointer",
             .general = .{ .none = "the simulations of what scrolls have no fingers, which only the runtime knows, so the check at random, with a model of a page and a list, is a test of the runtime" },
         },
+        .{
+            .issue = 460,
+            .what = "A letter that begins a shortcut of two keys was written in another field when a finger or a screen reader went there before a second had passed",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.chords: a letter that waits is written before a person goes to another field",
+                "test.runtime.chords: every letter is in the field where it was written, however a person goes around",
+            },
+            .elsewhere = "The mouse and the keyboard, which were right, and what a screen reader presses, sets or selects",
+            .general = .{ .none = "the random person of the whole app has no shortcut of two keys that begins with a letter, and only somebody who writes in two fields sees where it went, so the check at random is a test of the runtime" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

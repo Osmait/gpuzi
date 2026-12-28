@@ -569,7 +569,9 @@ pub const Ui = struct {
         const click = reading.click(thing);
         const pointed = reading.pointed(thing);
         const value = reading.access(thing).value;
-        // From here on the window may change, and what was read of it is over.
+        // From here on the window may change, and what was read of it is over. A letter that waits
+        // is written before the focus goes somewhere else.
+        AppKeyboard.forget_chord(ui);
         if (asked.what != .click and takes_focus) ui.here().ask_focus(id.?);
         switch (asked.what) {
             .click => if (click) |handler| {
