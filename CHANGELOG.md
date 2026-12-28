@@ -19,6 +19,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
   frame is drawn before the system does its own work.
 - While something moves, the main thread wakes up for what happens and not each millisecond.
 - On a Mac, a late frame no longer leaves all the next ones one refresh behind.
+- On a Mac the main thread is no longer put to sleep and woken up in each turn of the loop, and new letters no
+  longer make the driver reserve 64 MB.
 
 **Fixed**
 

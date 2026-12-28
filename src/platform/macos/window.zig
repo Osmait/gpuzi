@@ -258,8 +258,7 @@ pub const MacWindow = struct {
             return failure;
         }
         window.around.around.deliver(now_ns(), window.queue);
-        // Only to ask who is ready.
-        list.wait(0);
+        window.watcher.take_ready(&list);
         try patience.after_wait(&list, window.queue);
     }
 

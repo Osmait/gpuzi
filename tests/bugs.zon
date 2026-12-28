@@ -1782,6 +1782,23 @@
             .elsewhere = "The three finders of fonts, which share the lists",
             .general = .{ .none = "it was one line in the log, and what was drawn was right" },
         },
+        .{
+            .what = "On a Mac each turn of the loop put the thread to sleep to ask who had something, and a timer woke it up",
+            .class = .speed,
+            .checks = .{
+                "test.platform.mac watcher: asking who has something never puts the thread to sleep",
+                "test.platform.mac watcher: another descriptor with the number of one that was closed is heard",
+            },
+            .elsewhere = "The watch of the files, which has a thread of its own and always waits for something",
+            .general = .{ .none = "only a Mac does it, and the test counts who wakes up" },
+        },
+        .{
+            .what = "On a Mac the first new letter made the driver reserve 64 MB to copy it",
+            .class = .speed,
+            .checks = .{"golden.glyphs_in_flight"},
+            .elsewhere = "Vulkan, where a copy reserves nothing, and the videos, which are copied from what brings them",
+            .general = .{ .none = "the driver does it by itself, and only the memory of a real Mac says it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

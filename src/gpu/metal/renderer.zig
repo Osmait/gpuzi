@@ -33,6 +33,7 @@ comptime {
 
 const Extent = extern struct { width: u64, height: u64, depth: u64 };
 const Origin = extern struct { x: u64, y: u64, z: u64 };
+const Region = extern struct { origin: Origin, size: Extent };
 const ClearColor = extern struct { red: f64, green: f64, blue: f64, alpha: f64 };
 
 const load_clear: usize = 2;
@@ -42,6 +43,10 @@ const blend_one_minus_source_alpha: usize = 5;
 pub const usage_read: usize = 1;
 const usage_target: usize = 4;
 const storage_private: usize = 2;
+/// One memory that both use, or a copy that the system brings to the graphics card, where it has a
+/// memory of its own.
+const storage_shared: usize = 0;
+const storage_managed: usize = 1;
 const triangle_strip: usize = 4;
 const status_completed: usize = 4;
 const status_error: usize = 5;
@@ -115,7 +120,7 @@ pub const Renderer = struct {
                 .letter => .r8,
                 .picture => .rgba8,
             };
-            renderer.textures.set(kind, try create_texture(device, size, texels, usage_read));
+            renderer.textures.set(kind, try create_atlas(device, size, texels));
         }
         for (&renderer.frames) |*frame| {
             frame.instances = try renderer.create_instances();
@@ -200,8 +205,11 @@ pub const Renderer = struct {
         defer pool.end();
         const command = send(Id, renderer.device.queue, "commandBuffer", .{}) orelse
             return error.DeviceLost;
-        // Metal itself makes what is drawn later wait for these copies.
-        if (content.uploads.len > 0) renderer.record_uploads(command, frame, content.uploads);
+        if (content.uploads.len > 0) {
+            if (renderer.is_popup_drawing()) {
+                renderer.record_uploads(command, frame, content.uploads);
+            } else renderer.write_uploads(frame, content.uploads);
+        }
         if (slot) |own| if (content.videos) |videos| {
             renderer.videos.?.record_copies(command, own, videos, content.videos_named);
         };
@@ -215,6 +223,43 @@ pub const Renderer = struct {
         frame.command = objc.retain(command);
     }
 
+    /// The place of a glyph is only given to another one when no frame of the window reads it, but
+    /// a popup draws after its frame, and nobody waits for it.
+    fn is_popup_drawing(renderer: *const Renderer) bool {
+        for (&renderer.popup_frames) |*frame| {
+            if (frame.command == null) continue;
+            if (send(usize, frame.command, "status", .{}) < status_completed) return true;
+        }
+        return false;
+    }
+
+    /// Straight into the atlas. The first copy that the graphics card makes costs an app 64 MB,
+    /// which the driver reserves for it.
+    fn write_uploads(
+        renderer: *const Renderer,
+        frame: *const FrameResources,
+        uploads: []const Upload,
+    ) void {
+        for (uploads) |upload| {
+            const entry = upload.entry;
+            assert(!entry.is_empty());
+            const row_bytes: usize = entry.width * upload.kind.bytes_per_texel();
+            const pixels = frame.staging.bytes[upload.start..][0 .. row_bytes * entry.height];
+            const name = "replaceRegion:mipmapLevel:withBytes:bytesPerRow:";
+            send(void, renderer.textures.get(upload.kind), name, .{
+                @as(Region, .{
+                    .origin = .{ .x = entry.x, .y = entry.y, .z = 0 },
+                    .size = .{ .width = entry.width, .height = entry.height, .depth = 1 },
+                }),
+                @as(usize, 0),
+                @as(*const anyopaque, pixels.ptr),
+                row_bytes,
+            });
+        }
+    }
+
+    /// Metal itself makes what is drawn later wait for these copies, and these wait for what was
+    /// drawn before.
     fn record_uploads(
         renderer: *const Renderer,
         command: Id,
@@ -420,6 +465,23 @@ pub fn create_texture(
     format: Format,
     usage: usize,
 ) Device.Error!Id {
+    return create_stored(device, size, format, usage, storage_private);
+}
+
+/// One that the processor writes.
+fn create_atlas(device: *const Device, size: Size, format: Format) Device.Error!Id {
+    const is_unified = objc.is_yes(send(objc.Bool, device.handle, "hasUnifiedMemory", .{}));
+    const storage = if (is_unified) storage_shared else storage_managed;
+    return create_stored(device, size, format, usage_read, storage);
+}
+
+fn create_stored(
+    device: *const Device,
+    size: Size,
+    format: Format,
+    usage: usize,
+    storage: usize,
+) Device.Error!Id {
     assert(!size.is_empty());
     const descriptor = send(
         Id,
@@ -433,7 +495,7 @@ pub fn create_texture(
         },
     );
     send(void, descriptor, "setUsage:", .{usage});
-    send(void, descriptor, "setStorageMode:", .{storage_private});
+    send(void, descriptor, "setStorageMode:", .{storage});
     return send(Id, device.handle, "newTextureWithDescriptor:", .{descriptor}) orelse
         error.OutOfDeviceMemory;
 }
