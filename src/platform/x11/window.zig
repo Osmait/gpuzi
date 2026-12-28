@@ -676,9 +676,11 @@ pub const X11Window = struct {
             .maximize => |is_on| if (surface.is_away or surface.is_new) {
                 // No desktop listens to one that is hidden. It is told when it comes back.
                 surface.state.is_maximized = is_on;
+                surface.take_size_later();
             } else surface.maximize(is_on),
             .full_screen => |is_on| if (surface.is_away or surface.is_new) {
                 surface.state.is_full_screen = is_on;
+                surface.take_size_later();
             } else surface.fill_screen(is_on, &window.screens),
             .move => window.pull(surface, null),
             .pull => |edge| window.pull(surface, edge),

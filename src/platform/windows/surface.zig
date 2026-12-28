@@ -41,11 +41,18 @@ const between_turns_ms = 8;
 /// Of `ShowWindow`.
 const show = struct {
     const hidden = 0;
+    const normal = 1;
     const maximized = 3;
     const as_it_was = 5;
     const minimized = 6;
+    /// As it is now, and whoever has the keyboard keeps it.
+    const as_it_is = 8;
     const restored = 9;
 };
+/// Of `SetWindowPlacement`: one that is minimized comes back maximized.
+const comes_maximized = 0x02;
+/// `SC_RESTORE`
+const restore_asked = 0xf120;
 /// One step of most wheels, and how far it goes in units of the app.
 const wheel_step = 120;
 const units_per_step = 48;
@@ -82,6 +89,9 @@ pub const Surface = struct {
     is_new: bool,
     /// How it comes to the screen, which may be asked while it is not there.
     comes_back: i32 = show.as_it_was,
+    /// The app wants it to be so when somebody brings it back from being minimized, although it was
+    /// maximized before. Wine forgets it when it is told in its placement.
+    comes_normal: bool = false,
     /// Of what an input method wrote, whose letters may come in halves.
     written: keys.Letters = .{},
     /// Whether the input method writes in it. Without it the letters are only keys.
@@ -215,7 +225,8 @@ pub const Surface = struct {
             .right = @intCast(Geometry.pixels_of(size.width, scale_120)),
             .bottom = @intCast(Geometry.pixels_of(size.height, scale_120)),
         };
-        if (surface.title_bar == .app or surface.is_full_screen) return rect;
+        // Neither with the title bar of the app nor in full screen.
+        if (surface.title_bar == .app or style & win32.style.overlapped == 0) return rect;
         _ = win32.AdjustWindowRectExForDpi(&rect, style, 0, extra, dpi_of(scale_120));
         return rect;
     }
@@ -277,13 +288,46 @@ pub const Surface = struct {
         surface.push(.{ .input = input });
     }
 
+    /// One that is minimized, maximized or in full screen has it when it goes back.
     fn resize(surface: *Surface, size: Size) void {
-        const style: u32 = @truncate(@as(usize, @bitCast(surface.long(long_style))));
+        const whole = surface.is_full_screen;
+        const styles = if (whole) surface.style_before else surface.long(long_style);
+        const style: u32 = @truncate(@as(usize, @bitCast(styles)));
         const extra: u32 = @truncate(@as(usize, @bitCast(surface.long(long_style_extra))));
         const rect = surface.outer_of(size, surface.scale(), style, extra);
         const width = rect.right - rect.left;
         const height = rect.bottom - rect.top;
-        surface.place(.{ 0, 0, width, height }, keeps_place);
+        if (whole) {
+            surface.before.normal.resize(width, height);
+        } else if (surface.is_minimized() or win32.IsZoomed(surface.handle) != 0) {
+            var placed = surface.placement();
+            placed.normal.resize(width, height);
+            surface.place_later(placed);
+        } else surface.place(.{ 0, 0, width, height }, keeps_place);
+    }
+
+    fn is_minimized(surface: *const Surface) bool {
+        return win32.IsIconic(surface.handle) != 0;
+    }
+
+    /// How it is, and where it goes when it is neither minimized nor maximized.
+    fn placement(surface: *const Surface) win32.Placement {
+        var placed: win32.Placement = .{};
+        _ = win32.GetWindowPlacement(surface.handle, &placed);
+        return placed;
+    }
+
+    /// For when it goes back. Now it stays as it is.
+    fn place_later(surface: *Surface, wanted: win32.Placement) void {
+        var own: win32.Rect = .{};
+        _ = win32.GetWindowRect(surface.handle, &own);
+        var placed = wanted;
+        const is_visible = surface.long(long_style) & win32.style.visible != 0;
+        placed.show = if (is_visible) show.as_it_is else show.hidden;
+        _ = win32.SetWindowPlacement(surface.handle, &placed);
+        // Wine takes one that is maximized to the corner of its screen, with its edges in sight.
+        if (win32.IsZoomed(surface.handle) == 0) return;
+        surface.place(.{ own.left, own.top, 0, 0 }, keeps_size);
     }
 
     fn long(surface: *const Surface, which: i32) isize {
@@ -305,12 +349,25 @@ pub const Surface = struct {
 
     /// In the middle of that screen.
     fn move_to(surface: *Surface, display: stdx.DisplayIndex) void {
-        const screen = surface.owner.screen_of(display) orelse return;
-        var own: win32.Rect = .{};
-        _ = win32.GetWindowRect(surface.handle, &own);
-        const x = screen.left + @divTrunc((screen.right - screen.left) - (own.right - own.left), 2);
-        const y = screen.top + @divTrunc((screen.bottom - screen.top) - (own.bottom - own.top), 2);
-        surface.place(.{ x, @max(y, screen.top), 0, 0 }, keeps_size);
+        const about = surface.owner.screen_of(display) orelse return;
+        const screen = about.whole;
+        var placed = surface.placement();
+        var own = placed.normal;
+        const is_later = surface.is_minimized();
+        if (!is_later) _ = win32.GetWindowRect(surface.handle, &own);
+        const width = own.right - own.left;
+        const height = own.bottom - own.top;
+        const x = screen.left + @divTrunc((screen.right - screen.left) - width, 2);
+        const y = @max(screen.top, screen.top +
+            @divTrunc((screen.bottom - screen.top) - height, 2));
+        if (!is_later) return surface.place(.{ x, y, 0, 0 }, keeps_size);
+        placed.normal = about.on_desktop(.{
+            .left = x,
+            .top = y,
+            .right = x + width,
+            .bottom = y + height,
+        });
+        surface.place_later(placed);
     }
 
     pub fn come_back(surface: *Surface) void {
@@ -334,9 +391,7 @@ pub const Surface = struct {
                 var room: [256]u16 = undefined;
                 _ = win32.SetWindowTextW(window, win32.wide(title, &room));
             },
-            .size => |size| if (win32.IsZoomed(window) == 0 and !surface.is_full_screen) {
-                surface.resize(size);
-            },
+            .size => |size| surface.resize(size),
             .size_min => |size| surface.size_min = size,
             .takes_input => |takes| {
                 const none: isize = win32.style.no_input_extra;
@@ -386,6 +441,12 @@ pub const Surface = struct {
             // Who raises it wants to see it.
             if (surface.is_away and how == show.minimized) return;
             surface.comes_back = how;
+        } else if (surface.is_minimized()) {
+            var placed = surface.placement();
+            if (how == show.maximized) placed.flags |= comes_maximized;
+            if (how == show.restored) placed.flags &= ~@as(u32, comes_maximized);
+            surface.comes_normal = how == show.restored;
+            surface.place_later(placed);
         } else _ = win32.ShowWindow(surface.handle, how);
     }
 
@@ -417,8 +478,7 @@ pub const Surface = struct {
             window,
             null,
         );
-        const of_system = 0x0112;
-        if (chosen > 0) _ = win32.PostMessageW(window, of_system, @intCast(chosen), 0);
+        if (chosen > 0) _ = win32.PostMessageW(window, message.system_command, @intCast(chosen), 0);
     }
 
     fn pixels_of(surface: *const Surface, at: [2]i32) win32.Point {
@@ -428,33 +488,47 @@ pub const Surface = struct {
 
     fn take_screen(surface: *Surface, yes: bool) void {
         if (yes == surface.is_full_screen) return;
-        if (yes) {
-            _ = win32.GetWindowPlacement(surface.handle, &surface.before);
-            surface.style_before = surface.long(long_style);
-            const framed: isize = win32.style.overlapped;
-            var about: win32.Monitor = .{};
-            const nearest = 2;
-            const monitor = win32.MonitorFromWindow(surface.handle, nearest);
-            if (win32.GetMonitorInfoW(monitor, &about) == 0) return;
-            surface.is_full_screen = true;
-            _ = win32.SetWindowLongPtrW(surface.handle, long_style, surface.style_before & ~framed);
-            const whole = about.whole;
-            const box = .{
-                whole.left, whole.top, whole.right - whole.left, whole.bottom - whole.top,
-            };
-            return surface.place(box, frame_changed);
-        }
+        // The rest of the style is of now, such as whether it is seen, minimized or maximized.
+        const framed: isize = win32.style.overlapped;
+        const style = surface.long(long_style);
+        if (!yes) return surface.leave_screen((style & ~framed) | (surface.style_before & framed));
+        var about: win32.Monitor = .{};
+        const nearest = 2;
+        const monitor = win32.MonitorFromWindow(surface.handle, nearest);
+        if (win32.GetMonitorInfoW(monitor, &about) == 0) return;
+        const is_later = surface.is_minimized();
+        const before = surface.placement();
+        const is_large = win32.IsZoomed(surface.handle) != 0 or
+            is_later and before.flags & comes_maximized != 0;
+        surface.before = before;
+        surface.before.show = if (is_large) show.maximized else show.normal;
+        surface.style_before = style;
+        surface.is_full_screen = true;
+        _ = win32.SetWindowLongPtrW(surface.handle, long_style, style & ~framed);
+        const whole = about.whole;
+        if (!is_later) return surface.place(.{
+            whole.left, whole.top, whole.right - whole.left, whole.bottom - whole.top,
+        }, frame_changed);
+        var placed = before;
+        placed.normal = about.on_desktop(whole);
+        surface.place_later(placed);
+        surface.place(.{ 0, 0, 0, 0 }, keeps_place | keeps_size | frame_changed);
+    }
+
+    fn leave_screen(surface: *Surface, style: isize) void {
         surface.is_full_screen = false;
-        // Whether it is on the screen is of now, and not of before.
-        const visible: isize = win32.style.visible;
-        const is_visible = surface.long(long_style) & visible;
-        const style = surface.style_before & ~visible | is_visible;
         _ = win32.SetWindowLongPtrW(surface.handle, long_style, style);
-        if (surface.is_new or surface.is_away) {
-            if (surface.before.show == show.maximized) surface.comes_back = show.maximized;
-            surface.before.show = show.hidden;
+        const before = &surface.before;
+        const is_large = before.show == show.maximized;
+        // Not on the screen now, and this does not bring it back.
+        if (style & win32.style.visible == 0) {
+            if (is_large) surface.comes_back = show.maximized;
+            before.show = show.hidden;
+        } else if (surface.is_minimized()) {
+            before.flags = if (is_large) comes_maximized else 0;
+            before.show = show.as_it_is;
         }
-        _ = win32.SetWindowPlacement(surface.handle, &surface.before);
+        _ = win32.SetWindowPlacement(surface.handle, before);
         surface.place(.{ 0, 0, 0, 0 }, keeps_place | keeps_size | frame_changed);
     }
 
@@ -503,6 +577,17 @@ pub const Surface = struct {
         return win32.DefWindowProcW(window, kind, wide, long_);
     }
 
+    fn hear_size(surface: *Surface, how: usize) void {
+        const is_minimized_now = 1;
+        const is_maximized_now = 2;
+        if (how == is_minimized_now) return;
+        // Not here, where the system is still doing the other.
+        if (surface.comes_normal and how == is_maximized_now) {
+            _ = win32.PostMessageW(surface.handle, message.system_command, restore_asked, 0);
+        }
+        surface.comes_normal = false;
+    }
+
     /// Null for what the system does by itself.
     fn hear_one(surface: *Surface, kind: u32, wide: usize, long_: isize) ?isize {
         switch (kind) {
@@ -516,7 +601,10 @@ pub const Surface = struct {
             },
             message.size, message.show, message.position_changed => {
                 surface.tell_geometry();
-                if (kind == message.size) surface.owner.turn_now();
+                if (kind == message.size) {
+                    surface.hear_size(wide);
+                    surface.owner.turn_now();
+                }
                 return null;
             },
             message.min_max => return surface.limit(long_),

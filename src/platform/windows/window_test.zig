@@ -553,3 +553,126 @@ test "windows window: another program that changes its size while a key is heard
 }
 
 extern "user32" fn GetQueueStatus(u32) callconv(.winapi) u32;
+
+/// How much the app has to draw in, in pixels.
+fn size_of(fixture: *const Fixture) [2]i32 {
+    var rect: win32.Rect = .{};
+    _ = win32.GetClientRect(fixture.handle(), &rect);
+    return .{ rect.right, rect.bottom };
+}
+
+fn place_of(fixture: *const Fixture) win32.Rect {
+    var rect: win32.Rect = .{};
+    _ = win32.GetWindowRect(fixture.handle(), &rect);
+    return rect;
+}
+
+/// As the person does it, from the bar of tasks.
+fn show_as(fixture: *const Fixture, how: enum(i32) { minimized = 6, restored = 9 }) void {
+    _ = win32.ShowWindow(fixture.handle(), @backingInt(how));
+}
+
+const large: stdx.WindowCommand = .{ .size = .{ .width = 600, .height = 500 } };
+
+test "windows window: a film that ends while its window is minimized leaves it there" {
+    for ([_]bool{ false, true }) |is_maximized| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const window = &fixture.window;
+        window.control(.main, .{ .maximize = is_maximized });
+        const before = place_of(&fixture);
+        window.control(.main, .{ .full_screen = true });
+        show_as(&fixture, .minimized);
+        window.control(.main, .{ .full_screen = false });
+        try expect(win32.IsIconic(fixture.handle()) != 0);
+        try expect(!window.geometry().state.is_full_screen);
+        show_as(&fixture, .restored);
+        try expect_equal(before, place_of(&fixture));
+        try expect_equal(is_maximized, window.geometry().state.is_maximized);
+    }
+}
+
+test "windows window: one that is minimized fills the screen when it comes back" {
+    for ([_]bool{ false, true }) |is_maximized| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const window = &fixture.window;
+        window.control(.main, .{ .maximize = is_maximized });
+        const before = place_of(&fixture);
+        window.control(.main, .minimize);
+        window.control(.main, .{ .full_screen = true });
+        try expect(win32.IsIconic(fixture.handle()) != 0);
+        show_as(&fixture, .restored);
+        try expect(window.geometry().state.is_full_screen);
+        const area = window.screens[0].?.area;
+        try expect_equal(area, place_of(&fixture));
+        try expect_equal([2]i32{ area.right, area.bottom }, size_of(&fixture));
+        window.control(.main, .{ .full_screen = false });
+        try expect_equal(0, win32.IsIconic(fixture.handle()));
+        // Wine leaves one that is maximized with its edges in the screen.
+        if (!is_maximized) try expect_equal(before, place_of(&fixture));
+        try expect_equal(is_maximized, window.geometry().state.is_maximized);
+    }
+}
+
+test "windows window: one that is minimized comes back with the size and the screen of the app" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    window.control(.main, large);
+    window.control(.main, .{ .display = 0 });
+    const expected = place_of(&fixture);
+    window.control(.main, .{ .size = .{ .width = 400, .height = 300 } });
+    const keeps_size = 1;
+    _ = win32.SetWindowPos(fixture.handle(), null, 5, 6, 0, 0, keeps_size);
+    window.control(.main, .minimize);
+    window.control(.main, large);
+    window.control(.main, .{ .display = 0 });
+    try expect(win32.IsIconic(fixture.handle()) != 0);
+    show_as(&fixture, .restored);
+    try expect_equal([2]i32{ 600, 500 }, size_of(&fixture));
+    try expect_equal(expected, place_of(&fixture));
+}
+
+test "windows window: one that is minimized stays so when the app wants it maximized or not" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    for ([_]bool{ true, false }) |is_maximized| {
+        fixture.window.control(.main, .minimize);
+        fixture.window.control(.main, .{ .maximize = is_maximized });
+        try expect(win32.IsIconic(fixture.handle()) != 0);
+        show_as(&fixture, .restored);
+        try fixture.hear();
+        try expect_equal(is_maximized, fixture.window.geometry().state.is_maximized);
+    }
+}
+
+test "windows window: a size asked for while it is as large as the screen is for later" {
+    const Command = stdx.WindowCommand;
+    const ways = [_][]const Command{
+        &.{.{ .maximize = true }},
+        &.{.{ .full_screen = true }},
+        &.{ .{ .maximize = true }, .{ .full_screen = true } },
+    };
+    for ([_]bool{ false, true }) |is_hidden| for (ways) |way| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const window = &fixture.window;
+        for (way) |command| window.control(.main, command);
+        const before = place_of(&fixture);
+        if (is_hidden) window.hide_window(.main);
+        window.control(.main, large);
+        try expect_equal(is_hidden, win32.IsWindowVisible(fixture.handle()) == 0);
+        try expect_equal(before, place_of(&fixture));
+        if (is_hidden) window.raise(.main, "");
+        try expect_equal(before, place_of(&fixture));
+        window.control(.main, .{ .full_screen = false });
+        window.control(.main, .{ .maximize = false });
+        try expect_equal([2]i32{ 600, 500 }, size_of(&fixture));
+    };
+}

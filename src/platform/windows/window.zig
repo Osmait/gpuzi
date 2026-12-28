@@ -503,9 +503,11 @@ pub const WinWindow = struct {
         };
     }
 
-    pub fn screen_of(window: *const WinWindow, display: stdx.DisplayIndex) ?win32.Rect {
+    pub fn screen_of(window: *const WinWindow, display: stdx.DisplayIndex) ?win32.Monitor {
         if (display >= window.screens.len) return null;
-        return if (window.screens[display]) |screen| screen.area else null;
+        const screen = window.screens[display] orelse return null;
+        var about: win32.Monitor = .{};
+        return if (win32.GetMonitorInfoW(screen.handle, &about) != 0) about else null;
     }
 
     /// The one that most of the window is in.

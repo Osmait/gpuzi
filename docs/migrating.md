@@ -26,6 +26,8 @@ What an app may notice:
   on Linux. One that was bound to a letter of Russian or of Greek is not heard there any more.
 - What hears `on_drag` or `on_pinch` hears `.cancel` when the button or the fingers go up after its element went away.
   Before, it heard nothing. `on_push` and `on_key` hear their end then too.
+- In X11, on Windows and in full screen on a Mac, a `.size` that the app asks for while its window is as large as the
+  screen is no longer lost: the window has it when it goes back.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

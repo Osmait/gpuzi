@@ -225,6 +225,58 @@ test "x11: a size that the app asks for does nothing to a window that is maximiz
     }
 }
 
+/// The desktop says how the window is now.
+fn say_states(fixture: *Fixture, states: []const u32) !void {
+    const name = fixture.atom(._NET_WM_STATE);
+    pretended.properties[0] = .{
+        .window = fixture.id(),
+        .name = name,
+        .bits = 32,
+        .bytes = std.mem.sliceAsBytes(states),
+    };
+    pretended.say_numbers(property_changed, &.{ .{ 4, fixture.id() }, .{ 8, name } });
+    try fixture.hear();
+}
+
+test "x11: a size asked for while a window is as large as the screen is for when it goes back" {
+    for ([_]bool{ true, false }) |is_full| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const large = [_]u32{
+            fixture.atom(._NET_WM_STATE_MAXIMIZED_VERT),
+            fixture.atom(._NET_WM_STATE_MAXIMIZED_HORZ),
+        };
+        const full = [_]u32{fixture.atom(._NET_WM_STATE_FULLSCREEN)};
+        try say_states(&fixture, if (is_full) &full else &large);
+        const start = pretended.heard_count();
+        for ([_]u32{ 90, 200 }) |width| {
+            fixture.window.control(.main, .{ .size = .{ .width = width, .height = 100 } });
+        }
+        // Another change of its state is not the way back.
+        try say_states(&fixture, if (is_full) &large else &full);
+        try expect_equal(0, count_since(start, configure_window, fixture.id()));
+        for (0..2) |_| try say_states(&fixture, &.{});
+        try expect_equal(1, count_since(start, configure_window, fixture.id()));
+        const asked = pretended.last(configure_window).?;
+        try expect_equal([2]u32{ 200, 100 }, asked.read([2]u32, 12));
+    }
+}
+
+test "x11: a size asked for while a window is large and hidden is for when it is not large" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    window.hide_window(.main);
+    window.control(.main, .{ .maximize = true });
+    const start = pretended.heard_count();
+    window.control(.main, .{ .size = .{ .width = 200, .height = 100 } });
+    try expect_equal(0, count_since(start, configure_window, fixture.id()));
+    window.control(.main, .{ .maximize = false });
+    try expect_equal(1, count_since(start, configure_window, fixture.id()));
+}
+
 test "x11: a dialog that the app makes larger may be so large" {
     var fixture: Fixture = undefined;
     try fixture.init();

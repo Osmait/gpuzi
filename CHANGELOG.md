@@ -60,6 +60,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - An app may paint an image again with the same `Ui` after the GPU failed in the one before. It ended with an assertion.
 - Who hears a drag, two fingers, a press of the trackpad or a key begin hears its end too when its element is gone by then, as when the wheel takes the row that is held out of its list. A drag and two fingers end with `cancel`.
 - On Windows, an app may close a window while it changes to a screen with another scale, or while its menu is open. It ended with a memory fault.
+- On Windows, what an app asks of a window that is minimized is as it says when the window comes back: its size, its screen, maximized or full screen. The end of a film does not bring the window back.
+- In X11, on Windows and in full screen on a Mac, a size that the app asks for while its window is as large as the screen is kept for when it goes back.
 
 ## 0.9.0, 2026-12-27
 

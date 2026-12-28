@@ -16,7 +16,8 @@ It replaces the limit of four windows of
 3. **A layer changes while it is open**, with `.layer` in `context.ask_window`: its edge, size, margins, depth,
    keyboard and what it reserves. The screen cannot change, because the protocol fixes it when it opens.
 4. **An app changes the size of a window**, with `.size`. Nothing happens while it is maximized, in full screen
-   or beside another one, where the desktop decides.
+   or beside another one, where the desktop decides. The size is kept for when the window goes back from being
+   maximized or in full screen (#483). On a Mac a maximized window is only a large one, and takes it at once.
 5. **A window may let the pointer through**, with `takes_input = false` or with `.takes_input` later.
 6. **Every window has popups**, up to the same number, and they close with it. ADR 0041 gave them only to
    the first one. The menus and the notices of each bar are popups of its own window, on every platform

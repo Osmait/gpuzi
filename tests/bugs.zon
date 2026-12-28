@@ -2205,6 +2205,22 @@
             .elsewhere = "Every message of Windows that gives the app a turn. Two more used the window afterwards: a key, when another program changed the size of the window at that moment, and the menu of the window, which was only read. On a Mac each one gives its turn as the last thing, or looks at the window again, which was read. X11 and Wayland give no turn inside of a message",
             .general = .{ .none = "only a system that calls the app from inside of its own functions can do it, and no simulation has one" },
         },
+        .{
+            .issue = 483,
+            .what = "Windows: what the app asked of a window that was minimized was lost, half done, or brought the window back, as the end of a film did. A size asked for while a window was maximized or in full screen was lost there and in X11",
+            .class = .combination,
+            .checks = .{
+                "windows_test.windows window: a film that ends while its window is minimized leaves it there",
+                "windows_test.windows window: one that is minimized fills the screen when it comes back",
+                "windows_test.windows window: one that is minimized comes back with the size and the screen of the app",
+                "windows_test.windows window: one that is minimized stays so when the app wants it maximized or not",
+                "windows_test.windows window: a size asked for while it is as large as the screen is for later",
+                "test.platform.x11: a size asked for while a window is as large as the screen is for when it goes back",
+                "test.platform.x11: a size asked for while a window is large and hidden is for when it is not large",
+            },
+            .elsewhere = "A size asked for in full screen was lost on a Mac too, and is kept now: it compiles, and was read and not seen. Wayland kept it already. Windows was seen in wine and not on a real one, and only with one screen",
+            .general = .{ .none = "which window is minimized or maximized is of each system, and the desktop of the tests has no window that the person minimizes" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -41,6 +41,9 @@ pub const Surface = struct {
     scale_120: u32,
     /// In units of the app. Zero for no limit.
     size_min: Size,
+    /// The one that the app asked for while the window was as large as the screen, for when it goes
+    /// back. In units of the app.
+    size_later: ?Size = null,
     title_bar: stdx.TitleBarBy,
     state: stdx.WindowState = .{},
     /// The screen that the app asked for, for when the window takes all of it.
@@ -312,6 +315,15 @@ pub const Surface = struct {
             property.has(server.atom(._NET_WM_STATE_MAXIMIZED_HORZ));
         state.is_full_screen = property.has(server.atom(._NET_WM_STATE_FULLSCREEN));
         state.is_hidden = property.has(server.atom(._NET_WM_STATE_HIDDEN));
+        surface.take_size_later();
+    }
+
+    /// What it measures is of the desktop while it is maximized or in full screen.
+    pub fn take_size_later(surface: *Surface) void {
+        if (surface.state.is_maximized or surface.state.is_full_screen) return;
+        const size = surface.size_later orelse return;
+        surface.size_later = null;
+        surface.resize(size);
     }
 
     /// How much the desktop puts around it. `tells` is whether this desktop ever says it.
@@ -328,7 +340,11 @@ pub const Surface = struct {
     }
 
     pub fn resize(surface: *Surface, size: Size) void {
-        if (surface.state.is_maximized or surface.state.is_full_screen) return;
+        if (surface.state.is_maximized or surface.state.is_full_screen) {
+            surface.size_later = size;
+            return;
+        }
+        surface.size_later = null;
         const wanted: Size = .{
             .width = Geometry.pixels_of(@max(1, size.width), surface.scale_120),
             .height = Geometry.pixels_of(@max(1, size.height), surface.scale_120),
@@ -350,6 +366,8 @@ pub const Surface = struct {
         };
         surface.scale_120 = scale_120;
         surface.limit();
+        // The size of one that is as large as the screen is of the desktop, and not of the app.
+        if (surface.state.is_maximized or surface.state.is_full_screen) return;
         surface.resize(size);
     }
 

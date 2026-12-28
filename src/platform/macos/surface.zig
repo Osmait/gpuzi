@@ -92,6 +92,8 @@ pub const Surface = struct {
     is_away: bool = false,
     /// The app asked for it meanwhile, so it takes all of the screen when it comes back.
     comes_whole: bool = false,
+    /// The one that the app asked for in full screen, for when the window leaves it.
+    size_later: ?stdx.Size = null,
     /// A frame was sent and the screen has not asked for the next one.
     expects_frame: bool = false,
     /// How many buttons of the mouse are down.
@@ -328,6 +330,8 @@ pub const Surface = struct {
     }
 
     fn left_full_screen(surface: *Surface) void {
+        if (surface.size_later) |size| surface.resize(size);
+        surface.size_later = null;
         if (surface.is_away) send(void, surface.object, "orderOut:", .{@as(Id, null)});
     }
 
@@ -339,7 +343,9 @@ pub const Surface = struct {
             .close => surface.push(.close_requested),
             .title => |title| send(void, object, "setTitle:", .{text_of(title)}),
             .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
-            .size => |size| if (!state.is_full_screen) surface.resize(size),
+            .size => |size| if (state.is_full_screen) {
+                surface.size_later = size;
+            } else surface.resize(size),
             .takes_input => |is_on| surface.take_input(is_on),
             .backdrop => |backdrop| surface.change_backdrop(backdrop),
             .display => |display| if (!state.is_full_screen) surface.move_to(display),

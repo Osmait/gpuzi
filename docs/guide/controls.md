@@ -546,7 +546,8 @@ pub fn change_panel(page: *Page, context: *Context) void {
 }
 ```
 
-`.size` gives a window another size. The desktop decides instead while it is maximized or in full screen.
+`.size` gives a window another size. The desktop decides instead while it is maximized or in full screen, and the
+window has yours when it goes back.
 
 What has `takes_input = false` is only to look at, and the clicks go to what is behind. Hyprland does so with
 panels only: a window of the usual ones takes them there anyway.

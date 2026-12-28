@@ -9,7 +9,18 @@ pub const Word = u16;
 pub const Text = [*:0]const u16;
 
 pub const Point = extern struct { x: i32 = 0, y: i32 = 0 };
-pub const Rect = extern struct { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 };
+pub const Rect = extern struct {
+    left: i32 = 0,
+    top: i32 = 0,
+    right: i32 = 0,
+    bottom: i32 = 0,
+
+    /// Its first corner stays.
+    pub fn resize(rect: *Rect, width: i32, height: i32) void {
+        rect.right = rect.left + width;
+        rect.bottom = rect.top + height;
+    }
+};
 
 /// As wide as a pointer, because the system also puts pointers there.
 pub const Wide = usize;
@@ -77,6 +88,19 @@ pub const Monitor = extern struct {
     work: Rect = .{},
     flags: u32 = 0,
     device: [32]u16 = @splat(0),
+
+    /// `Placement` counts from where the bars of the desktop leave room, and the rest from the
+    /// corner of the screen.
+    pub fn on_desktop(about: *const Monitor, place: Rect) Rect {
+        const x = about.work.left - about.whole.left;
+        const y = about.work.top - about.whole.top;
+        return .{
+            .left = place.left - x,
+            .top = place.top - y,
+            .right = place.right - x,
+            .bottom = place.bottom - y,
+        };
+    }
 };
 
 pub const Placement = extern struct {
@@ -112,6 +136,7 @@ pub const message = struct {
     pub const system_key_down = 0x0104;
     pub const system_key_up = 0x0105;
     pub const system_character = 0x0106;
+    pub const system_command = 0x0112;
     pub const timer = 0x0113;
     pub const mouse_move = 0x0200;
     pub const left_down = 0x0201;
