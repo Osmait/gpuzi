@@ -26,7 +26,8 @@ pub const Sources = struct {
     pub const Options = struct {
         /// When the minute changes, and once at the start.
         time_of_day: bool = false,
-        /// How many channels there are, and the longest line of each one.
+        /// How many channels there are, up to 4, and the longest line of each one, 16 bytes or
+        /// more.
         channels: []const u32 = &.{},
         /// To hear whether the person prefers light or dark, and for dialogs of files, links and
         /// notices. Null for an app without them, which then connects to nothing.

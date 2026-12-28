@@ -8,30 +8,42 @@ const runtime = @import("runtime");
 const scene = @import("scene");
 const stdx = @import("stdx");
 
+const Case = enum {
+    assert,
+    allocation_after_init,
+    double_lease,
+    double_release,
+    repeated_kind,
+    unlisted_kind,
+    unfinished_view,
+    drag_without_key,
+    reversed_list,
+    change_while_describing,
+    endless_telling,
+    telling_from_outside,
+    window_without_size,
+    wrong_limit,
+    wrong_atlas,
+    too_deep,
+    too_many_columns,
+    too_many_channels,
+    short_channel,
+    too_many_global_shortcuts,
+    wrong_tray,
+    window_opened,
+    window_closed,
+    window_hidden,
+    window_raised,
+    window_asked,
+    too_many_buttons,
+};
+
 pub fn main(init: std.process.Init) !void {
     // Nothing is freed after a panic. Without it, a report of leaks would hide that it is missing.
     const arena = init.arena.allocator();
     const arguments = try init.minimal.args.toSlice(arena);
-    const Case = enum {
-        assert,
-        allocation_after_init,
-        double_lease,
-        double_release,
-        repeated_kind,
-        unlisted_kind,
-        unfinished_view,
-        drag_without_key,
-        reversed_list,
-        change_while_describing,
-        endless_telling,
-        telling_from_outside,
-        window_without_size,
-        wrong_limit,
-        wrong_atlas,
-        too_deep,
-        too_many_columns,
-    };
-    switch (std.meta.stringToEnum(Case, arguments[1]).?) {
+    const case = std.meta.stringToEnum(Case, arguments[1]).?;
+    switch (case) {
         .assert => stdx.assert(arguments.len == 0),
         .allocation_after_init => {
             var phased: stdx.PhasedAllocator = .{ .parent = init.gpa };
@@ -75,6 +87,28 @@ pub fn main(init: std.process.Init) !void {
             frame.set_root((try store.create(Dragged, .{})).view());
             _ = frame.build(store.source());
         },
+        else => try misuse_app(arena, case),
+    }
+}
+
+/// What an app has too much of, or asks of what is not there.
+fn misuse_app(arena: std.mem.Allocator, case: Case) !void {
+    switch (case) {
+        .too_many_channels => try hear(arena, .{ .channels = &.{ 16, 16, 16, 16, 16 } }),
+        .short_channel => try hear(arena, .{ .channels = &.{ 16, 15 } }),
+        .too_many_global_shortcuts => try hear(arena, .{
+            .desktop = .{ .name = "x", .global_shortcuts = 65 },
+        }),
+        .wrong_tray => try hear(arena, .{
+            .desktop = .{ .name = "x", .tray = .{ .side_max = 1_024 } },
+        }),
+        .window_opened => try ask(arena, .open),
+        .window_closed => try ask(arena, .close),
+        .window_hidden => try ask(arena, .hide),
+        .window_raised => try ask(arena, .raise),
+        .window_asked => try ask(arena, .maximize),
+        .too_many_buttons => try ask(arena, .show_notice),
+        else => unreachable,
     }
 }
 
@@ -127,6 +161,60 @@ const Counter = struct {
 fn start(arena: std.mem.Allocator, limits: core.FrameLimits) !void {
     _ = try runtime.Ui.init(arena, .{ .entities = &.{.of(Counter, 1)}, .limits = limits });
 }
+
+fn hear(arena: std.mem.Allocator, sources: @FieldType(runtime.Ui.Options, "sources")) !void {
+    var scripted = sources;
+    scripted.is_scripted = true;
+    _ = try runtime.Ui.init(arena, .{ .entities = &.{.of(Counter, 1)}, .sources = scripted });
+}
+
+/// Of an app with one window, what it may do with one that it did not count.
+fn ask(arena: std.mem.Allocator, wish: Asker.Wish) !void {
+    var ui: runtime.InnerUi = try .init(arena, .{
+        .entities = &.{.of(Asker, 1)},
+        .sources = .{ .is_scripted = true, .desktop = .{ .name = "x" } },
+        .inspector = null,
+    });
+    const asker = try ui.store.create(Asker, .{ .state = .{ .wish = wish } });
+    ui.show(asker);
+    // The app has to be there already.
+    _ = try ui.store.timers.after(asker.on(.go), 5);
+    var app: runtime.HeadlessApp = try .init(arena, .{});
+    try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 100 } });
+}
+
+const Asker = struct {
+    state: struct { wish: Wish },
+
+    const Wish = enum(u8) { open, close, hide, raise, maximize, show_notice };
+
+    pub fn go(asker: *Asker, context: *core.Context(Asker)) void {
+        switch (asker.state.wish) {
+            .open => context.open_window(.of(1), context.entity, .{
+                .title = "two",
+                .size = .{ .width = 9, .height = 9 },
+            }),
+            .close => context.close_window(.of(1)),
+            .hide => context.hide_window(.of(1)),
+            .raise => context.raise_window(.of(1)),
+            .maximize => context.ask_window_in(.of(1), .{ .maximize = true }),
+            .show_notice => {
+                const buttons: [9][]const u8 = @splat("yes");
+                _ = context.show_notice(.{ .title = "x", .buttons = &buttons }, context.on(.heard));
+            },
+        }
+    }
+
+    pub fn heard(_: *Asker, _: *core.Context(Asker), _: stdx.NoticeNews) void {}
+
+    pub fn describe(
+        _: *const Asker,
+        _: *const core.Context(Asker),
+        builder: *core.Builder,
+    ) !void {
+        try builder.leaf(.{});
+    }
+};
 
 fn nest(arena: std.mem.Allocator, count: u32) !void {
     var builder: core.Builder = try .init(arena, .{ .elements = count });

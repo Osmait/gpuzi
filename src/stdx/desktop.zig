@@ -220,7 +220,7 @@ pub const Dragging = union(DropKind) {
 pub const Notice = struct {
     title: []const u8,
     body: []const u8 = "",
-    /// What its buttons say.
+    /// What its buttons say: up to 8 of them.
     buttons: []const []const u8 = &.{},
     urgency: Urgency = .normal,
 

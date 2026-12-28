@@ -359,6 +359,9 @@ pub const AppDesktop = struct {
         listener: core.HandlerOf(stdx.NoticeNews),
     ) u32 {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        stdx.check_limits("Notice", .{ .buttons = notice.buttons.len }, .{
+            .buttons = stdx.LimitRule{ .least = 0, .most = stdx.Notice.buttons_max },
+        });
         const ticket = ui.sources.desktop.?.show_notice(notice);
         // The same one that the desktop forgets when there are too many.
         var free = &ui.desktop.notice_listeners[0];

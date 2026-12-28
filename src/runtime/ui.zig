@@ -245,10 +245,33 @@ pub const Ui = struct {
         });
         const raster = of ++ ".drawings.raster";
         stdx.check_limits(raster, options.drawings.raster, scene.strips.limit_rules);
+        check_sources(&options.sources);
         const fonts = options.fonts orelse return;
         stdx.check_limits(of ++ ".fonts.limits", fonts.limits, text.composer_limit_rules);
         const inside = of ++ ".fonts.limits.fonts";
         stdx.check_limits(inside, fonts.limits.fonts, text.font_limit_rules);
+    }
+
+    fn check_sources(options: *const platform.Sources.Options) void {
+        const of = "Ui.Options.sources";
+        stdx.check_limits(of, .{ .channels = options.channels.len }, .{
+            .channels = stdx.LimitRule{ .least = 0, .most = platform.channels_max },
+        });
+        const line_min = platform.LineBuffer.size_min;
+        for (options.channels) |size| if (size < line_min) std.debug.panic(
+            "a channel of `{s}.channels` cannot have {d} bytes: it takes {d} or more",
+            .{ of, size, line_min },
+        );
+        const desktop = if (options.desktop) |*some| some else return;
+        const shortcuts = .{ .global_shortcuts = desktop.global_shortcuts };
+        stdx.check_limits(of ++ ".desktop", shortcuts, .{
+            .global_shortcuts = stdx.LimitRule{ .least = 0, .most = stdx.GlobalShortcut.count_max },
+        });
+        stdx.check_limits(of ++ ".desktop.tray", desktop.tray orelse return, .{
+            .entries_max = stdx.LimitRule.any,
+            .text_bytes_max = stdx.LimitRule.any,
+            .side_max = stdx.LimitRule{ .most = stdx.WindowIcon.side_max },
+        });
     }
 
     fn create_fonts(allocator: std.mem.Allocator, options: FontOptions) Error!*AppFonts {
@@ -315,8 +338,25 @@ pub const Ui = struct {
 
     /// One that `Options.windows` reserved.
     pub fn window_at(ui: *Ui, window: WindowIndex) *AppWindow {
-        assert(window.index() < ui.windows.len);
+        ui.check_window(window);
         return &ui.windows[window.index()];
+    }
+
+    /// Whoever adds a window to an app and does not count it finds here what to change.
+    fn check_window(ui: *const Ui, window: WindowIndex) void {
+        if (window.index() < ui.windows.len) return;
+        std.debug.panic("window {d} is not there: `Ui.Options.windows` is {d}, and it takes " ++
+            "from 1 to {d}", .{ window.index(), ui.windows.len, windows_max });
+    }
+
+    /// Before any of them is done, also what the system would do without asking here.
+    fn check_wish(ui: *const Ui, wish: *const core.WindowWish) void {
+        ui.check_window(switch (wish.*) {
+            .open => |open| open.window,
+            .close, .keep, .hide, .raise => |window| window,
+            .paint => |asked| asked.window,
+            .command => |command| command.window orelse return,
+        });
     }
 
     pub fn frame_of(ui: *Ui, window: WindowIndex) *core.Frame {
@@ -638,10 +678,11 @@ pub const Ui = struct {
     /// What the app asked of its windows. One that cannot open is told as if it closed, and the
     /// others go on.
     fn open_and_close(ui: *Ui) void {
-        for (ui.store.take_window_wishes()) |wish| switch (wish) {
+        const wishes = ui.store.take_window_wishes();
+        for (wishes) |*wish| ui.check_wish(wish);
+        for (wishes) |wish| switch (wish) {
             .open => |open| {
                 const window = open.window;
-                assert(window.index() < windows_max);
                 assert(window != .main);
                 const asked = open.asked;
                 const opener = ui.opener orelse {
@@ -745,7 +786,7 @@ pub const Ui = struct {
     }
 
     pub fn control(ui: *Ui, window: WindowIndex, command: stdx.WindowCommand) void {
-        assert(window.index() < windows_max);
+        ui.check_window(window);
         if (command == .title) {
             ui.window_at(window).now.title = .of(command.title);
             ui.is_news();

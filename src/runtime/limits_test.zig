@@ -122,3 +122,31 @@ test "limits: each value of the limits of the images works, or is refused by its
     // Too many images, and no size at all for what is drawn.
     try std.testing.expectEqual(2, refused);
 }
+
+test "limits: an app starts with the least and with the most that what comes from outside takes" {
+    const allocator = std.testing.allocator;
+    for ([_]struct { channels: []const u32, shortcuts: u8, tray: stdx.TrayOptions }{
+        .{
+            .channels = &.{},
+            .shortcuts = 0,
+            .tray = .{ .entries_max = 0, .text_bytes_max = 0, .side_max = 1 },
+        },
+        .{ .channels = &.{ 16, 16, 16, 16 }, .shortcuts = 64, .tray = .{ .side_max = 512 } },
+    }) |given| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Page, 1)},
+            .limits = small,
+            .sources = .{
+                .channels = given.channels,
+                .desktop = .{
+                    .name = "limits",
+                    .global_shortcuts = given.shortcuts,
+                    .tray = given.tray,
+                },
+                .is_scripted = true,
+            },
+            .inspector = null,
+        });
+        ui.deinit(allocator);
+    }
+}

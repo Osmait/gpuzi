@@ -79,6 +79,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In X11, when a program ends while something of it is dragged over the app, the place under it stops being lit.
 - In X11, Escape gives up what is dragged out of the app, and the app does not hear the key.
 - In X11 a window that is minimized is not drawn, also when something in it moves.
+- A window that `Ui.Options.windows` does not count, a notice with too many buttons, and too many channels, global shortcuts or pixels of the tray end the app with the name of the limit and what it takes.
 
 ## 0.9.0, 2026-12-27
 

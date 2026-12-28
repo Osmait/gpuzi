@@ -39,7 +39,7 @@ pub const TrayOptions = struct {
     entries_max: u16 = 32,
     /// The most bytes of its title and of all the entries.
     text_bytes_max: u32 = 2 << 10,
-    /// Of the largest picture, in pixels.
+    /// Of the largest picture, in pixels: from 1 to 512.
     side_max: u16 = 64,
 };
 

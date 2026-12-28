@@ -39,6 +39,14 @@ was. Nothing is rounded in silence.
 | The others of `Ui.Options.limits` | 1 at least, also when the app has none |
 | `letters_side`, `pictures_side` | A multiple of 8, up to 4,096 |
 | `letters_max`, `pictures_max` | From 1 to 65,534 |
+| `Ui.Options.windows` | From 1 to 16 |
+| `sources.channels` | Up to 4 of them, each one with 16 bytes or more |
+| `sources.desktop.global_shortcuts` | Up to 64 |
+| `sources.desktop.tray.side_max` | From 1 to 512 |
+
+What an app asks for later is said in the same way. A notice takes up to 8 buttons. A window that the app opens,
+closes or asks something of has to be one of those that `Ui.Options.windows` counts, with the first one, so an app
+with two of them says 2 there.
 
 To know how much your app uses, open the inspector with Ctrl+Shift+I and press M.
 
@@ -118,6 +126,7 @@ that message about a `switch`, in a file that is not yours. Use `catch` for it.
 | `a list of T is as tall as its rows…` | Give it a height. See [lists.md](lists.md) |
 | `… does not fit: it needs …` | A limit: see above |
 | `… cannot be 1000: it takes 16 or more…` | Give that limit a value that it takes: see above |
+| `window 1 is not there: …` | Count it in `Ui.Options.windows`, which is 1 when nobody says another |
 | `a view has more than 64 elements inside of each other…` | Make a view of its own of what is inside |
 | `a grid takes no more than 16 columns…` | Put a grid inside of a cell, or say only the first rows |
 

@@ -21,6 +21,69 @@ const whole_app = "whole_app.";
 const tight = "tight.";
 const controls = "controls.";
 
+const Panic = struct { name: []const u8, message: []const u8 };
+const no_window = "window 1 is not there: `Ui.Options.windows` is 1, and it takes from " ++
+    "1 to 16";
+/// One for each case of `tests/panics.zig`, with what it has to say.
+const panics = [_]Panic{
+    .{ .name = "assert", .message = "assertion failed" },
+    .{ .name = "allocation_after_init", .message = "allocation after init" },
+    .{ .name = "double_lease", .message = "panics.Counter 0 is already leased" },
+    .{ .name = "double_release", .message = "panics.Counter 0 was released twice" },
+    .{ .name = "repeated_kind", .message = "panics.Counter is twice in the list" },
+    .{ .name = "unlisted_kind", .message = "panics.Unfinished is not in the list" },
+    .{ .name = "unfinished_view", .message = "panics.Unfinished did not close" },
+    .{ .name = "drag_without_key", .message = "what hears something has no key" },
+    .{ .name = "reversed_list", .message = "`.stays = .at_its_end` is for a chat" },
+    .{
+        .name = "change_while_describing",
+        .message = "nothing can change while a view describes itself",
+    },
+    .{ .name = "endless_telling", .message = "handlers tell each other without end" },
+    .{ .name = "telling_from_outside", .message = "was told to panics.Echo while" },
+    .{ .name = "window_without_size", .message = "a window cannot open as 0 by 32" },
+    .{
+        .name = "wrong_limit",
+        .message = "`Ui.Options.limits.glyphs` cannot be 1000: it takes 16 or more, " ++
+            "in multiples of 16",
+    },
+    .{
+        .name = "wrong_atlas",
+        .message = "`HeadlessApp.Options.glyphs.pictures_side` cannot be 8192: it takes " ++
+            "from 8 to 4096, in multiples of 8",
+    },
+    .{
+        .name = "too_many_channels",
+        .message = "`Ui.Options.sources.channels` cannot be 5: it takes from 0 to 4",
+    },
+    .{
+        .name = "short_channel",
+        .message = "a channel of `Ui.Options.sources.channels` cannot have 15 bytes: it " ++
+            "takes 16 or more",
+    },
+    .{
+        .name = "too_many_global_shortcuts",
+        .message = "`Ui.Options.sources.desktop.global_shortcuts` cannot be 65: it " ++
+            "takes from 0 to 64",
+    },
+    .{
+        .name = "wrong_tray",
+        .message = "`Ui.Options.sources.desktop.tray.side_max` cannot be 1024: it " ++
+            "takes from 1 to 512",
+    },
+    .{ .name = "window_opened", .message = no_window },
+    .{ .name = "window_closed", .message = no_window },
+    .{ .name = "window_hidden", .message = no_window },
+    .{ .name = "window_raised", .message = no_window },
+    .{ .name = "window_asked", .message = no_window },
+    .{
+        .name = "too_many_buttons",
+        .message = "`Notice.buttons` cannot be 9: it takes from 0 to 8",
+    },
+    .{ .name = "too_deep", .message = "a view has more than 64 elements inside" },
+    .{ .name = "too_many_columns", .message = "a grid takes no more than 16 columns" },
+};
+
 const Mistake = struct { name: []const u8, message: ?[]const u8 };
 /// Programs that must not compile, and what the compiler has to say.
 const mistakes = [_]Mistake{
@@ -561,37 +624,6 @@ pub const Harness = struct {
 
     pub fn add_panics(harness: *Harness) void {
         const b = harness.b;
-        const Case = struct { name: []const u8, message: []const u8 };
-        const cases = [_]Case{
-            .{ .name = "assert", .message = "assertion failed" },
-            .{ .name = "allocation_after_init", .message = "allocation after init" },
-            .{ .name = "double_lease", .message = "panics.Counter 0 is already leased" },
-            .{ .name = "double_release", .message = "panics.Counter 0 was released twice" },
-            .{ .name = "repeated_kind", .message = "panics.Counter is twice in the list" },
-            .{ .name = "unlisted_kind", .message = "panics.Unfinished is not in the list" },
-            .{ .name = "unfinished_view", .message = "panics.Unfinished did not close" },
-            .{ .name = "drag_without_key", .message = "what hears something has no key" },
-            .{ .name = "reversed_list", .message = "`.stays = .at_its_end` is for a chat" },
-            .{
-                .name = "change_while_describing",
-                .message = "nothing can change while a view describes itself",
-            },
-            .{ .name = "endless_telling", .message = "handlers tell each other without end" },
-            .{ .name = "telling_from_outside", .message = "was told to panics.Echo while" },
-            .{ .name = "window_without_size", .message = "a window cannot open as 0 by 32" },
-            .{
-                .name = "wrong_limit",
-                .message = "`Ui.Options.limits.glyphs` cannot be 1000: it takes 16 or more, " ++
-                    "in multiples of 16",
-            },
-            .{
-                .name = "wrong_atlas",
-                .message = "`HeadlessApp.Options.glyphs.pictures_side` cannot be 8192: it takes " ++
-                    "from 8 to 4096, in multiples of 8",
-            },
-            .{ .name = "too_deep", .message = "a view has more than 64 elements inside" },
-            .{ .name = "too_many_columns", .message = "a grid takes no more than 16 columns" },
-        };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);
             const root = b.path("tests/panics.zig");
@@ -599,7 +631,7 @@ pub const Harness = struct {
                 .name = b.fmt("panics-{t}", .{optimize}),
                 .root_module = harness.create_module(root, optimize, imports),
             });
-            for (cases) |case| {
+            for (panics) |case| {
                 const run = modules.run_here(b, program);
                 run.addArg(case.name);
                 run.expectStdErrMatch(case.message);
