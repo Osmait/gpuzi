@@ -392,6 +392,32 @@ test "channels: a pair gives the app the other end, for a thread of its own to t
     try std.testing.expect(!desk.channels.is_open(.of(0)));
 }
 
+test "channels: closing one ends the thread that waits for the app, to say more or to hear" {
+    const Worker = struct {
+        fn say(end: ChannelEnd) void {
+            defer end.close();
+            while (end.send("a file that was found\n")) {}
+        }
+
+        fn hear(end: ChannelEnd) void {
+            defer end.close();
+            var room: [16]u8 = undefined;
+            while (end.receive(&room) != null) {}
+        }
+    };
+    inline for (.{ Worker.say, Worker.hear }) |work| {
+        var desk: Desk = try .init();
+        defer desk.deinit();
+        const end = desk.channels.open_pair(.of(0), .lines) orelse return error.NoPair;
+        const thread = try std.Thread.spawn(.{}, work, .{end});
+        // Until it has said more than there is room for.
+        var list: PollList = .{};
+        list.wait(20);
+        desk.channels.close(.of(0));
+        thread.join();
+    }
+}
+
 test "channels: one that closes while the wait goes on, as on a Mac, is not read after it" {
     var desk: Desk = try .init();
     defer desk.deinit();

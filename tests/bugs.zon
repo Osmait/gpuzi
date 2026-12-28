@@ -2105,6 +2105,17 @@
             .elsewhere = "Files, folders and notices go through the same bus. A password tells the app when it is kept, a dialog has nobody to answer to any more, and the icon in the tray and the shortcuts go away with the bus. What was copied is gone with the app in Linux whatever it waits (ADR 0134). A Mac and Windows take links and files in the call itself, which was read and not seen",
             .general = .{ .none = "the end of the app and what it asked for in its last turn need a desktop at the other end of a bus that goes on after it, which only `portals-check` has" },
         },
+        .{
+            .issue = 471,
+            .what = "An app that waited for its thread as the guide says never ended, when the thread had told more than the app had read",
+            .class = .misuse,
+            .checks = .{
+                "test.guide-work.work: the thread ends with the app, also while it waits for the app to read",
+                "test.platform.channels: closing one ends the thread that waits for the app, to say more or to hear",
+            },
+            .elsewhere = "The threads that watch a file, whose channel is closed before they are waited for as `FileWatch.deinit` asks, and the examples and the documents: only `work.zig` has a thread of its own",
+            .general = .{ .none = "the order is in the code of each app, and what waits for ever is a test that does not end, which only the one of the example can show" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

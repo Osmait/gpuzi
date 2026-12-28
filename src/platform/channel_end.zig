@@ -17,7 +17,8 @@ pub const ChannelEnd = struct {
         return .{ .{ .socket = ends[0] }, .{ .socket = ends[1] } };
     }
 
-    /// Sends all of it, and waits while the app is behind. False when nobody listens any more.
+    /// Sends all of it, and waits while the app is behind. False when nobody listens any more. An
+    /// app that ends closes the channel before it waits for the thread, or both wait for ever.
     pub fn send(end: ChannelEnd, bytes: []const u8) bool {
         var rest = bytes;
         while (rest.len > 0) {
@@ -33,7 +34,8 @@ pub const ChannelEnd = struct {
         _ = sockets.send(end.socket, bytes, .give_up);
     }
 
-    /// Waits for what the app says with `Channels.send`. Null when the channel closed.
+    /// Waits for what the app says with `Channels.send`. Null when the channel closed, which an
+    /// app that ends does before it waits for the thread.
     pub fn receive(end: ChannelEnd, room: []u8) ?[]u8 {
         assert(room.len > 0);
         return switch (sockets.receive(end.socket, room, .wait)) {

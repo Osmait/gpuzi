@@ -51,6 +51,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A finger goes on with the page when the list that it came down on goes away before it moves.
 - An element with an `aspect` grows when the text or the elements inside need more than its shape. They went out over what comes next.
 - In Linux, a link, a file or a notice that the app asks for right before it closes arrives. It was lost, so a launcher that closes at once opened nothing.
+- The guide closes the channel of a thread before it waits for it. In the order that it gave, an app whose thread had more to say than the app had read never ended.
 
 ## 0.9.0, 2026-12-27
 

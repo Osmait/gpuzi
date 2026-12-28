@@ -96,7 +96,7 @@ pub fn hear(page: *Page, context: *Context, what: gpuzi.ChannelNews) void {
         // The next line says how far it is.
         .lost => {},
         .closed => {
-            page.data.job.finish();
+            page.data.job.finish(page.data.channels);
             _ = context.timers().cancel(page.state.timer);
             page.state.is_working = false;
         },
@@ -123,8 +123,21 @@ pub fn deinit(page: *Page) void {
 A line is for something short. For a large result, write it in memory that the thread and the entity know,
 and send a line that says that it is there.
 
-Before `ui.deinit`, tell the thread to stop and wait for it, as `main` does in the sample with
-`defer job.finish()`.
+Before `ui.deinit`, the thread has to end, as `main` of the sample does with `defer job.finish(ui.channels())`.
+Close the channel before you wait for the thread. It may be waiting in `send` until the app reads, or in
+`receive` until the app says something, and only that wakes it:
+
+<!-- from examples/guide/work.zig -->
+```zig
+/// Before the memory that it uses goes away.
+fn finish(job: *Job, channels: *gpuzi.Channels) void {
+    job.is_stopped.store(true, .monotonic);
+    // It may be waiting in `send` for the app to read, and nobody does any more.
+    channels.close(channel);
+    if (job.thread) |thread| thread.join();
+    job.thread = null;
+}
+```
 
 A channel also talks to another program, through a socket with a path: `channels.open(channel, path, .lines)`
 and `channels.send`. [bar.zig](../../examples/bar.zig) does it with Hyprland.

@@ -35,8 +35,10 @@ const Job = struct {
     }
 
     /// Before the memory that it uses goes away.
-    fn finish(job: *Job) void {
+    fn finish(job: *Job, channels: *gpuzi.Channels) void {
         job.is_stopped.store(true, .monotonic);
+        // It may be waiting in `send` for the app to read, and nobody does any more.
+        channels.close(channel);
         if (job.thread) |thread| thread.join();
         job.thread = null;
     }
@@ -85,7 +87,7 @@ const Page = struct {
             // The next line says how far it is.
             .lost => {},
             .closed => {
-                page.data.job.finish();
+                page.data.job.finish(page.data.channels);
                 _ = context.timers().cancel(page.state.timer);
                 page.state.is_working = false;
             },
@@ -135,7 +137,7 @@ pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
     var job: Job = .{};
-    defer job.finish();
+    defer job.finish(ui.channels());
     _ = try show_page(&ui, &job);
 
     var app: gpuzi.App = undefined;
@@ -174,10 +176,25 @@ test "work: the thread says each part, and closes" {
     defer ends[0].close();
     var job: Job = .{};
     try job.start(ends[1]);
-    defer job.finish();
+    defer job.thread.?.join();
     var room: [1_024]u8 = undefined;
     var size: usize = 0;
     while (ends[0].receive(room[size..])) |read| size += read.len;
     try expect(std.mem.startsWith(u8, room[0..size], "1\n2\n"));
     try expect(std.mem.endsWith(u8, room[0..size], "\n100\n"));
+}
+
+test "work: the thread ends with the app, also while it waits for the app to read" {
+    const gpa = std.testing.allocator;
+    var ui: gpuzi.Ui = try .init(gpa, options);
+    defer ui.deinit(gpa);
+    var job: Job = .{};
+    const end = ui.channels().open_pair(channel, .lines) orelse return error.NoPair;
+    // More than the system keeps for who does not read.
+    for (0..100_000) |_| end.send_or_drop("0\n");
+    try job.start(end);
+    // By then it waits to say its first line.
+    try std.testing.io.sleep(.fromMilliseconds(300), .awake);
+    job.finish(ui.channels());
+    try expect(job.thread == null);
 }
