@@ -1965,6 +1965,17 @@
             .elsewhere = "Each place that reads the tags again: styles, gradients, clips, what `use` names and closing tags, with 12 drawings more",
             .general = .{ .check = "images.drawings" },
         },
+        .{
+            .issue = 455,
+            .what = "An SVG with `transform-origin`, or with the size of a shape in a style, was drawn as if they were not there",
+            .class = .logic,
+            .checks = .{
+                "images.drawings",
+                "test.scene.svg: what moves or changes a shape and is not drawn is refused, and the rest is passed over",
+            },
+            .elsewhere = "The first tag, clips, what `use` names, sheets of style, what is not seen, and 16,648 drawings of a computer, where none says them",
+            .general = .{ .check = "images.drawings" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

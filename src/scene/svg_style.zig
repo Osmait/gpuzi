@@ -71,6 +71,10 @@ pub const Style = struct {
         stop_opacity: f32 = 1,
         /// Where the attribute `transform` says, unless a style says something else.
         moves: enum { as_attribute, none, as_style } = .as_attribute,
+        /// Around what it turns. Only the start of the drawing is known here.
+        origin: Origin = .unsaid,
+        /// Said by a style, and only read from the attributes.
+        sizes: Sizes = .empty,
         beyond: Beyond = .{},
 
         /// Whether it asks for something that is not drawn here.
@@ -78,6 +82,12 @@ pub const Style = struct {
             return own.moves == .as_style or own.beyond != Beyond{};
         }
     };
+
+    const Origin = enum { unsaid, start, elsewhere };
+
+    /// How large a shape is and where, which are attributes that a style may say too.
+    pub const Size = enum { x, y, width, height, cx, cy, r, rx, ry, d };
+    pub const Sizes = std.EnumSet(Size);
 
     /// Each one by itself, because what a rule says last may take away only one of them.
     const Beyond = packed struct(u5) {
@@ -161,7 +171,10 @@ pub const Style = struct {
                 wanted = try without_comments(wanted[0..mark]);
                 weight |= weight_of_important;
             }
-            const property = names.get(declaration.name) orelse continue;
+            const property = names.get(declaration.name) orelse {
+                if (size_named(declaration.name)) |size| style.own.sizes.insert(size);
+                continue;
+            };
             if (property == .marker) {
                 // The short name says the three, each one where nothing heavier did.
                 for ([_]Property{ .@"marker-start", .@"marker-mid", .@"marker-end" }) |end| {
@@ -181,9 +194,13 @@ pub const Style = struct {
     fn is_heard(body: []const u8) Error!bool {
         var declarations: Declarations = .{ .bytes = body };
         while (try declarations.next()) |declaration| {
-            if (names.has(declaration.name)) return true;
+            if (names.has(declaration.name) or size_named(declaration.name) != null) return true;
         }
         return false;
+    }
+
+    fn size_named(name: []const u8) ?Size {
+        return std.meta.stringToEnum(Size, name);
     }
 
     const Property = enum {
@@ -212,6 +229,7 @@ pub const Style = struct {
         @"mix-blend-mode",
         @"vector-effect",
         transform,
+        @"transform-origin",
         marker,
         @"marker-start",
         @"marker-mid",
@@ -298,6 +316,7 @@ pub const Style = struct {
             .@"vector-effect" => style.own.beyond.vector_effect = !is_none,
             .@"mix-blend-mode" => style.own.beyond.blend = !is_word(value, "normal"),
             .transform => style.own.moves = if (is_none) .none else .as_style,
+            .@"transform-origin" => style.own.origin = origin_of(value) orelse return false,
         }
         return true;
     }
@@ -339,6 +358,7 @@ pub const Style = struct {
             .@"vector-effect" => style.own.beyond.vector_effect = outer.own.beyond.vector_effect,
             // The place of the tag around, which is not known here.
             .transform => style.own.moves = .as_style,
+            .@"transform-origin" => style.own.origin = outer.own.origin,
             .marker => style.markers = outer.markers,
             .@"marker-start" => style.markers.set(.start, outer.markers.get(.start)),
             .@"marker-mid" => style.markers.set(.mid, outer.markers.get(.mid)),
@@ -376,6 +396,27 @@ fn is_before(value: []const u8, first: []const u8, second: []const u8) bool {
     const a = std.ascii.findIgnoreCase(value, first) orelse return false;
     const b = std.ascii.findIgnoreCase(value, second) orelse return true;
     return a < b;
+}
+
+/// Null when some word is of no side. With one side alone the other one is the middle.
+fn origin_of(value: []const u8) ?Style.Origin {
+    const names = [_][]const u8{ "left", "top", "center", "right", "bottom" };
+    var sides = std.mem.tokenizeAny(u8, value, " \t\r\n");
+    var count: u32 = 0;
+    var is_start = true;
+    while (sides.next()) |side| : (count += 1) {
+        const name = for (names, 0..) |name, index| {
+            if (is_word(side, name)) break index;
+        } else null;
+        const is_other_word = for (side) |byte| {
+            if (!std.ascii.isAlphabetic(byte)) break false;
+        } else name == null;
+        if (is_other_word) return null;
+        const is_zero = if (name) |index| index < 2 else text.length_of(side, 1) == 0;
+        if (count < 2 and !is_zero) is_start = false;
+    }
+    if (count == 0) return null;
+    return if (count >= 2 and is_start) .start else .elsewhere;
 }
 
 /// The name in `url(#name)`, and what comes after.

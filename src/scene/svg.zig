@@ -291,3 +291,54 @@ test "svg: a file may give another prefix to the names of SVG" {
         "<ns0:svg " ++ inside,
     }) |file| try std.testing.expectError(error.NotSvg, pixel_of(file));
 }
+
+test "svg: what moves or changes a shape and is not drawn is refused, and the rest is passed over" {
+    const start = "<svg width='1' height='1'>";
+    const shape = "<path fill='red' d='M0 0h1v1H0z' ";
+    const turned = shape ++ "transform='rotate(180 .5 .5)' ";
+    const red = [4]u8{ 255, 0, 0, 255 };
+    for ([_][]const u8{
+        // Nothing turns, or it does around where it always does.
+        shape ++ "transform-origin='.5 .5'/>",
+        turned ++ "transform-origin='0 0'/>",
+        turned ++ "transform-origin='top left'/>",
+        turned ++ "style='transform-origin:0px 0% 0'/>",
+        turned ++ "transform-origin='9 9' style='transform-origin:unset'/>",
+        turned ++ "transform-origin='wrong 9'/>",
+        turned ++ "transform-origin=''/>",
+        "<g transform-origin='9 9'>" ++ turned ++ "/></g>",
+        // A path has no width, nor a group.
+        shape ++ "style='width:9px;r:9px;x:9px'/>",
+        "<g style='width:9px;d:none'>" ++ shape ++ "/></g>",
+        "<style>*{width:9px}</style>" ++ shape ++ "/>",
+        "<rect width='1' height='1' fill='red' style='r:9px;d:none'/>",
+        // It is not seen.
+        shape ++ "/><circle visibility='hidden' style='r:9px'/>",
+        shape ++ "/><circle fill='none' style='r:9px'/>",
+    }) |inside| {
+        errdefer std.debug.print("{s}\n", .{inside});
+        var room: [512]u8 = undefined;
+        const file = try std.fmt.bufPrint(&room, "{s}{s}</svg>", .{ start, inside });
+        try std.testing.expectEqual(red, try pixel_of(file));
+    }
+    for ([_][]const u8{
+        turned ++ "transform-origin='.5 .5'/>",
+        turned ++ "style='transform-origin:center'/>",
+        "<g transform='scale(1)' transform-origin='1 0'>" ++ shape ++ "/></g>",
+        "<style>path{transform-origin:9px 0}</style>" ++ turned ++ "/>",
+        "<circle fill='red' style='r:9px'/>",
+        "<ellipse fill='red' style='cx:9px'/>",
+        "<style>rect{width:1px;height:1px}</style><rect fill='red'/>",
+        "<rect width='1' height='1' fill='red' style='rx:inherit'/>",
+        shape ++ "style='d:none'/>",
+        "<clipPath id='a'><circle style='r:9px'/></clipPath>" ++ shape ++ "clip-path='url(#a)'/>",
+    }) |inside| {
+        errdefer std.debug.print("{s}\n", .{inside});
+        var room: [512]u8 = undefined;
+        const file = try std.fmt.bufPrint(&room, "{s}{s}</svg>", .{ start, inside });
+        try std.testing.expectError(error.Unsupported, pixel_of(file));
+    }
+    // The first tag turns around its middle when it does not say around what.
+    const root = "<svg width='1' height='1' transform='scale(1)' transform-origin='0 0'>";
+    try std.testing.expectError(error.Unsupported, pixel_of(root ++ shape ++ "/></svg>"));
+}

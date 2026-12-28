@@ -173,6 +173,8 @@ const kinds: std.StaticStringMap(Kind) = .initComptime(.{
     .{ "linearGradient", .gradient }, .{ "radialGradient", .gradient },
 });
 
+const Shape = enum { path, rect, circle, ellipse, line, polyline, polygon };
+
 const Level = struct {
     name: []const u8,
     style: Style,
@@ -318,6 +320,9 @@ const Reader = struct {
         if (!style.own.is_shown) return size;
         if (style.own.is_beyond()) return error.Unsupported;
         // It turns around the middle of the drawing, and all of the others around their start.
+        if (style.own.origin == .start and transform_of(root, &style) != null) {
+            return error.Unsupported;
+        }
         const middle: Matrix = .{ .e = size.width / 2, .f = size.height / 2 };
         const back: Matrix = .{ .e = -size.width / 2, .f = -size.height / 2 };
         const moved = (try place_of(root, &style, unit.over(middle))).over(back);
@@ -583,6 +588,9 @@ const Reader = struct {
     ) Error!void {
         // Everything on one line: nothing to see.
         if (matrix.inverse() == null) return;
+        const is_painted = style.fill != .none or style.stroke != .none;
+        const is_sized = style.own.sizes.intersectWith(sizes_of(tag)).count() > 0;
+        if (is_painted and is_sized) return error.Unsupported;
         const words = reader.words;
         const start = words.used;
         try words.put(@backingInt(Operation.shape));
@@ -627,9 +635,8 @@ const Reader = struct {
     fn outline_of(reader: *const Reader, tag: Tag, outline: *Outline) Error!void {
         const wide = reader.view.width;
         const tall = reader.view.height;
-        const Name = enum { path, rect, circle, ellipse, line, polyline, polygon };
         const center: Point = .{ .x = number(tag, "cx", wide), .y = number(tag, "cy", tall) };
-        switch (std.meta.stringToEnum(Name, tag.name).?) {
+        switch (std.meta.stringToEnum(Shape, tag.name).?) {
             .path => try outline.parse(tag.get("d") orelse return),
             .rect => {
                 const corner: Point = .{ .x = number(tag, "x", wide), .y = number(tag, "y", tall) };
@@ -988,11 +995,33 @@ fn radius_of(tag: Tag, name: []const u8, per_cent: f32) ?f32 {
     return if (radius >= 0) radius else null;
 }
 
-/// A transform that is not right moves nothing, as in every other program.
+/// Those that change this shape.
+fn sizes_of(shape: Tag) Style.Sizes {
+    return switch (std.meta.stringToEnum(Shape, shape.name).?) {
+        .path => .init(.{ .d = true }),
+        .rect => .init(.{
+            .x = true,
+            .y = true,
+            .width = true,
+            .height = true,
+            .rx = true,
+            .ry = true,
+        }),
+        .circle => .init(.{ .cx = true, .cy = true, .r = true }),
+        .ellipse => .init(.{ .cx = true, .cy = true, .rx = true, .ry = true }),
+        .line, .polyline, .polygon => .empty,
+    };
+}
+
+/// One that is not right moves nothing, as in every other program.
+fn transform_of(tag: Tag, style: *const Style) ?Matrix {
+    if (style.own.moves == .none) return null;
+    return path.parse_transform(tag.get("transform") orelse return null);
+}
+
 fn place_of(tag: Tag, style: *const Style, outer: Matrix) Error!Matrix {
-    if (style.own.moves == .none) return outer;
-    const value = tag.get("transform") orelse return outer;
-    const matrix = outer.over(path.parse_transform(value) orelse return outer);
+    const matrix = outer.over(transform_of(tag, style) orelse return outer);
+    if (style.own.origin == .elsewhere) return error.Unsupported;
     return if (matrix.is_finite()) matrix else error.TooLarge;
 }
 
