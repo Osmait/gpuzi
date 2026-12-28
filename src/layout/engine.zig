@@ -504,7 +504,11 @@ pub const Engine = struct {
             } else range.max = @max(range.max, part.max);
             count += 1;
         }
-        if (style.direction == .row and !style.wrap) range.min = min_row;
+        if (style.direction == .row) {
+            // A negative margin may take more from all of them in one line than from the widest
+            // one alone, which still needs its place. Whoever asks counts on the order of the two.
+            if (style.wrap) range.max = @max(range.max, range.min) else range.min = min_row;
+        }
         return .{
             .min = std.math.clamp(range.min, 0, style_rules.extent_max),
             .max = std.math.clamp(range.max, 0, style_rules.extent_max),

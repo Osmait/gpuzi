@@ -2285,6 +2285,18 @@
             .elsewhere = "The same with Shift, what a Mac does with command and with control, and the keys that take away up to the start of the line, which are of the row on a Mac. A field has one row, and `ctrl+k` goes to the end of the line there",
             .general = .{ .check = "text_area.random" },
         },
+        .{
+            .issue = 491,
+            .what = "A row that wraps and is as wide as its content was narrower than its widest item when a negative margin of another one made all of them in one line take less",
+            .class = .logic,
+            .checks = .{
+                "test.layout.layout: a row that wraps is no narrower than its widest item, whatever a margin takes away",
+                "test.layout.layout: in a row, one that wraps is no narrower than its widest item either",
+                "simulation.regressions",
+            },
+            .elsewhere = "The width of a column, of a row that does not wrap and of a leaf, whose least one is never more than the most, and what an item adds to its parent, which keeps their order",
+            .general = .{ .check = "simulation.layout.aspect_grows" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -531,3 +531,38 @@ fn expect_as_new(engine: *const Engine, tree: anytype, root: u32, available: Siz
     fresh.compute(tree, root, available);
     for (engine.rects, fresh.rects) |kept, new| try expectEqual(new, kept);
 }
+
+test "layout: a row that wraps is no narrower than its widest item, whatever a margin takes away" {
+    // The widest item takes 10, and all of them in one line take 7: less than it needs at least.
+    var pulled: Style = .{ .shrink = 0 };
+    pulled.margin.left = -3;
+    // With room for all, with none, and in a parent that is as wide as what is inside.
+    for ([_]f32{ 100, 2 }) |width| for ([_]bool{ false, true }) |is_nested| {
+        var sample: Sample(5) = .{};
+        const root = sample.add(none, .{ .align_items = .start });
+        const around = if (is_nested) sample.add(root, .{ .align_items = .start }) else root;
+        const row = sample.add(around, .{ .direction = .row, .wrap = true });
+        const item = sample.add(row, fixed(10, 16));
+        _ = sample.add(row, pulled);
+        var engine: Engine = try .init(allocator, sample.parent.len);
+        defer engine.deinit(allocator);
+        engine.compute(sample.tree(), root, .{ .width = width, .height = 100 });
+        try expectEqual(10, engine.rects[row].width);
+        if (is_nested) try expectEqual(10, engine.rects[around].width);
+        try expectEqual(Rect{ .width = 10, .height = 16 }, engine.rects[item]);
+    };
+}
+
+test "layout: in a row, one that wraps is no narrower than its widest item either" {
+    var sample: Sample(4) = .{};
+    const root = sample.add(none, .{ .direction = .row, .align_items = .start });
+    const row = sample.add(root, .{ .direction = .row, .wrap = true, .shrink = 0 });
+    _ = sample.add(row, fixed(10, 16));
+    var pulled: Style = .{ .shrink = 0 };
+    pulled.margin.left = -3;
+    _ = sample.add(row, pulled);
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
+    try expectEqual(10, engine.rects[row].width);
+}
