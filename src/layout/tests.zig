@@ -592,3 +592,34 @@ test "layout: what left a row whose letters meet is no more work for its new par
     }
     try expectEqual(visited[0], visited[1]);
 }
+
+test "layout: a row whose letters meet no more is no more work for a change of one item" {
+    // Each of them, when it was always so and when its letters met before.
+    for ([_]Style{
+        .{ .direction = .row, .align_items = .start },
+        .{ .direction = .row, .align_items = .start, .wrap = true },
+        .{ .align_items = .baseline },
+        .{ .align_items = .start },
+    }) |style| {
+        var visited: [2]u32 = undefined;
+        for ([_]Style{ style, .{ .direction = .row, .align_items = .baseline } }, &visited) |
+            before,
+            *count,
+        | {
+            var sample: Sample(4) = .{};
+            const root = sample.add(none, before);
+            for (0..2) |_| _ = sample.add(root, fixed(5, 5));
+            const item = sample.add(root, fixed(5, 5));
+            var engine: Engine = try .init(allocator, sample.parent.len);
+            defer engine.deinit(allocator);
+            engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
+            sample.style[root] = .from(&style);
+            engine.mark(sample.tree(), root);
+            engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
+            engine.mark(sample.tree(), item);
+            engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
+            count.* = engine.visited_count;
+        }
+        try expectEqual(visited[0], visited[1]);
+    }
+}

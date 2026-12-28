@@ -73,6 +73,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On Wayland, a menu or a tooltip that is open goes along when its window gets shorter, or when the desktop has to move it to keep it on the screen.
 - An element that leaves a row aligned by its letters does not make its new parent lay out all its children again for nothing.
 - In X11 a finger moves a window by a title bar of the app, and pulls its edges to change its size. Only the mouse did.
+- A row that stops aligning by its letters does not lay out all its children again when one of them is touched.
 
 ## 0.9.0, 2026-12-27
 

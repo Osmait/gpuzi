@@ -2364,6 +2364,18 @@
             .elsewhere = "Nothing more: on Wayland the compositor takes the finger as it takes a button. It was seen with the server of the tests, and not on a screen with fingers",
             .general = .{ .none = "the simulator has no desktop that moves its windows, and the test says what the server is asked for" },
         },
+        .{
+            .issue = 501,
+            .what = "A row that stopped aligning by its letters measured and placed all its children again the next time that one of them was worked out, although nothing changed",
+            .class = .speed,
+            .checks = .{
+                "test.layout.layout: a row whose letters meet no more is no more work for a change of one item",
+                "simulation.regressions",
+                "simulation.layout.work_follows_change",
+            },
+            .elsewhere = "A row that wraps, a column and the same row with another alignment. #492 was the same for an element that goes to another parent, and it said yes to every parent that wraps",
+            .general = .{ .check = "simulation.layout.work_follows_change" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

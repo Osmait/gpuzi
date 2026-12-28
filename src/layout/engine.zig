@@ -595,11 +595,8 @@ pub const Engine = struct {
         if (is_start) return;
         const parent = &engine.nodes[tree.parent[index]];
         const parent_style = &tree.style_of(tree.parent[index]);
-        // It may have left the row that asked for its letters, and then nobody does. Of several
-        // lines only the last one is remembered.
-        const may_meet = parent.has_letters or parent_style.wrap or parent.flags.baseline_used;
         // Whoever asks for it puts it back when it places its line again.
-        const baseline_used = node.flags.baseline_used and may_meet;
+        const baseline_used = node.flags.baseline_used and engine.asks_for_letters(tree, index);
         node.flags.baseline_used = false;
         if (node.flags.known and before == node.height and !baseline_used) return;
         const style = &tree.style_of(index);
@@ -612,6 +609,15 @@ pub const Engine = struct {
             parent.flags.child_height_changed = true;
             parent.flags.unplaced = true;
         }
+    }
+
+    /// Whether the parent still looks at where the letters of this one stand. It may have left the
+    /// row that did, or the row aligns by them no more.
+    fn asks_for_letters(engine: *const Engine, tree: Tree, index: u32) bool {
+        const parent = tree.parent[index];
+        if (engine.nodes[parent].flags.baseline_used) return true;
+        const is_row = tree.style_of(parent).direction == .row and tree.grid_of(parent) == null;
+        return is_row and stands_on_line(tree, parent, index);
     }
 
     /// Gives every child its width.
