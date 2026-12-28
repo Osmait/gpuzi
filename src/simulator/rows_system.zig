@@ -348,7 +348,14 @@ pub const RowsSystem = struct {
     }
 
     fn offset_max(system: *const RowsSystem) f64 {
-        return @max(0, system.total() - system.laid.seen);
+        // Less is what a layout rounds.
+        const room = system.total() - system.laid.seen;
+        return if (room >= 0.5) room else 0;
+    }
+
+    /// The frame counts in 32 bits, so a list that is this much longer may scroll or not.
+    fn may_scroll(system: *const RowsSystem) bool {
+        return @abs(system.total() - system.laid.seen - 0.5) < 0.01;
     }
 
     fn turn(system: *RowsSystem, distance: f64) void {
@@ -367,6 +374,8 @@ pub const RowsSystem = struct {
             if (block.end == system.laid.count) {
                 system.offset = @min(system.offset, system.offset_max());
             }
+            // The frame may have gone the half point that is left.
+            system.is_tie = system.is_tie or system.may_scroll();
             if (system.offset == before) return system.note(.nothing_moved);
         }
         system.aim = null;
@@ -484,8 +493,8 @@ pub const RowsSystem = struct {
     fn leave(system: *RowsSystem, newer: u8) !void {
         const chat = &system.chat;
         const laid = &system.laid;
-        // After a guess nobody knows where it is.
-        if (!system.has_shown or system.is_guess) return;
+        // After a guess nobody knows where it is, nor whether the frame had to guess after a tie.
+        if (!system.has_shown or system.is_guess or system.is_tie) return;
         const id: core.ElementId = .{ .view = view, .key = list_key };
         if (system.aim) |aim| return system.check_aim(aim, system.frame.row_place(id));
         const place = system.frame.row_place(id) orelse {
@@ -615,8 +624,9 @@ pub const RowsSystem = struct {
         system.turned_for = 0;
         const enough = 3 * (tallest + 2) / chat.least + 24;
         const count: f32 = @floatFromInt(system.described.end - system.described.first);
-        if (count > enough) return error.TooManyRows;
         const times = system.described_count - described_before;
+        // Those of before cost nothing, and to take them away would be work.
+        if (times > 0 and count > enough) return error.TooManyRows;
         if (times == 0) system.note(.described_nothing);
         if (times > 1) system.note(.described_again);
         if (times > 2) return error.DescribedTooOften;
@@ -762,7 +772,8 @@ pub const RowsSystem = struct {
         const offset = system.offset;
         const near = 0.01;
         // Whether it is at its end, and whether what is not here is so far that it is a guess.
-        if (@abs(system.offset_max() - 0.5 - offset) < near) return true;
+        const room = system.total() - system.laid.seen;
+        if (@abs(room - 0.5 - offset) < near or system.may_scroll()) return true;
         if (@abs(system.tops[block.first] - offset - tallest) < near) return true;
         if (@abs(offset - system.tops[block.end] - tallest) < near) return true;
         return for (system.tops[block.first .. block.end + 1]) |place| {
@@ -817,10 +828,8 @@ pub const RowsSystem = struct {
         const primitives = system.frame.scene.items();
         const bar = system.bar_shown();
         const rows = primitives[0 .. primitives.len - @intFromBool(bar != null)];
-        const more = system.total() - laid.seen;
-        const is_tie = @abs(more - 0.5) < 0.01;
-        const has_bar = more >= 0.5 and laid.box >= 12;
-        if (!is_tie and (bar != null) != has_bar) return error.BarOrNot;
+        const has_bar = system.offset_max() > 0 and laid.box >= 12;
+        if (!system.may_scroll() and (bar != null) != has_bar) return error.BarOrNot;
         if (laid.count == 0 or laid.seen < 1) {
             if (laid.count == 0 and rows.len > 0) return error.RowsLeft;
             system.offset = @min(system.offset, system.offset_max());
@@ -850,9 +859,10 @@ pub const RowsSystem = struct {
     fn check_place(system: *RowsSystem, first: u32, place: f64) !void {
         const painted = system.tops[first] - place;
         // Painted on whole pixels.
-        if (painted < -0.6 or painted > system.offset_max() + 0.6) return error.BeyondItsEnd;
+        const longest = if (system.may_scroll()) 0.5 else system.offset_max();
+        if (painted < -0.6 or painted > longest + 0.6) return error.BeyondItsEnd;
         const is_dragged = if (system.aim) |aim| aim == .part else false;
-        const is_free = system.is_guess or system.is_tie or is_dragged;
+        const is_free = system.is_guess or system.is_tie or is_dragged or system.may_scroll();
         const stays = system.is_at_end and system.chat.stays == .at_its_end;
         // Half a unit from the end is at the end.
         const doubt: f64 = if (stays) 1.1 else 0.6;

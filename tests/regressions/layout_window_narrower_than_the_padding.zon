@@ -1,0 +1,47 @@
+.{
+    .system = "layout",
+    .failure = "error: LeavesItsParent",
+    .options = .{ .capacity = 11 },
+    .events = .{
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .insert = .{ .parent = 3, .position = 0 } },
+        .{ .insert = .{ .parent = 3, .position = 0 } },
+        .{ .move = .{
+            .node = 2,
+            .parent = 5,
+            .position = 3,
+        } },
+        .{ .remove = 3 },
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 2, .position = 0 } },
+        .{ .set = .{
+            .node = 0,
+            .field = .padding,
+            .choice = 1,
+        } },
+        .{ .set = .{
+            .node = 2,
+            .field = .grid,
+            .choice = 1,
+        } },
+        .{ .resize = .{ .width = 0, .height = 0 } },
+        .{ .set = .{
+            .node = 2,
+            .field = .position,
+            .choice = 11,
+        } },
+        .{ .set = .{
+            .node = 2,
+            .field = .align_self,
+            .choice = 16,
+        } },
+        .{ .set = .{
+            .node = 3,
+            .field = .min_width,
+            .choice = 27,
+        } },
+        .compute,
+    },
+}

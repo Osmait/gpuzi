@@ -2399,6 +2399,27 @@
             .elsewhere = "Three places had the number of the window: the queue, on every system, and what is over a window and what is being given to it, in X11 and on Wayland",
             .general = .{ .none = "no simulation gives the number of a window to another one while a different program is still giving something" },
         },
+        .{
+            .issue = 474,
+            .what = "Checks of the simulator stopped where the library was right: an absolute element in a window narrower than the padding, a box with an aspect whose lonely copy made its parent wider, the items of a reversed column that wraps inside of a row aligned by its letters, and rows that were there already. Its seed 5013662 was right to stop: it was #501",
+            .class = .logic,
+            .checks = .{
+                "simulation.regressions",
+                "simulation.layout.aspect_grows",
+                "simulation.layout.work_follows_change",
+                "simulation.rows.few_rows_are_described",
+            },
+            .elsewhere = "The other checks of both systems, in 70,000 seeds of layout and 55,000 of rows, which also found #488, #491, #492 and #501, errors of the library",
+            .general = .{ .none = "the models were wrong and not the library, and the faults of the same checks are still noticed" },
+        },
+        .{
+            .issue = 476,
+            .what = "Checks of the simulated rows stopped where the library was right: a list that only seems longer because the layout rounds, one that is longer by the half point that decides whether it scrolls, and a list opened again right after a tie",
+            .class = .logic,
+            .checks = .{ "simulation.regressions", "simulation.rows.rows_are_where_they_should" },
+            .elsewhere = "The model of the page that scrolls, which left the rounding out already",
+            .general = .{ .none = "the model was wrong and not the library, and the faults of the same checks are still noticed" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

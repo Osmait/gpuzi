@@ -584,7 +584,9 @@ pub const LayoutSystem = struct {
             const autos = style.margin_auto;
             const start = rect.x - if (autos.left) 0 else style.margin.left;
             const end = rect.x + rect.width + if (autos.right) 0 else style.margin.right;
-            const whole = system.engine.rects[parent].width;
+            // The root is as wide as the window says, also when its padding is wider.
+            const outer = system.style[parent].padding;
+            const whole = @max(system.engine.rects[parent].width, outer.left + outer.right);
             if (start < -0.01 or end > whole + 0.01) return error.LeavesItsParent;
             const most = range.max + style.padding.left + style.padding.right;
             if (style.max_width != .auto or rect.width >= most - 0.01) continue;
@@ -625,7 +627,10 @@ pub const LayoutSystem = struct {
         const counts = system.inside_counts(node);
         var alone = style.*;
         alone.aspect = 0;
-        // There is no room at all, so it is as narrow as it can be.
+        // There is no room at all, so it is as narrow as it can be. One in the flow would make a
+        // parent wider that takes its width from what is inside.
+        alone.position = .absolute;
+        alone.inset = .{};
         alone.margin_auto = .{};
         alone.margin.left = 1e6;
         const inside = if (counts) (try system.laid_out(node, &alone)).width else 0;
@@ -696,11 +701,21 @@ pub const LayoutSystem = struct {
         return false;
     }
 
+    fn wraps_upwards(system: *const LayoutSystem, node: u32) bool {
+        const style = &system.style[node];
+        return system.grid[node] == none and style.wrap and style.reverse and
+            style.direction == .column;
+    }
+
     fn count_inside(system: *const LayoutSystem, start: u32) u32 {
         var count: u32 = 0;
         for (0..system.capacity) |index| {
             const node: u32 = @intCast(index);
-            count += @intFromBool(system.is_kept(node) and system.hangs_from(node, start));
+            if (!system.is_kept(node) or !system.hangs_from(node, start)) continue;
+            count += 1;
+            const parent = system.parent[node];
+            // Whoever asks where its letters are looks for the item at the top among all of them.
+            if (parent != none and system.wraps_upwards(parent)) count += 1;
         }
         return count;
     }
