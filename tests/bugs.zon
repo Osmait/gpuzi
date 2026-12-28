@@ -2163,6 +2163,14 @@
             .elsewhere = "The three systems that keep what was said last, which do it in one type now. In Wayland and on a Mac it was read and not seen. What is held, pushed and pinched is of its window already",
             .general = .{ .none = "what is said to the desktop has no place in a simulation, whose apps have one window for what is dragged. It is of the modules, with a server that is pretended" },
         },
+        .{
+            .issue = 488,
+            .what = "A box with an `aspect` out of the flow kept its width when the app said as `min_width` the number that `aspect` had written there, and what is inside did not count any more",
+            .class = .missing,
+            .checks = .{"test.layout.layout: a box with an aspect that says the least width that it had already is as narrow"},
+            .elsewhere = "What `may_widen` and `may_heighten` read, which is all that an unpacked style does not say: `cuts` and who wrote `min_width`. `mark_style` compares their answers now. `has_inside` is compared in `update_range`",
+            .general = .{ .check = "fault.box_that_counts_what_is_inside_looks_the_same" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

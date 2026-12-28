@@ -3421,4 +3421,13 @@
         .system = "whole_app.gallery",
         .failure = "error: ClickedAndNotSeen",
     },
+    .{
+        .name = "box_that_counts_what_is_inside_looks_the_same",
+        .layer = "layout",
+        .file = "engine.zig",
+        .find = "if (looks_same and before.grows_as(&tree.style[node])) return;",
+        .replace = "if (looks_same) return;",
+        .system = "layout",
+        .failure = "error: IncrementalDiffers",
+    },
 }

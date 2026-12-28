@@ -224,11 +224,9 @@ pub const Engine = struct {
     /// Asking for the old one avoids a copy of every style. Whoever replaces it has both.
     pub fn mark_style(engine: *Engine, tree: Tree, node: u32, before: *const PackedStyle) void {
         engine.mark(tree, node);
-        // A style that is not packed does not say it.
-        const cuts_as_before = before.cell.cuts == tree.style[node].cell.cuts;
         const old = before.unpack();
         const looks_same = style_rules.looks_same_outside(&old, &tree.style_of(node));
-        if (cuts_as_before and looks_same) return;
+        if (looks_same and before.grows_as(&tree.style[node])) return;
         engine.nodes[node].flags.outside_changed = true;
     }
 

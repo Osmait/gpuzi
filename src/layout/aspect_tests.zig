@@ -348,3 +348,31 @@ test "layout: a box with an aspect follows what is inside when it changes, and w
         try expect_equal(100, if (box == square) rect.width else rect.height);
     }
 }
+
+test "layout: a box with an aspect that says the least width that it had already is as narrow" {
+    // `aspect` had written this width from `min_height`, and then what is inside counts. Said by
+    // the app, it does not.
+    var sample: Sample(2) = .{};
+    const root = sample.add(none, .{});
+    const box = sample.add(root, .{
+        .position = .absolute,
+        .aspect = 1,
+        .inset = .{ .top = points(6), .bottom = points(9) },
+        .min_height = points(5),
+    });
+    var words: Words = .{ .text = box };
+    var tree = sample.tree();
+    tree.leaves = words.leaves();
+    var engine: Engine = try .init(allocator, 2);
+    defer engine.deinit(allocator);
+    for ([_]Length{ .auto, points(5), .auto, points(5) }) |least| {
+        const before = sample.style[box];
+        var style = before.unpack();
+        style.min_width = least;
+        sample.style[box] = .from(&style);
+        engine.mark_style(tree, box, &before);
+        engine.compute(tree, root, .{ .width = 6, .height = 1 });
+        const width: f32 = if (least == .auto) 20 else 5;
+        try expect_equal(width, engine.rects[box].width);
+    }
+}

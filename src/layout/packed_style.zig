@@ -183,6 +183,13 @@ pub const PackedStyle = struct {
         return units >> shift_of(1) & 0b11 == 0 and units >> shift_of(3) & 0b11 == 0;
     }
 
+    /// Whether what is inside counts for the same sides in both. A style that is not packed says
+    /// neither whether the box cuts, nor whether `aspect` wrote its `min_width`.
+    pub fn grows_as(kept: *const PackedStyle, other: *const PackedStyle) bool {
+        return kept.may_widen() == other.may_widen() and
+            kept.may_heighten() == other.may_heighten();
+    }
+
     /// Inline, so that whoever wants one field does not pay for the other 28. In a window that
     /// changes its size that was a third of the time.
     pub inline fn unpack(kept: *const PackedStyle) Style {
