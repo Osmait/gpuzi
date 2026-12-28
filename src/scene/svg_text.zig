@@ -8,7 +8,8 @@ const assert = stdx.assert;
 pub const Error = error{Damaged};
 
 pub const Tag = struct {
-    /// Without the prefix `svg:`. Another prefix stays, so its name is of no element of SVG.
+    /// Without the prefix that the file gives to SVG. Another one stays, and then it is the name of
+    /// no element of SVG.
     name: []const u8,
     /// Between the name and the end of the tag.
     attributes: []const u8,
@@ -80,6 +81,30 @@ pub const Tag = struct {
         return false;
     }
 
+    /// The prefix that the first tag of a file gives to the names of SVG. Null when it is the first
+    /// tag of something else. Its own name still has its prefix here.
+    pub fn prefix_of_file(root: Tag) ?[]const u8 {
+        if (std.mem.eql(u8, root.name, "svg")) return root.declared(null) orelse usual_prefix;
+        const colon = std.mem.indexOfScalar(u8, root.name, ':') orelse return null;
+        if (!std.mem.eql(u8, root.name[colon + 1 ..], "svg")) return null;
+        const prefix = root.name[0..colon];
+        // Many files use this one and do not say what it is.
+        return if (std.mem.eql(u8, prefix, usual_prefix)) prefix else root.declared(prefix);
+    }
+
+    /// The one that `xmlns` says here that is of SVG: this one, or the first one.
+    fn declared(tag: Tag, wanted: ?[]const u8) ?[]const u8 {
+        const start = "xmlns:";
+        var attributes: Attributes = .{ .bytes = tag.attributes };
+        while (attributes.next() catch unreachable) |attribute| {
+            if (!std.mem.startsWith(u8, attribute.name, start)) continue;
+            const prefix = attribute.name[start.len..];
+            if (wanted) |one| if (!std.mem.eql(u8, prefix, one)) continue;
+            if (std.mem.eql(u8, attribute.value, "http://www.w3.org/2000/svg")) return prefix;
+        }
+        return null;
+    }
+
     /// The name after `#`, in the attribute of today or in the older one, whose prefix is chosen
     /// by each file.
     pub fn target(tag: Tag) ?[]const u8 {
@@ -132,6 +157,8 @@ pub const Token = union(enum) {
 pub const Tags = struct {
     bytes: []const u8,
     at: u32 = 0,
+    /// Of the names of SVG, without its colon. Empty when no name has any.
+    prefix: []const u8 = usual_prefix,
 
     pub fn next(tags: *Tags) Error!?Token {
         while (std.mem.indexOfScalarPos(u8, tags.bytes, tags.at, '<')) |start| {
@@ -146,7 +173,7 @@ pub const Tags = struct {
                 try tags.pass_declaration(start + 2);
             } else if (std.mem.startsWith(u8, rest, "</")) {
                 try tags.pass(start + 2, ">");
-                return .{ .close = own_name(trim(tags.bytes[start + 2 .. tags.at - 1])) };
+                return .{ .close = tags.own_name(trim(tags.bytes[start + 2 .. tags.at - 1])) };
             } else {
                 return .{ .open = try tags.read_tag(@intCast(start + 1)) };
             }
@@ -229,7 +256,7 @@ pub const Tags = struct {
         var attribute_count: u32 = 0;
         while (try check.next()) |_| attribute_count += 1;
         const tag: Tag = .{
-            .name = own_name(name),
+            .name = tags.own_name(name),
             .attributes = attributes,
             .attribute_count = attribute_count,
             .is_empty = is_empty,
@@ -238,11 +265,15 @@ pub const Tags = struct {
         try tags.enter(tag);
         return tag;
     }
+
+    fn own_name(tags: *const Tags, name: []const u8) []const u8 {
+        const size = tags.prefix.len;
+        if (size == 0 or name.len <= size or name[size] != ':') return name;
+        return if (std.mem.startsWith(u8, name, tags.prefix)) name[size + 1 ..] else name;
+    }
 };
 
-fn own_name(name: []const u8) []const u8 {
-    return if (std.mem.startsWith(u8, name, "svg:")) name["svg:".len..] else name;
-}
+const usual_prefix = "svg";
 
 pub fn is_space(byte: u8) bool {
     return byte == ' ' or byte == '\t' or byte == '\n' or byte == '\r' or byte == '\x0c';

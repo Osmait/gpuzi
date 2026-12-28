@@ -278,3 +278,16 @@ test "svg: what is around a clip is looked for once, however many times it is us
     var words: Words = .{ .all = room };
     _ = try read(file.items, &words);
 }
+
+test "svg: a file may give another prefix to the names of SVG" {
+    const inside = "width='1' height='1'><ns0:path fill='red' d='M0 0h1v1H0z'/></ns0:svg>";
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const start = "<ns0:svg xmlns:ns0='http://www.w3.org/2000/svg' ";
+    try std.testing.expectEqual(red, try pixel_of(start ++ inside));
+    // The prefix is of something else, or of nothing.
+    for ([_][]const u8{
+        "<ns0:svg xmlns:ns0='http://example.com' " ++ inside,
+        "<ns0:svg xmlns:ns1='http://www.w3.org/2000/svg' " ++ inside,
+        "<ns0:svg " ++ inside,
+    }) |file| try std.testing.expectError(error.NotSvg, pixel_of(file));
+}

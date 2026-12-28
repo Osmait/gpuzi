@@ -254,15 +254,26 @@ const Reader = struct {
 
     fn first_tag(reader: *Reader) Error!Tag {
         // Whatever is wrong before the first tag, it is not a drawing.
-        const token = reader.tags.next() catch return error.NotSvg;
+        var tags: text.Tags = .{ .bytes = reader.tags.bytes, .prefix = "" };
+        const token = tags.next() catch return error.NotSvg;
         const found = token orelse return error.NotSvg;
-        if (found != .open or !std.mem.eql(u8, found.open.name, "svg")) return error.NotSvg;
-        return found.open;
+        if (found != .open) return error.NotSvg;
+        var root = found.open;
+        const prefix = root.prefix_of_file() orelse return error.NotSvg;
+        root.name = "svg";
+        reader.tags.prefix = prefix;
+        reader.walk.tags.prefix = prefix;
+        return root;
+    }
+
+    /// The tags of the file from there on.
+    fn tags_from(reader: *const Reader, at: u32) text.Tags {
+        return .{ .bytes = reader.tags.bytes, .at = at, .prefix = reader.tags.prefix };
     }
 
     /// A sheet may come after what it speaks of. This also finds every tag that is not right.
     fn collect_sheets(reader: *Reader) Error!void {
-        var tags: text.Tags = .{ .bytes = reader.tags.bytes };
+        var tags = reader.tags_from(0);
         while (true) {
             const start = tags.at;
             const token = try tags.next() orelse return;
@@ -490,7 +501,7 @@ const Reader = struct {
         if (outer.own.clip != null or outer.own.is_beyond()) return error.Unsupported;
         const placed = try place_of(clip, &outer, matrix);
         if (clip.is_empty) return;
-        var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = clip.end };
+        var tags = reader.tags_from(clip.end);
         while (try reader.next_token(&tags)) |token| {
             if (token == .close) return;
             reader.tag_count += 1;
@@ -529,7 +540,7 @@ const Reader = struct {
         try reader.search(@intCast(name.len));
         // The first one with this hash, which is nearly always the one.
         const first = reader.names.start_of(name) orelse return null;
-        var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = first };
+        var tags = reader.tags_from(first);
         while (true) {
             const token = try reader.next_token(&tags) orelse return null;
             if (token != .open) continue;
@@ -891,7 +902,7 @@ const Reader = struct {
         for (chain.tags[0..chain.count]) |gradient| {
             if (gradient.is_empty) continue;
             const outer: Style = try .of(gradient, &.{}, &reader.sheet, reader.view);
-            var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = gradient.end };
+            var tags = reader.tags_from(gradient.end);
             var offset: f32 = 0;
             while (try reader.next_token(&tags)) |token| {
                 if (token == .close) break;

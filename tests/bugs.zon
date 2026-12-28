@@ -1954,6 +1954,17 @@
             .elsewhere = "The fonts that an app brings, those of emoji, the list of families, and the finders of macOS and Windows, which were only read",
             .general = .{ .none = "the simulations have the fonts of the tests, and what a computer has is only known by Fontconfig, so the tests of the finder give it fonts of their own" },
         },
+        .{
+            .issue = 457,
+            .what = "An SVG whose names had another prefix than `svg:`, as Python writes them, was refused as if it were no image",
+            .class = .logic,
+            .checks = .{
+                "images.drawings",
+                "test.scene.svg: a file may give another prefix to the names of SVG",
+            },
+            .elsewhere = "Each place that reads the tags again: styles, gradients, clips, what `use` names and closing tags, with 12 drawings more",
+            .general = .{ .check = "images.drawings" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
