@@ -30,12 +30,15 @@ const Typed = @import("keys.zig").Typed;
 const Reveals = @import("frame.zig").Reveals;
 const RowPlace = @import("measured.zig").RowPlace;
 const RowMove = @import("frame.zig").RowMove;
+const RowTarget = @import("frame.zig").RowTarget;
 const Fingerprint = @import("texts.zig").Fingerprint;
 const Telling = @import("telling.zig").Telling;
 
-/// Up or down from a place in a text, by rows as they are seen.
+/// Up or down from a place in a text, by rows as they are seen, or to an end of the one it is in.
 pub const RowsAsked = struct {
-    rows: i32,
+    to: RowTarget = .rows,
+    /// Down when more than zero. Only for `.rows`.
+    rows: i32 = 0,
     extends: bool,
     from: u32,
     bytes: []const u8,
@@ -1359,6 +1362,7 @@ pub const Store = struct {
         assert(move.from <= move.bytes.len);
         store.row_move = .{
             .id = .{ .view = entity.handle, .key = key },
+            .to = move.to,
             .rows = move.rows,
             .extends = move.extends,
             .from = move.from,

@@ -19,6 +19,7 @@ pub const TextAction = enum {
     right,
     word_left,
     word_right,
+    /// The ends of the row that the caret is in, as it is seen. In an area a long line has several.
     start,
     end,
     select_left,
@@ -32,9 +33,15 @@ pub const TextAction = enum {
     delete_right,
     delete_word_left,
     delete_word_right,
-    /// Up to the start and the end of the line, as `start` and `end`.
+    /// Up to the start of the row that is seen, as `start`.
     delete_start,
+    /// Up to the end of the line, as `line_end`.
     delete_end,
+    /// The ends of the whole line, up to its breaks, however many rows it takes.
+    line_start,
+    line_end,
+    select_line_start,
+    select_line_end,
     copy,
     cut,
     paste,
@@ -57,7 +64,7 @@ pub const AreaAction = enum {
     down,
     select_up,
     select_down,
-    /// The start and the end of all of it, where `start` and `end` are of a line.
+    /// The start and the end of all of it, where `start` and `end` are of a row.
     text_start,
     text_end,
     select_text_start,
@@ -168,8 +175,9 @@ fn Writable(comptime has_lines: bool) type {
             /// Where `Options.parts_of` writes.
             parts: []core.Text.Part,
             /// Whether the caret is where the last move by rows left it, so that the next one goes
-            /// on in the same column.
-            column: enum { none, asked, kept } = .none,
+            /// on in the same column. With `erases` what is up to the place that the rows say goes
+            /// away.
+            column: enum { none, asked, kept, erases } = .none,
         };
 
         /// The key of the element that is written, for `ask_focus`.
@@ -425,20 +433,30 @@ fn Writable(comptime has_lines: bool) type {
                 .right => editor.move(.right, false),
                 .word_left => editor.move(.word_left, false),
                 .word_right => editor.move(.word_right, false),
-                .start => editor.move(if (has_lines) .line_start else .start, false),
-                .end => editor.move(if (has_lines) .line_end else .end, false),
+                .start => return field.go_to_edge(context, .start, false),
+                .end => return field.go_to_edge(context, .end, false),
+                .line_start => editor.move(.line_start, false),
+                .line_end => editor.move(.line_end, false),
                 .select_left => editor.move(.left, true),
                 .select_right => editor.move(.right, true),
                 .select_word_left => editor.move(.word_left, true),
                 .select_word_right => editor.move(.word_right, true),
-                .select_start => editor.move(if (has_lines) .line_start else .start, true),
-                .select_end => editor.move(if (has_lines) .line_end else .end, true),
+                .select_start => return field.go_to_edge(context, .start, true),
+                .select_end => return field.go_to_edge(context, .end, true),
+                .select_line_start => editor.move(.line_start, true),
+                .select_line_end => editor.move(.line_end, true),
                 .select_all => editor.select_all(),
                 .delete_left => return field.delete(context, .left),
                 .delete_right => return field.delete(context, .right),
                 .delete_word_left => return field.delete(context, .word_left),
                 .delete_word_right => return field.delete(context, .word_right),
-                .delete_start => return field.delete(context, .line_start),
+                .delete_start => {
+                    const is_row = has_lines and editor.selection() == null;
+                    if (!is_row) return field.delete(context, .line_start);
+                    field.go_to_edge(context, .start, true);
+                    field.data.column = .erases;
+                    return;
+                },
                 .delete_end => return field.delete(context, .line_end),
                 .copy => return context.copy(editor.selected()),
                 .cut => {
@@ -486,6 +504,22 @@ fn Writable(comptime has_lines: bool) type {
             context.notify();
         }
 
+        /// A field has one row, and the ends of those of an area are known to the frame.
+        fn go_to_edge(field: *Self, context: *Context, to: core.RowTarget, extends: bool) void {
+            const editor = &field.data.editor;
+            if (has_lines) {
+                editor.history.close();
+                return context.move_rows(key, .{
+                    .to = to,
+                    .extends = extends,
+                    .from = editor.cursor,
+                    .bytes = editor.bytes(),
+                });
+            }
+            editor.move(if (to == .start) .start else .end, extends);
+            context.notify();
+        }
+
         /// Where the rows are is known to the frame, which answers through `point`.
         fn move_rows(field: *Self, context: *Context, action: AreaAction, rows: i32) void {
             const editor = &field.data.editor;
@@ -520,8 +554,14 @@ fn Writable(comptime has_lines: bool) type {
         pub fn point(field: *Self, context: *Context, pointed: core.Pointed) void {
             const editor = &field.data.editor;
             // The rows answer as a press does, and any other is of the pointer.
-            const is_of_rows = field.data.column == .asked and pointed.what == .press;
-            field.data.column = if (is_of_rows) .kept else .none;
+            const asked = field.data.column;
+            const is_press = pointed.what == .press;
+            field.data.column = if (asked == .asked and is_press) .kept else .none;
+            if (asked == .erases and is_press and pointed.extends) {
+                editor.press(pointed.offset, true);
+                // At the start already there is nothing to take away.
+                return if (editor.selection() != null) field.delete(context, .left);
+            }
             switch (pointed.what) {
                 .press => editor.press(pointed.offset, pointed.extends),
                 .drag => editor.drag(pointed.offset),

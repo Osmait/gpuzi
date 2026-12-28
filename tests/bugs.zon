@@ -2271,6 +2271,20 @@
             .elsewhere = "Where an input method opens its list, which asks the same function; the moves by rows, which keep the real place; one line, which moves sideways; and rows from right to left or at the end of their box",
             .general = .{ .none = "the random keys of the text area compare the text and the place of the caret in it, and not where it is painted" },
         },
+        .{
+            .issue = 479,
+            .what = "In a TextArea, Home and End went to the ends of the whole line, which may be several rows away from the caret when the line wraps",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.area: home and end go to the ends of the row that is seen",
+                "test.runtime.area: up goes on in the column where home and end left the caret",
+                "test.runtime.text keys: on a Mac command goes by the rows that are seen, and control by lines",
+                "test.core.texts: the end of a row is where the caret is still in it",
+                "text_area.random",
+            },
+            .elsewhere = "The same with Shift, what a Mac does with command and with control, and the keys that take away up to the start of the line, which are of the row on a Mac. A field has one row, and `ctrl+k` goes to the end of the line there",
+            .general = .{ .check = "text_area.random" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

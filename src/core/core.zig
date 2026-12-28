@@ -105,6 +105,7 @@ pub const Struck = @import("keys.zig").Struck;
 pub const Wheeled = @import("keys.zig").Wheeled;
 pub const Moved = @import("keys.zig").Moved;
 pub const RowMove = @import("frame.zig").RowMove;
+pub const RowTarget = @import("frame.zig").RowTarget;
 pub const RowsAsked = @import("entity.zig").RowsAsked;
 pub const WindowAsked = @import("entity.zig").WindowAsked;
 pub const DesktopAccess = @import("entity.zig").DesktopAccess;

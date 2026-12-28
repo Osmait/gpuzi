@@ -121,6 +121,7 @@ pub const Scroll = core.Scroll;
 pub const ScrollAxes = core.ScrollAxes;
 /// Up or down by rows of a text: `Context.move_rows`.
 pub const RowsAsked = core.RowsAsked;
+pub const RowTarget = core.RowTarget;
 
 // How it looks.
 

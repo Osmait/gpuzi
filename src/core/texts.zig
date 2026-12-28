@@ -639,6 +639,26 @@ pub const Texts = struct {
         return found;
     }
 
+    /// Where a caret goes at the end of the row that a letter is in. When another one follows, that
+    /// is before the break or the last space, as for a press beside the row: after it the caret is
+    /// at the start of the next one.
+    pub fn row_end(texts: *Texts, slot: u32, box: scene.Rect, offset: u32) u32 {
+        const entry = &texts.entries[slot];
+        const size = entry.fingerprint.size;
+        var rows = texts.rows_of(slot, box);
+        rows.pass_before(offset);
+        while (rows.next()) |row| {
+            texts.rows_walked += 1;
+            const end = rows.lines.offset;
+            const is_followed = end < size or text.ends_with_break(row.line);
+            if (!is_followed) return end;
+            if (offset >= end) continue;
+            const letters = texts.letters_in(&row, entry.style.size);
+            return if (letters.len == 0) row.line.offset else before_end(letters, end);
+        }
+        return size;
+    }
+
     /// The rows from the first one, for who wants several of them: `row_at` goes through those
     /// before it each time. As there, below a break at the very end is a row with nothing yet.
     pub const RowRanges = struct {

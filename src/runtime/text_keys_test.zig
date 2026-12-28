@@ -89,6 +89,35 @@ test "text keys: on a Mac an area has lines, and command goes to the edges of al
     try expect_equal(1, case.ui.store.read(case.page).?.state.submitted);
 }
 
+test "text keys: on a Mac command goes by the rows that are seen, and control by lines" {
+    var case: AreaCase = try .init();
+    defer case.deinit();
+    case.ui.store.shortcuts = all;
+    // Rows of ten letters: "aaaa bbbb ", "cccc dddd ", "eeee".
+    try case.type_text("aaaa bbbb cccc dddd eeee");
+    try case.run(&.{ key("up"), key("super+shift+left") });
+    try expect_text("cccc", case.editor().selected());
+    try case.run(&.{ key("super+right"), key("super+shift+left") });
+    try expect_text("cccc dddd", case.editor().selected());
+    try case.run(&.{ key("ctrl+a"), key("ctrl+shift+e") });
+    try expect_text("aaaa bbbb cccc dddd eeee", case.editor().selected());
+    try case.run(&.{ key("up"), key("ctrl+e"), key("ctrl+shift+a") });
+    try expect_text("aaaa bbbb cccc dddd eeee", case.editor().selected());
+    // Only what is before it in its row goes away.
+    try case.run(&.{ key("ctrl+e"), key("up"), key("super+backspace") });
+    try expect_text("aaaa bbbb  dddd eeee", case.ui.store.read(case.area).?.text());
+    try case.run(&.{key("super+z")});
+    try expect_text("aaaa bbbb cccc dddd eeee", case.ui.store.read(case.area).?.text());
+    // At its start nothing does, and what is selected goes away as it is.
+    try case.run(&.{ key("super+up"), key("super+backspace") });
+    try expect_text("aaaa bbbb cccc dddd eeee", case.ui.store.read(case.area).?.text());
+    try case.run(&.{ key("shift+right"), key("super+backspace") });
+    try expect_text("aaa bbbb cccc dddd eeee", case.ui.store.read(case.area).?.text());
+    // And up to the end of the line, all of the rows.
+    try case.run(&.{ key("super+right"), key("ctrl+k") });
+    try expect_text("aaa bbbb", case.ui.store.read(case.area).?.text());
+}
+
 test "text keys: each system has its own table, without asking the app" {
     const is_mac = comptime builtin.os.tag.isDarwin();
     var case: Case = try .init(64);

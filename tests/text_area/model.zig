@@ -174,14 +174,17 @@ pub const Model = struct {
         if (!forward and at > 0) model.replace(at - 1, at, "");
     }
 
-    fn line_start(model: *const Model) u32 {
-        const before = model.bytes[0..model.cursor];
-        return if (std.mem.lastIndexOfScalar(u8, before, '\n')) |at| @intCast(at + 1) else 0;
+    /// The ends of the row that the cursor is in. The end of one that another one follows is before
+    /// its last letter, which is a space or a break unless a word was broken.
+    fn row_start(model: *const Model) u32 {
+        const all = model.rows();
+        return all.items[row_of(&all, model.cursor)].start;
     }
 
-    fn line_end(model: *const Model) u32 {
-        const at = std.mem.indexOfScalarPos(u8, model.text(), model.cursor, '\n');
-        return if (at) |found| @intCast(found) else model.size;
+    fn row_end(model: *const Model) u32 {
+        const all = model.rows();
+        const row = all.items[row_of(&all, model.cursor)];
+        return row.end - @intFromBool(row.has_break or row.end < model.size);
     }
 
     fn side(model: *Model, forward: bool, extends: bool) void {
@@ -208,10 +211,10 @@ pub const Model = struct {
             .right => model.side(true, false),
             .select_left => model.side(false, true),
             .select_right => model.side(true, true),
-            .home => model.put(model.line_start(), false),
-            .end => model.put(model.line_end(), false),
-            .select_home => model.put(model.line_start(), true),
-            .select_end => model.put(model.line_end(), true),
+            .home => model.put(model.row_start(), false),
+            .end => model.put(model.row_end(), false),
+            .select_home => model.put(model.row_start(), true),
+            .select_end => model.put(model.row_end(), true),
             .up => model.move_rows(-1, false),
             .down => model.move_rows(1, false),
             .select_up => model.move_rows(-1, true),

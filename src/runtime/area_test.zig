@@ -143,6 +143,13 @@ pub const Case = struct {
         try lease.value.surround(&lease.context, mark);
     }
 
+    fn press(case: *Case, offset: u32) void {
+        var lease = case.ui.store.lease(case.area).?;
+        defer lease.release();
+        const area = lease.value;
+        area.point(&lease.context, .{ .offset = offset, .what = .press, .extends = false });
+    }
+
     pub fn editor(case: *const Case) *const elements.Editor {
         return &case.ui.store.read(case.area).?.data.editor;
     }
@@ -676,4 +683,57 @@ test "area: the caret is seen after spaces at the end of a full row" {
     // The next letter goes to the next row, and the caret after it.
     try case.type_text("c");
     try expect_equal([2]f32{ 5, 10 }, try case.caret());
+}
+
+test "area: home and end go to the ends of the row that is seen" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const Step = struct { from: u32, home: u32, end: u32 };
+    // Rows of ten letters: "aaaa bbbb ", "cccc dddd", a broken word and what is after a break.
+    const written = "aaaa bbbb cccc dddd\neeeeeeeeeeee\n";
+    try case.type_text(written);
+    for ([_]Step{
+        .{ .from = 0, .home = 0, .end = 9 },
+        .{ .from = 9, .home = 0, .end = 9 },
+        // Where the first row ends the second one starts, and the caret is in that one.
+        .{ .from = 10, .home = 10, .end = 19 },
+        .{ .from = 19, .home = 10, .end = 19 },
+        // A row that is full of one word ends before its last letter.
+        .{ .from = 20, .home = 20, .end = 29 },
+        .{ .from = 30, .home = 30, .end = 32 },
+        .{ .from = 33, .home = 33, .end = 33 },
+    }) |step| {
+        errdefer std.debug.print("from {d}\n", .{step.from});
+        const keys = [_][2]platform.Input{
+            .{ key("home"), key("shift+home") }, .{ key("end"), key("shift+end") },
+        };
+        for (keys, [_]u32{ step.home, step.end }) |each, wanted| {
+            case.press(step.from);
+            // Twice is the same as once.
+            for (0..2) |_| {
+                try case.run(&.{each[0]});
+                try expect_equal(wanted, case.editor().cursor);
+                try expect_equal(wanted, case.editor().anchor);
+            }
+            case.press(step.from);
+            try case.run(&.{each[1]});
+            try expect_equal(wanted, case.editor().cursor);
+            try expect_equal(step.from, case.editor().anchor);
+        }
+    }
+}
+
+test "area: up goes on in the column where home and end left the caret" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("aaaa bbbb cccc dddd");
+    try case.run(&.{ key("left"), key("up"), key("down"), key("home"), key("up"), key("end") });
+    try expect_equal(9, case.editor().cursor);
+    try case.run(&.{ key("down"), key("home"), key("up") });
+    try expect_equal(0, case.editor().cursor);
+    // Before what was written is laid out.
+    const letters = platform.KeyText.of("eee").?;
+    const written: platform.Input = .{ .key_pressed = .{ .key = .any, .text = letters } };
+    try case.run(&.{ text_end, written, key("home") });
+    try expect_equal(15, case.editor().cursor);
 }

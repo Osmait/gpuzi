@@ -8,6 +8,7 @@ const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
+const RowTarget = @import("frame.zig").RowTarget;
 const Limits = @import("limits.zig").Limits;
 const PlainText = @import("plain_text.zig").PlainText;
 const Pointed = @import("keys.zig").Pointed;
@@ -683,6 +684,48 @@ test "texts: up and down go by the rows that are seen, also inside a line that w
     try expect_equal(2, window.frame.point(id, 19, 5, .caret).?.offset);
     try expect_equal(5, window.frame.point(id, 19, 15, .caret).?.offset);
     try expect_equal(8, window.frame.point(id, 19, 25, .caret).?.offset);
+}
+
+test "texts: the end of a row is where the caret is still in it" {
+    // Rows of four letters: "ab ", "cd ", a word that goes out, an empty one, one with a break and
+    // what is after it.
+    const bytes = "ab cd efghi\n\n01\n";
+    const Step = struct { from: u32, start: u32, end: u32 };
+    // Which side a row is read from does not change which bytes are in it.
+    for ([_]bool{ false, true }) |is_back| {
+        var window: Window = .{ .plain = .{ .is_right_to_left = is_back } };
+        try window.init(20);
+        defer window.deinit();
+        var words = written(bytes);
+        words.key = 1;
+        words.keys = &.{ .on_point = .{ .function = @fromBackingInt(1), .entity = Window.view } };
+        try expect_equal(null, window.build(&.{words}));
+        for ([_]Step{
+            .{ .from = 0, .start = 0, .end = 2 },
+            .{ .from = 2, .start = 0, .end = 2 },
+            // After the space the caret is at the start of the next row.
+            .{ .from = 3, .start = 3, .end = 5 },
+            .{ .from = 7, .start = 6, .end = 11 },
+            .{ .from = 11, .start = 6, .end = 11 },
+            .{ .from = 12, .start = 12, .end = 12 },
+            .{ .from = 13, .start = 13, .end = 15 },
+            .{ .from = 16, .start = 16, .end = 16 },
+        }) |step| for ([_]RowTarget{ .start, .end }, [_]u32{ step.start, step.end }) |to, at| {
+            errdefer std.debug.print("{t} from {d}\n", .{ to, step.from });
+            const handler = try window.frame.move_rows(.{
+                .id = .{ .view = Window.view, .key = 1 },
+                .to = to,
+                .extends = true,
+                .from = step.from,
+                .text_hash = Fingerprint.hash_of(bytes),
+                .text_size = bytes.len,
+            }) orelse return error.NotMoved;
+            const pointed: Pointed = @bitCast(handler.argument);
+            try expect_equal(.press, pointed.what);
+            try expect_equal(true, pointed.extends);
+            try expect_equal(at, pointed.offset);
+        };
+    }
 }
 
 test "texts: below a line break at the end is the end, where a new line starts" {

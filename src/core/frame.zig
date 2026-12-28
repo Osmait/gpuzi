@@ -292,11 +292,21 @@ pub const Reveals = struct {
 /// Two lists side by side are usual, and more are rare.
 pub const reveals_max = 8;
 
-/// The caret of a text goes up or down by rows as they are seen, also where a line wraps.
+pub const RowTarget = enum {
+    /// To another row, at the same column.
+    rows,
+    /// To the start or to the end of the row that it is in.
+    start,
+    end,
+};
+
+/// The caret of a text goes up or down by rows as they are seen, also where a line wraps, or to an
+/// end of its own.
 pub const RowMove = struct {
     id: ElementId,
+    to: RowTarget = .rows,
     /// Down when more than zero.
-    rows: i32,
+    rows: i32 = 0,
     /// What is selected grows up to there.
     extends: bool,
     /// The caret of the app, which the frame may not have seen yet.
@@ -1501,7 +1511,8 @@ pub const Frame = struct {
 
     // The mouse inside of a text.
 
-    /// The handler that puts the caret one or more rows above or below, at the same column.
+    /// The handler that puts the caret one or more rows above or below, at the same column, or at
+    /// an end of its row.
     /// Null when the element is not there. Where the rows are is known only for the text that was
     /// laid out last: for another one it refuses, and a frame has to be built.
     pub fn move_rows(frame: *Frame, wish: RowMove) error{NotLaidOut}!?Handler {
@@ -1517,6 +1528,15 @@ pub const Frame = struct {
         if (!is_same) return error.NotLaidOut;
         assert(wish.from <= wish.text_size);
         const box = frame.text_box_of(node, slot);
+        if (wish.to != .rows) {
+            const is_end = wish.to == .end;
+            const edge = if (is_end)
+                texts.row_end(slot, box, wish.from)
+            else
+                texts.row_at(slot, box, wish.from).start;
+            const at: Pointed = .{ .offset = edge, .what = .press, .extends = wish.extends };
+            return at.told_to(handler);
+        }
         const caret = texts.caret_among_letters(slot, box, wish.from);
         var x = caret.x;
         if (frame.row_goal) |goal| {
