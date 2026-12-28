@@ -82,6 +82,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A window that `Ui.Options.windows` does not count, a notice with too many buttons, and too many channels, global shortcuts or pixels of the tray end the app with the name of the limit and what it takes.
 - An absolute element that moves, and a child of a column that is as wide as its text and gets wider, do not lay out all of their siblings again.
 - A question about a secret while the app waits for the answer of another one hears `failed`. It heard nothing.
+- A call to open links that is not whole opens none of them. They were opened with the next good one.
 
 ## 0.9.0, 2026-12-27
 

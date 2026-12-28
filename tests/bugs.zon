@@ -2495,6 +2495,16 @@
             .elsewhere = "Nothing more: `choose_files` says itself that nothing happens then, and a question outside of a turn is another case",
             .general = .{ .none = "the simulator asks the desktop for nothing" },
         },
+        .{
+            .issue = 507,
+            .what = "A link of a call of the desktop that was cut short stayed among the good ones, and was opened later with the next news",
+            .class = .logic,
+            .checks = .{
+                "test.platform.instance: a call that ends in the middle opens nothing, now or later",
+            },
+            .elsewhere = "Nothing more: the links of the first process come from its own arguments",
+            .general = .{ .none = "the simulator of the bus reads values, and does not know what an app keeps of them" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

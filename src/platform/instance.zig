@@ -228,13 +228,15 @@ pub const Instance = struct {
         const own = path_of(instance.name[0..instance.name_size], &room);
         if (!std.mem.eql(u8, head.path, own) or message.is_cut) return null;
         var body = message.body;
-        const before = if (instance.told == instance.size) 0 else instance.size;
-        if (std.mem.eql(u8, head.member, "Open")) {
-            if (before == 0) {
-                instance.size = 0;
-                instance.told = 0;
-            }
-            errdefer instance.size = before;
+        const opens = std.mem.eql(u8, head.member, "Open");
+        if (opens and instance.told == instance.size) {
+            instance.size = 0;
+            instance.told = 0;
+        }
+        const before = instance.size;
+        // Also when only what comes after the links is wrong.
+        errdefer instance.size = before;
+        if (opens) {
             var links = try body.open(.array);
             while (links.has_more()) {
                 const link = try links.string();
@@ -328,6 +330,7 @@ fn path_of(name: []const u8, room: *[name_size_max + 1]u8) []const u8 {
     return room[0 .. name.len + 1];
 }
 
+const TwoEnds = @import("bus/two_ends.zig").TwoEnds;
 const expect_equal = std.testing.expectEqual;
 const expect_equal_strings = std.testing.expectEqualStrings;
 
@@ -393,4 +396,47 @@ test "instance: what comes while the app hears something is told later" {
     try expect_equal_strings("a:2\x00", instance.news().?);
     instance.hears(instance.news().?);
     try expect_equal(null, instance.news());
+}
+
+test "instance: a call that ends in the middle opens nothing, now or later" {
+    // With nothing before, with a link that the app has not heard, and with one that it has.
+    for ([_]enum { none, waits, heard }{ .none, .waits, .heard }) |before| {
+        errdefer std.debug.print("before it: {t}\n", .{before});
+        var ends: TwoEnds = try .init();
+        defer ends.deinit();
+        var instance: Instance = try .init(std.testing.allocator, true);
+        defer instance.deinit(std.testing.allocator);
+        const name = "org.example.Notes";
+        @memcpy(instance.name[0..name.len], name);
+        instance.name_size = name.len;
+        instance.state = .first;
+        if (before != .none) {
+            try std.testing.expect(instance.keep("a:1"));
+            instance.is_news = true;
+        }
+        if (before == .heard) instance.hears(instance.news().?);
+        for ([_][]const u8{ "as", "" }, [_][]const u8{ "Open", "Activate" }) |signature, member| {
+            var draft = ends.start(.{
+                .kind = .call,
+                .path = "/org/example/Notes",
+                .interface = application,
+                .member = member,
+                .sender = ":1.7",
+                .signature = signature,
+            });
+            if (signature.len > 0) {
+                const links = draft.values.open_array("s");
+                draft.values.string("a:2");
+                draft.values.close_array(links);
+            }
+            _ = try draft.send();
+            const message = try ends.said();
+            // What the desktop says with it is missing.
+            const called = instance.hear_call(&ends.near, &message) catch null;
+            try expect_equal(null, called);
+            try std.testing.expect(instance.told <= instance.size);
+        }
+        instance.is_news = true;
+        try expect_equal_strings(if (before == .waits) "a:1\x00" else "", instance.news().?);
+    }
 }
