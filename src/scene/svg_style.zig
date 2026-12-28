@@ -256,7 +256,7 @@ pub const Style = struct {
             if (property == .transform and word != .inherit) style.own.moves = .none;
             return true;
         }
-        const is_none = std.mem.eql(u8, value, "none");
+        const is_none = is_word(value, "none");
         switch (property) {
             .fill => return set_paint(&style.fill, value),
             .stroke => return set_paint(&style.stroke, value),
@@ -285,7 +285,7 @@ pub const Style = struct {
             .@"stroke-dashoffset" => {
                 style.dash_offset = text.length_of(value, view.diagonal()) orelse return false;
             },
-            .visibility => style.is_visible = std.mem.eql(u8, value, "visible"),
+            .visibility => style.is_visible = is_word(value, "visible"),
             .display => style.own.is_shown = !is_none,
             .@"paint-order" => style.stroke_is_first = is_before(value, "stroke", "fill"),
             .@"clip-path" => style.set_clip(value, is_none),
@@ -296,7 +296,7 @@ pub const Style = struct {
             .filter => style.own.beyond.filter = !is_none,
             .mask => style.own.beyond.mask = !is_none,
             .@"vector-effect" => style.own.beyond.vector_effect = !is_none,
-            .@"mix-blend-mode" => style.own.beyond.blend = !std.mem.eql(u8, value, "normal"),
+            .@"mix-blend-mode" => style.own.beyond.blend = !is_word(value, "normal"),
             .transform => style.own.moves = if (is_none) .none else .as_style,
         }
         return true;
@@ -358,19 +358,29 @@ fn set_part(part: *f32, value: []const u8) bool {
 }
 
 fn set_word(comptime Word: type, word: *Word, value: []const u8) bool {
-    word.* = std.meta.stringToEnum(Word, value) orelse return false;
-    return true;
+    for (std.enums.values(Word)) |known| {
+        if (!is_word(value, @tagName(known))) continue;
+        word.* = known;
+        return true;
+    }
+    return false;
+}
+
+/// The words of a style are the same with small and capital letters, also in an attribute. What
+/// the file names by itself is not.
+fn is_word(value: []const u8, word: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(value, word);
 }
 
 fn is_before(value: []const u8, first: []const u8, second: []const u8) bool {
-    const a = std.mem.indexOf(u8, value, first) orelse return false;
-    const b = std.mem.indexOf(u8, value, second) orelse return true;
+    const a = std.ascii.findIgnoreCase(value, first) orelse return false;
+    const b = std.ascii.findIgnoreCase(value, second) orelse return true;
     return a < b;
 }
 
 /// The name in `url(#name)`, and what comes after.
 fn parse_url(value: []const u8) ?struct { name: []const u8, rest: []const u8 } {
-    if (!std.mem.startsWith(u8, value, "url(")) return null;
+    if (!std.ascii.startsWithIgnoreCase(value, "url(")) return null;
     const end = std.mem.indexOfScalar(u8, value, ')') orelse return null;
     const quoted = text.trim(value["url(".len..end]);
     var inside = std.mem.trim(u8, quoted, "\"'");
@@ -382,10 +392,10 @@ fn parse_url(value: []const u8) ?struct { name: []const u8, rest: []const u8 } {
 }
 
 fn parse_paint(value: []const u8) ?Paint {
-    if (std.mem.eql(u8, value, "none")) return .none;
-    if (std.ascii.eqlIgnoreCase(value, "currentcolor")) return .current;
+    if (is_word(value, "none")) return .none;
+    if (is_word(value, "currentcolor")) return .current;
     if (parse_url(value)) |found| {
-        const is_current = std.ascii.eqlIgnoreCase(found.rest, "currentcolor");
+        const is_current = is_word(found.rest, "currentcolor");
         const color = parse_color(found.rest);
         return .{ .server = .{
             .name = found.name,
@@ -1353,5 +1363,46 @@ test "svg_style: an arrow at one end stays when the other end has none" {
     }) |case| {
         const style = try test_style("", case[1]);
         try std.testing.expectEqual(case[0], style.has_markers());
+    }
+}
+
+test "svg_style: a word is the same with small and capital letters" {
+    var prng: stdx.Prng = .init(1);
+    for ([_][]const u8{
+        "fill:none",                        "fill:url(#A) red",
+        "fill:currentcolor",                "fill-rule:evenodd",
+        "clip-rule:evenodd",                "clip-path:url(#A)",
+        "clip-path:url(#A);clip-path:none", "clip-path:circle(1)",
+        "stroke:none",                      "stroke-linecap:round",
+        "stroke-linecap:square",            "stroke-linejoin:bevel",
+        "stroke-linejoin:round",            "stroke-width:2pt",
+        "stroke-dasharray:none",            "visibility:hidden",
+        "visibility:visible",               "display:none",
+        "paint-order:stroke",               "paint-order:fill stroke",
+        "stop-color:red!important",         "opacity:.5;opacity:unset",
+        "filter:url(#A)",                   "filter:none",
+        "mask:url(#A)",                     "mask:none",
+        "vector-effect:none",               "mix-blend-mode:normal",
+        "mix-blend-mode:screen",            "transform:none",
+        "marker:url(#A)",                   "marker-end:url(#A)",
+        "marker-mid:none",                  "fill-rule:evenodd;fill-rule:nonzero",
+    }) |said| {
+        var room: [128]u8 = undefined;
+        const small = try std.fmt.bufPrint(&room, "<g visibility='hidden' style='{s}'/>", .{said});
+        const wanted = try test_style("", small);
+        for (0..8) |_| {
+            var mixed_room: [128]u8 = undefined;
+            const mixed = mixed_room[0..small.len];
+            var is_word_now = false;
+            for (mixed, small) |*to, letter| {
+                // What comes after a colon, and not the name before it.
+                if (letter == ':') is_word_now = true;
+                if (letter == ';' or letter == '\'') is_word_now = false;
+                const is_large = is_word_now and prng.chance(50);
+                to.* = if (is_large) std.ascii.toUpper(letter) else letter;
+            }
+            errdefer std.debug.print("{s}\n", .{mixed});
+            try std.testing.expectEqualDeep(wanted, try test_style("", mixed));
+        }
     }
 }

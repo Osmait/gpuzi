@@ -1913,6 +1913,17 @@
                 .check = "test.platform.x11: this program has what was copied when the server says so, whoever copies meanwhile",
             },
         },
+        .{
+            .issue = 456,
+            .what = "An SVG with a word of a style in capital letters, such as fill=\"None\", was painted black",
+            .class = .logic,
+            .checks = .{
+                "images.drawings",
+                "test.scene.svg_style: a word is the same with small and capital letters",
+            },
+            .elsewhere = "Every word that is read, and the names of properties, transforms, tags, attributes and classes, where the letters count for at least two of the three judges, with 36 drawings more",
+            .general = .{ .check = "images.drawings" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
