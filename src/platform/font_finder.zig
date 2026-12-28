@@ -25,22 +25,59 @@ const languages_max = 64;
 pub fn list_families(arena: std.mem.Allocator) Names.Error![]const [:0]const u8 {
     const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
     defer c.FcConfigDestroy(config);
+    return families_in(arena, config);
+}
+
+fn families_in(arena: std.mem.Allocator, config: *c.FcConfig) Names.Error![]const [:0]const u8 {
     const pattern = c.FcPatternCreate() orelse return error.OutOfMemory;
     defer c.FcPatternDestroy(pattern);
     const wanted = c.FcObjectSetCreate() orelse return error.OutOfMemory;
     defer c.FcObjectSetDestroy(wanted);
-    if (c.FcObjectSetAdd(wanted, c.FC_FAMILY) == 0) return error.OutOfMemory;
+    for ([_][:0]const u8{ c.FC_FAMILY, c.FC_SCALABLE, c.FC_COLOR }) |object| {
+        if (c.FcObjectSetAdd(wanted, object.ptr) == 0) return error.OutOfMemory;
+    }
     const set = c.FcFontList(config, pattern, wanted);
     if (set == null) return error.OutOfMemory;
     defer c.FcFontSetDestroy(set);
     var names: Names = .{};
     for (0..@intCast(set.*.nfont)) |index| {
+        if (!is_painted(set.*.fonts[index])) continue;
         // The first one is the usual name, and the others are the same one in other languages.
         var name: [*c]c.FcChar8 = null;
         const found = c.FcPatternGetString(set.*.fonts[index], c.FC_FAMILY, 0, &name);
         if (found == c.FcResultMatch) try names.add(arena, std.mem.span(name));
     }
     return names.sorted();
+}
+
+/// Letters come from outlines and emoji from pictures in color. A font that only has pictures in
+/// black and white, as the ones of a terminal without windows, is of no use here.
+fn is_painted(font: ?*c.FcPattern) bool {
+    for ([_][:0]const u8{ c.FC_SCALABLE, c.FC_COLOR }) |object| {
+        var is_so: c.FcBool = c.FcFalse;
+        const found = c.FcPatternGetBool(font, object.ptr, 0, &is_so);
+        if (found == c.FcResultMatch and is_so != c.FcFalse) return true;
+    }
+    return false;
+}
+
+/// The fonts that a list may have. They are chosen before they are sorted, because a sorted list
+/// leaves out those that add no character to the ones before.
+fn painted_fonts(config: *c.FcConfig) error{OutOfMemory}!*c.FcFontSet {
+    const result = c.FcFontSetCreate() orelse return error.OutOfMemory;
+    errdefer c.FcFontSetDestroy(result);
+    for ([_]c.FcSetName{ c.FcSetSystem, c.FcSetApplication }) |name| {
+        const set = c.FcConfigGetFonts(config, name) orelse continue;
+        for (0..@intCast(set.*.nfont)) |index| {
+            const font = set.*.fonts[index] orelse continue;
+            if (!is_painted(font)) continue;
+            c.FcPatternReference(font);
+            if (c.FcFontSetAdd(result, font) != 0) continue;
+            c.FcPatternDestroy(font);
+            return error.OutOfMemory;
+        }
+    }
+    return result;
 }
 
 test "font finder: it lists the families, and each one gives fonts" {
@@ -134,8 +171,10 @@ pub const FontFinder = struct {
         const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
         finder.config = config;
         const set_defaults = find_set_defaults("FcConfigSetDefaultSubstitute");
+        const painted = try painted_fonts(config);
+        defer c.FcFontSetDestroy(painted);
         for (families, finder.lists, 0..) |family, *list, index| {
-            list.* = .{ .set = try sort(config, family, set_defaults) };
+            list.* = .{ .set = try sort(config, painted, family, set_defaults) };
             finder.lists_ready += 1;
             if (list.used_instead_of(family)) |name| files.tell_replaced(families, index, name);
         }
@@ -152,6 +191,7 @@ pub const FontFinder = struct {
 
     fn sort(
         config: *c.FcConfig,
+        painted: *c.FcFontSet,
         family: Family,
         set_defaults: ?*const SetDefaults,
     ) lists.Error!*c.FcFontSet {
@@ -174,7 +214,8 @@ pub const FontFinder = struct {
         if (set_defaults) |set| set(config, pattern) else c.FcDefaultSubstitute(pattern);
         var result: c.FcResult = undefined;
         // Trimmed: the ones that add no character to those before are left out.
-        const set = c.FcFontSort(config, pattern, c.FcTrue, null, &result);
+        var sets = [1][*c]c.FcFontSet{painted};
+        const set = c.FcFontSetSort(config, &sets, 1, pattern, c.FcTrue, null, &result);
         if (set == null) return error.NoFonts;
         if (set.*.nfont > 0) return set;
         c.FcFontSetDestroy(set);
@@ -218,6 +259,62 @@ pub const FontFinder = struct {
         return .{ .bytes = map, .index = @intCast(index) };
     }
 };
+
+/// Fonts of its own, and none of this computer.
+const Shelf = struct {
+    folder: std.testing.TmpDir,
+    config: *c.FcConfig,
+
+    fn init(names: []const []const u8, fonts: []const []const u8) !Shelf {
+        var folder = std.testing.tmpDir(.{});
+        errdefer folder.cleanup();
+        const config = c.FcConfigCreate() orelse return error.OutOfMemory;
+        errdefer c.FcConfigDestroy(config);
+        const io = std.testing.io;
+        for (names, fonts) |name, bytes| {
+            try folder.dir.writeFile(io, .{ .sub_path = name, .data = bytes });
+            var room: [std.fs.max_path_bytes]u8 = undefined;
+            const size = try folder.dir.realPathFile(io, name, room[0 .. room.len - 1]);
+            room[size] = 0;
+            if (c.FcConfigAppFontAddFile(config, &room) == 0) return error.NotAdded;
+        }
+        return .{ .folder = folder, .config = config };
+    }
+
+    fn deinit(shelf: *Shelf) void {
+        c.FcConfigDestroy(shelf.config);
+        shelf.folder.cleanup();
+    }
+};
+
+test "font finder: a font that cannot be painted is neither listed nor found" {
+    const fonts_of_tests = @import("test_fonts");
+    var shelf: Shelf = try .init(
+        &.{ "bits.otb", "latin.ttf", "emoji.ttf" },
+        &.{ fonts_of_tests.bits, fonts_of_tests.latin, fonts_of_tests.emoji },
+    );
+    defer shelf.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const names = try families_in(arena.allocator(), shelf.config);
+    try std.testing.expectEqual(2, names.len);
+    try std.testing.expectEqualStrings("Noto Color Emoji", names[0]);
+    try std.testing.expectEqualStrings("Noto Sans", names[1]);
+    // Also when somebody asks for it, and then it says which one goes in its place.
+    const wanted: Family = .{ .name = "Bits" };
+    const painted = try painted_fonts(shelf.config);
+    defer c.FcFontSetDestroy(painted);
+    const list: List = .{ .set = try FontFinder.sort(shelf.config, painted, wanted, null) };
+    defer c.FcFontSetDestroy(list.set);
+    try std.testing.expectEqual(2, list.fonts().len);
+    try std.testing.expect(list.used_instead_of(wanted) != null);
+
+    var only: Shelf = try .init(&.{"bits.otb"}, &.{fonts_of_tests.bits});
+    defer only.deinit();
+    const none = try painted_fonts(only.config);
+    defer c.FcFontSetDestroy(none);
+    try std.testing.expectError(error.NoFonts, FontFinder.sort(only.config, none, wanted, null));
+}
 
 test "font finder: it finds letters, skips the previous one and opens the file" {
     // Depends on the fonts of this computer, so it asks only for what any desktop has.
@@ -276,7 +373,9 @@ test "font finder: an older Fontconfig, without the function that is looked for,
     try std.testing.expectEqual(null, find_set_defaults("FcThereIsNoFunctionOfThisName"));
     const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
     defer c.FcConfigDestroy(config);
-    const set = FontFinder.sort(config, .{ .name = "sans" }, null) catch |failure| {
+    const painted = try painted_fonts(config);
+    defer c.FcFontSetDestroy(painted);
+    const set = FontFinder.sort(config, painted, .{ .name = "sans" }, null) catch |failure| {
         // A machine without fonts is right to say so.
         try std.testing.expectEqual(error.NoFonts, failure);
         return;

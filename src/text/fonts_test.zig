@@ -321,6 +321,15 @@ test "fonts: bytes that are not a font are refused, and one too many too" {
     _ = try fonts.open(.{ .bytes = files.latin });
 }
 
+test "fonts: one with neither outlines nor colors is refused, because nothing of it is painted" {
+    var fonts: Fonts = undefined;
+    try fonts.init(std.testing.allocator, .{ .fonts = 2 });
+    defer fonts.deinit(std.testing.allocator);
+    try std.testing.expectError(error.BadFont, fonts.open(.{ .bytes = files.bits }));
+    _ = try fonts.open(.{ .bytes = files.latin });
+    _ = try fonts.open(.{ .bytes = files.emoji });
+}
+
 test "fonts: little memory for FreeType is an error and leaves nothing behind" {
     var opened = false;
     for (0..10) |power| {

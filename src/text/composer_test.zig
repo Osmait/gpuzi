@@ -18,8 +18,11 @@ const TestFonts = struct {
     asked_count: u32 = 0,
     /// This one is in the list and its file is gone.
     lost: ?u32 = null,
+    /// One more, before all the others, with the letters of ASCII.
+    first: ?[]const u8 = null,
 
     const arabic = 1;
+    const place_of_first: u32 = files.all.len;
 
     fn source(fonts: *TestFonts) FontSource {
         return .{ .context = fonts, .find = &find, .load = &load };
@@ -28,12 +31,16 @@ const TestFonts = struct {
     fn find(context: *anyopaque, wanted: FontSource.Wanted, previous: ?u32) ?u32 {
         const fonts: *TestFonts = @ptrCast(@alignCast(context));
         fonts.asked_count += 1;
-        return files.find(wanted.code, wanted.is_emoji, previous);
+        const has_first = fonts.first != null and wanted.code < 0x7f;
+        if (has_first and previous == null) return place_of_first;
+        const other = if (previous == place_of_first) null else previous;
+        return files.find(wanted.code, wanted.is_emoji, other);
     }
 
     fn load(context: *anyopaque, candidate: u32) ?FontFile {
         const fonts: *const TestFonts = @ptrCast(@alignCast(context));
         if (fonts.lost == candidate) return null;
+        if (candidate == place_of_first) return .{ .bytes = fonts.first.? };
         return .{ .bytes = files.all[candidate] };
     }
 };
@@ -201,6 +208,22 @@ test "composer: fonts are asked once for each character, and a lost file is skip
     const glyphs = other.compose("م");
     try expect_equal(0, glyphs[0].name.index);
     try expect_equal(0, glyphs[0].name.font);
+}
+
+test "composer: a font without outlines nor colors leaves its turn to one that is seen" {
+    var case: Case = .{ .fonts = .{ .first = files.bits } };
+    try case.init();
+    defer case.deinit();
+    const glyphs = case.compose("Save");
+    try expect_equal(4, glyphs.len);
+    for (glyphs) |glyph| {
+        const bitmap = case.composer.fonts.draw(@fromBackingInt(glyph.name.font), .{
+            .glyph = glyph.name.index,
+            .size_64 = 16 * 64,
+            .step = 0,
+        });
+        try expect(bitmap != null);
+    }
 }
 
 test "composer: exactly full and one too many" {

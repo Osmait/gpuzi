@@ -12,6 +12,9 @@ What an app may notice:
   its parent, and not all of the parent. One with a long text in a parent with padding is narrower by that padding.
 - An empty `TextField` or `TextArea` without a placeholder is one line taller, as it is with a letter, and so is a
   `Select` with nothing chosen.
+- A font that only has pictures in black and white, as Terminus in its `.otb`, is not in `list_font_families`, and
+  the next one that has the letters is used in its place. `Ui.init` refuses it with `error.BadFont` when the app
+  brings it.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

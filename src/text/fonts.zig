@@ -423,7 +423,10 @@ pub const Fonts = struct {
         if (failure != 0) return error.BadFont;
         errdefer _ = c.FT_Done_Face(drawing);
         const has_outlines = drawing.*.face_flags & c.FT_FACE_FLAG_SCALABLE != 0;
-        if (!has_outlines and drawing.*.num_fixed_sizes < 1) return error.BadFont;
+        // Pictures in black and white are not painted, and then another font has its turn.
+        const has_colors = drawing.*.face_flags & c.FT_FACE_FLAG_COLOR != 0;
+        const has_pictures_in_color = has_colors and drawing.*.num_fixed_sizes > 0;
+        if (!has_outlines and !has_pictures_in_color) return error.BadFont;
 
         const units: f32 = @floatFromInt(c.hb_face_get_upem(c.hb_font_get_face(shaping)));
         if (units < 1) return error.BadFont;

@@ -108,7 +108,9 @@ pub fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Im
                 if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
             }
         }
-        if (std.mem.eql(u8, layer.name, "text") and options.with_tests) {
+        const has_fonts_in_tests = std.mem.eql(u8, layer.name, "text") or
+            std.mem.eql(u8, layer.name, "platform") or std.mem.eql(u8, layer.name, "runtime");
+        if (has_fonts_in_tests and options.with_tests) {
             module.addImport("test_fonts", test_fonts);
         }
         if (options.is_linked) add_libraries(b, module, layer.name, options);
@@ -120,9 +122,6 @@ pub fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Im
             module.addImport("libraries", bindings);
         }
         if (!options.is_linked) module.link_libc = true;
-        if (std.mem.eql(u8, layer.name, "runtime")) {
-            if (options.with_tests) module.addImport("test_fonts", test_fonts);
-        }
         modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
             @panic("OOM");
     }

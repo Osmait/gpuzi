@@ -1942,6 +1942,18 @@
             .elsewhere = "A `TextArea`, a `Select` with nothing chosen, which jumped too, and the row after the last line break of an area, which had its room",
             .general = .{ .check = "fault.empty_text_loses_its_line" },
         },
+        .{
+            .issue = 462,
+            .what = "Nothing was painted of a text whose font only has pictures in black and white, as Terminus in its `.otb`",
+            .class = .platform,
+            .checks = .{
+                "test.text.fonts: one with neither outlines nor colors is refused, because nothing of it is painted",
+                "test.text.composer: a font without outlines nor colors leaves its turn to one that is seen",
+                "test.platform.font finder: a font that cannot be painted is neither listed nor found",
+            },
+            .elsewhere = "The fonts that an app brings, those of emoji, the list of families, and the finders of macOS and Windows, which were only read",
+            .general = .{ .none = "the simulations have the fonts of the tests, and what a computer has is only known by Fontconfig, so the tests of the finder give it fonts of their own" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

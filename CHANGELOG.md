@@ -37,6 +37,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - An SVG may write the words of its styles with capital letters, as in `fill="None"`.
 - The box of a check box, a switch and the mark of a choice keep their size beside a label that does not fit, and a long option of a `Select` ends in "…" before its arrow.
 - A `TextField` or `TextArea` with nothing in it and no placeholder is as tall as with a letter, and so is a `Select` with nothing chosen. `Text.Marks.keeps_line` does the same for any text.
+- In Linux, text is seen when the font of the person only has pictures in black and white, as Terminus in its `.otb`: the next font has its turn, and `list_font_families` leaves that one out.
 
 ## 0.9.0, 2026-12-27
 

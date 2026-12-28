@@ -3,6 +3,8 @@
 pub const latin = @embedFile("latin.ttf");
 pub const arabic = @embedFile("arabic.ttf");
 pub const emoji = @embedFile("emoji.ttf");
+/// Its letters are pictures of 16 pixels in black and white, as in the `.otb` of Terminus.
+pub const bits = @embedFile("bits.otb");
 
 /// By their number in `find`.
 pub const all = [_][]const u8{ latin, arabic, emoji };
