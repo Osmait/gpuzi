@@ -135,7 +135,10 @@ pub const LayoutSystem = struct {
     cuts: [nodes_limit]bool = @splat(false),
     /// Marked since the last `compute`.
     marked: [nodes_limit]bool = @splat(false),
-    /// Whether every mark since the last `compute` was for nothing.
+    /// Marked because its style changed, while it was out of the flow all the time. Nobody around
+    /// has to notice.
+    apart: [nodes_limit]bool = @splat(false),
+    /// Whether every mark since the last `compute` was for nothing, or of one of those.
     only_touched: bool = true,
     available: layout.Size = .{ .width = 100, .height = 100 },
     engine: layout.Engine,
@@ -265,11 +268,14 @@ pub const LayoutSystem = struct {
                 system.mark(set.node);
             } else {
                 const before = system.packed_style[set.node];
+                const was_absolute = system.style[set.node].position == .absolute;
                 if (set.field == .cuts) {
                     system.cuts[set.node] = set.choice % 3 == 1;
                 } else change(&system.style[set.node], set.field, set.choice);
                 system.packed_style[set.node] = system.packed_of(set.node);
-                system.only_touched = false;
+                if (was_absolute and system.style[set.node].position == .absolute) {
+                    system.apart[set.node] = true;
+                } else system.only_touched = false;
                 system.marked[set.node] = true;
                 system.engine.mark_style(system.links(), set.node, &before);
             },
@@ -429,6 +435,7 @@ pub const LayoutSystem = struct {
         var before: [nodes_limit]layout.Rect = undefined;
         @memcpy(before[0..system.capacity], engine.rects);
         const allowed = system.work_allowed();
+        const is_any_apart = std.mem.findScalar(bool, &system.apart, true) != null;
         engine.compute(tree, root, system.available);
 
         try system.check_changed(before[0..system.capacity]);
@@ -449,9 +456,9 @@ pub const LayoutSystem = struct {
         try system.check_absolutes();
         if (allowed) |limit| {
             if (engine.visited_count > limit) return error.WorkWithoutReason;
-            if (engine.changed_count > 0) return error.ChangedForNothing;
+            if (engine.changed_count > 0 and !is_any_apart) return error.ChangedForNothing;
         }
-        if (allowed != null) {
+        if (allowed != null and !is_any_apart) {
             const situation: Situation = if (allowed == 0) .nothing_marked else .marked_for_nothing;
             system.situations.getPtr(situation).* += 1;
         } else if (2 * engine.visited_count < fresh.visited_count and engine.changed_count > 0) {
@@ -459,6 +466,7 @@ pub const LayoutSystem = struct {
         }
         system.record_shapes();
         system.marked = @splat(false);
+        system.apart = @splat(false);
         system.only_touched = true;
         return digest;
     }
@@ -679,6 +687,8 @@ pub const LayoutSystem = struct {
             var child = system.first_child[marked];
             while (child != none) : (child = system.next_sibling[child]) reasons += 1;
             if (!system.hangs_from(marked, root)) continue;
+            // It may have another size, and then all that is inside.
+            if (system.apart[marked]) reasons += system.count_inside(marked);
             var node = marked;
             while (node != none) : (node = system.parent[node]) {
                 const style = system.style[node];

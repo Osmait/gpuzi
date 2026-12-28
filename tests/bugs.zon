@@ -2470,6 +2470,21 @@
             .elsewhere = "The other wishes about a window, which go through the same check, `Ui.show_in`, `Ui.hear_close` and the rest that takes the number of a window, and a channel with a line that is too short, which was in no list",
             .general = .{ .none = "each value over a limit ends the program, so each one needs a process of its own" },
         },
+        .{
+            .issue = 503,
+            .what = "A child of a column that is as wide as its text and got wider, or an absolute one that moved, made the layout go through all of its siblings, although only that one changed",
+            .class = .speed,
+            .checks = .{
+                "test.layout.layout: a child that is as wide as its text, or absolute, changes only its own place",
+                "simulation.layout.work_follows_change",
+                "simulation.layout.incremental_equals_rebuild",
+                "fault.absolute_box_told_to_its_parent",
+                "fault.box_that_moves_alone_stays",
+                "fault.box_that_moves_alone_keeps_its_width",
+            },
+            .elsewhere = "An absolute one that gets taller, in a column, a row and a grid. A cell of a grid is #502. In a row the widths are shared, so there the others have to be asked",
+            .general = .{ .check = "simulation.layout.work_follows_change" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

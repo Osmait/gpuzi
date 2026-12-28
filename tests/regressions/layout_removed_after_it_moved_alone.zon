@@ -1,0 +1,45 @@
+.{
+    .system = "layout",
+    .failure = "panic: assertion failed",
+    .options = .{ .capacity = 9 },
+    .events = .{
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .insert = .{ .parent = 2, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .insert = .{ .parent = 4, .position = 0 } },
+        .{ .insert = .{ .parent = 5, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .set = .{
+            .node = 7,
+            .field = .max_height,
+            .choice = 3,
+        } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .move = .{
+            .node = 4,
+            .parent = 7,
+            .position = 0,
+        } },
+        .{ .move = .{
+            .node = 7,
+            .parent = 3,
+            .position = 3,
+        } },
+        .{ .set = .{
+            .node = 7,
+            .field = .position,
+            .choice = 19,
+        } },
+        .compute,
+        .{ .set = .{
+            .node = 7,
+            .field = .basis,
+            .choice = 1,
+        } },
+        .{ .touch = 8 },
+        .{ .remove = 7 },
+        .{ .insert = .{ .parent = 2, .position = 0 } },
+        .compute,
+    },
+}

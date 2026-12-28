@@ -623,3 +623,67 @@ test "layout: a row whose letters meet no more is no more work for a change of o
         try expectEqual(visited[0], visited[1]);
     }
 }
+
+test "layout: a child that is as wide as its text, or absolute, changes only its own place" {
+    const over: Style = .{
+        .position = .absolute,
+        .width = .{ .points = 5 },
+        .height = .{ .points = 5 },
+        .inset = .{ .left = .{ .points = 1 }, .top = .{ .points = 1 } },
+    };
+    var visited: [2][2]u32 = undefined;
+    for ([_]u32{ 40, 400 }, &visited) |count, *looked| {
+        var sample: Sample(803) = .{};
+        const root = sample.add(none, .{});
+        const box = sample.add(root, .{ .shrink = 0, .align_items = .start });
+        for (0..count) |_| {
+            const item = sample.add(box, .{ .shrink = 0 });
+            _ = sample.add(item, leaf(30, 14));
+        }
+        const last = sample.add(box, over);
+        var engine: Engine = try .init(allocator, sample.parent.len);
+        defer engine.deinit(allocator);
+        const window: Size = .{ .width = 800, .height = 600 };
+        engine.compute(sample.tree(), root, window);
+        restyle(&engine, &sample, 3 + 2 * (count / 2), leaf(35, 14));
+        engine.compute(sample.tree(), root, window);
+        try expectEqual(2, engine.changed_count);
+        looked[0] = engine.visited_count;
+        var moved = over;
+        moved.inset.left = .{ .points = 2 };
+        restyle(&engine, &sample, last, moved);
+        engine.compute(sample.tree(), root, window);
+        try expectEqual(1, engine.changed_count);
+        looked[1] = engine.visited_count;
+    }
+    try expectEqual(visited[0], visited[1]);
+}
+
+test "layout: an absolute child with a taller text is no work for the others, in any parent" {
+    const Parent = enum { column, row, grid };
+    for (std.enums.values(Parent)) |kind| {
+        var visited: [2]u32 = undefined;
+        for ([_]u32{ 40, 400 }, &visited) |count, *looked| {
+            var sample: Sample(404) = .{};
+            const root = sample.add(none, .{});
+            const box = sample.add(root, .{
+                .direction = if (kind == .row) .row else .column,
+                .shrink = 0,
+            });
+            if (kind == .grid) sample.set_grid(box, .{ .columns = &.{ .auto, .auto } });
+            for (0..count) |_| _ = sample.add(box, fixed(1, 1));
+            const over = sample.add(box, .{ .position = .absolute });
+            const words = sample.add(over, leaf(30, 14));
+            var engine: Engine = try .init(allocator, sample.parent.len);
+            defer engine.deinit(allocator);
+            const window: Size = .{ .width = 800, .height = 600 };
+            engine.compute(sample.tree(), root, window);
+            restyle(&engine, &sample, words, leaf(35, 28));
+            engine.compute(sample.tree(), root, window);
+            try expectEqual(2, engine.changed_count);
+            try expectEqual(28, engine.rects[over].height);
+            looked.* = engine.visited_count;
+        }
+        try expectEqual(visited[0], visited[1]);
+    }
+}

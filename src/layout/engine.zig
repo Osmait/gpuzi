@@ -33,7 +33,7 @@ const Style = style_rules.Style;
 const Tree = tree_links.Tree;
 const none = tree_links.none;
 
-const Flags = packed struct(u16) {
+const Flags = packed struct(u32) {
     /// It took part in a `compute` since the last `reset`.
     known: bool = false,
     /// On the list of `mark`.
@@ -65,16 +65,19 @@ const Flags = packed struct(u16) {
     /// Somebody above aligns by its first line of letters, so a change here matters to it even
     /// with the same height.
     baseline_used: bool = false,
+    /// It needs another width or another place, and none of its siblings does. Its parent looks
+    /// only at this one, unless something else of it changed too.
+    moves_alone: bool = false,
+    /// Of a row with a single line: some item goes where its letters meet the ones of the others.
+    /// As old as `height`.
+    has_letters: bool = false,
+    /// `Tree.has_inside`, only of a box with an `aspect`.
+    has_inside: bool = false,
+    unused: u13 = 0,
 };
 
 const Node = struct {
     flags: Flags = .{},
-    /// Of a row with a single line: some item goes where its letters meet the ones of the others.
-    /// As old as `height`.
-    /// There is room for it beside the flags.
-    has_letters: bool = false,
-    /// `Tree.has_inside`, only of a box with an `aspect`.
-    has_inside: bool = false,
     first_dirty: u32 = none,
     next_dirty: u32 = none,
     /// Of the content, without its padding.
@@ -227,7 +230,11 @@ pub const Engine = struct {
         const old = before.unpack();
         const looks_same = style_rules.looks_same_outside(&old, &tree.style_of(node));
         if (looks_same and before.grows_as(&tree.style[node])) return;
-        engine.nodes[node].flags.outside_changed = true;
+        const flags = &engine.nodes[node].flags;
+        // It takes no room, neither before nor now.
+        if (old.position == .absolute and tree.style_of(node).position == .absolute) {
+            flags.moves_alone = true;
+        } else flags.outside_changed = true;
     }
 
     /// On which axes what does not fit in this box goes out of it only at the end, whatever its
@@ -349,6 +356,7 @@ pub const Engine = struct {
         for (engine.marked.nodes[0..engine.marked.count]) |node| {
             engine.nodes[node].flags.marked = false;
             engine.nodes[node].flags.outside_changed = false;
+            engine.nodes[node].flags.moves_alone = false;
         }
         for (engine.dirty.nodes[0..engine.dirty.count]) |index| {
             const node = &engine.nodes[index];
@@ -359,6 +367,7 @@ pub const Engine = struct {
             node.flags.touched = false;
             assert(!node.flags.range_outdated);
             node.flags.range_changed = false;
+            node.flags.moves_alone = false;
             node.first_dirty = none;
             node.next_dirty = none;
         }
@@ -390,9 +399,12 @@ pub const Engine = struct {
         }
         style_rules.check(style);
         const has_inside = style.aspect > 0 and tree.has_inside(index);
+        const is_absolute = style.position == .absolute;
+        const same_inside = node.flags.has_inside == has_inside;
         const same_outside = node.flags.known and !node.flags.outside_changed and
-            node.has_inside == has_inside;
-        node.has_inside = has_inside;
+            (same_inside or is_absolute);
+        if (is_absolute and !same_inside) node.flags.moves_alone = true;
+        node.flags.has_inside = has_inside;
         node.flags.touched = true;
         if (node.flags.range_known) engine.update_known_range(tree, index);
         return same_outside;
@@ -430,7 +442,11 @@ pub const Engine = struct {
         if (tree.style[index].may_widen() or
             width_uses_content(parent_style, style, parent.flags.shrunk))
         {
-            parent.flags.touched = true;
+            // In a column each one has its own width. Of the ones with an aspect, the height
+            // follows it.
+            const is_apart = style.position == .absolute or
+                (parent_style.direction == .column and !parent_style.wrap and style.aspect == 0);
+            if (is_apart) node.flags.moves_alone = true else parent.flags.touched = true;
         }
         if (!parent.flags.range_known or parent.flags.marked) return;
         if (style.position == .absolute or is_fixed) return;
@@ -564,6 +580,9 @@ pub const Engine = struct {
             } else {
                 var child = node.first_dirty;
                 while (child != none) : (child = engine.nodes[child].next_dirty) {
+                    if (engine.nodes[child].flags.moves_alone) {
+                        engine.widen_apart(tree, queued, child, width);
+                    }
                     engine.sizing.push(child);
                 }
                 engine.loosen_items(tree, queued);
@@ -575,6 +594,17 @@ pub const Engine = struct {
             const node = engine.sizing.nodes[index];
             engine.update_height(tree, node, index == 0, index == 0 and pass == .stretched);
         }
+    }
+
+    /// The width that `arrange` would give to this child, when all of the others keep theirs.
+    fn widen_apart(engine: *Engine, tree: Tree, node: u32, child: u32, width: f32) void {
+        engine.visited_count += 1;
+        const style = &tree.style_of(node);
+        const child_width = if (tree.style[child].choices.position == .absolute)
+            engine.absolute_width(tree, child, width)
+        else
+            engine.column_child_width(tree, style, child, inner_space(style, .horizontal, width));
+        engine.give_width(child, child_width);
     }
 
     fn update_height(
@@ -605,10 +635,15 @@ pub const Engine = struct {
             style.height != .points
         else
             height_uses_content(parent_style, style, parent.flags.shrunk);
-        if (is_used) {
-            parent.flags.child_height_changed = true;
-            parent.flags.unplaced = true;
+        if (!is_used) return;
+        // It takes no room, so only its own place depends on it.
+        if (style.position == .absolute) {
+            assert(node.flags.dirty or parent.flags.unplaced);
+            if (node.flags.dirty) node.flags.moves_alone = true;
+            return;
         }
+        parent.flags.child_height_changed = true;
+        parent.flags.unplaced = true;
     }
 
     /// Whether the parent still looks at where the letters of this one stand. It may have left the
@@ -647,8 +682,6 @@ pub const Engine = struct {
             else
                 engine.column_child_width(tree, style, child, space);
             const given = &engine.nodes[child];
-            assert(std.math.isFinite(child_width));
-            assert(child_width >= 0);
             // A column that wraps stretches its items later, when it places them. But when somebody
             // around looks for letters in there, they are where the first width leaves them.
             const waits = wraps_column and !engine.nodes[node].flags.baseline_used;
@@ -656,13 +689,19 @@ pub const Engine = struct {
                 !(waits or given.width_arranged == child_width or
                     takes_late_width(tree, child));
             if (is_outdated) engine.sizing.push(child);
-            if (given.width != child_width) {
-                given.width = child_width;
-                // `height` belongs to the old width, also when its children were already stretched
-                // to the new one.
-                given.width_arranged = width_unknown;
-            }
+            engine.give_width(child, child_width);
         }
+    }
+
+    fn give_width(engine: *Engine, child: u32, width: f32) void {
+        assert(std.math.isFinite(width));
+        assert(width >= 0);
+        const node = &engine.nodes[child];
+        if (node.width == width) return;
+        node.width = width;
+        // `height` belongs to the old width, also when its children were already stretched to the
+        // new one.
+        node.width_arranged = width_unknown;
     }
 
     /// Of a row whose own widths stay: some item may change its height, and then all of them meet
@@ -699,7 +738,7 @@ pub const Engine = struct {
         const style = &tree.style_of(row);
         const is_row = style.direction == .row and tree.grid_of(row) == null;
         // Of several lines only the last one is remembered.
-        const may_have = engine.nodes[row].has_letters or style.wrap or
+        const may_have = engine.nodes[row].flags.has_letters or style.wrap or
             style.align_items == .baseline or engine.nodes[row].flags.touched;
         return .{
             .engine = engine,
@@ -849,7 +888,7 @@ pub const Engine = struct {
     /// Of a box whose width follows its height: what is inside needs it, with the padding. Zero
     /// when that does not count.
     fn least_width(engine: *Engine, tree: Tree, node: u32) f32 {
-        if (!tree.style[node].may_widen() or !engine.nodes[node].has_inside) return 0;
+        if (!tree.style[node].may_widen() or !engine.nodes[node].flags.has_inside) return 0;
         return engine.content_size(tree, node, .horizontal).min;
     }
 
@@ -951,7 +990,7 @@ pub const Engine = struct {
         const whole = engine.nodes[node].width_arranged / style.aspect;
         const padding = Side.of(style, .vertical).padding;
         const followed = std.math.clamp(whole - padding, 0, style_rules.extent_max);
-        const counts = tree.style[node].may_heighten() and engine.nodes[node].has_inside;
+        const counts = tree.style[node].may_heighten() and engine.nodes[node].flags.has_inside;
         return if (counts) @max(followed, height) else followed;
     }
 
@@ -997,7 +1036,7 @@ pub const Engine = struct {
             }
             engine.add_to_line(tree, node, child, null, &line);
         }
-        engine.nodes[node].has_letters = line.has_letters;
+        engine.nodes[node].flags.has_letters = line.has_letters;
         if (is_top_line) engine.nodes[node].ascent = line.ascent;
         // There the last line is the one at the top, and what is left over goes above the letters.
         if (style.wrap and style.wrap_reverse and line.ascent > 0) {
@@ -1185,19 +1224,44 @@ pub const Engine = struct {
                 engine.place_children(tree, queued);
                 continue;
             }
+            if (node.flags.marked) {
+                // It went over its children, and has none. What still hangs from it was removed.
+                assert(tree.first_child[queued] == none);
+                continue;
+            }
             var child = node.first_dirty;
             while (child != none) : (child = engine.nodes[child].next_dirty) {
+                if (engine.nodes[child].flags.moves_alone) engine.place_apart(tree, queued, child);
                 engine.placing.push(child);
             }
         }
     }
 
+    /// Where `place_children` would put this child, when all of the others stay where they are.
+    fn place_apart(engine: *Engine, tree: Tree, node: u32, child: u32) void {
+        engine.visited_count += 1;
+        if (tree.style[child].choices.position == .absolute) {
+            return engine.place_absolute(tree, node, child);
+        }
+        const style = &tree.style_of(node);
+        assert(style.direction == .column and !style.wrap);
+        const inside = engine.inside_of(tree, node);
+        const before = engine.rects[child];
+        engine.place_item(tree, node, child, inside, .{
+            .at = before.y,
+            .size = before.height,
+            .band = .{
+                .cross_at = Side.of(style, .horizontal).padding_before,
+                .cross = inside.cross,
+                .is_plain = true,
+                .letters = 0,
+            },
+        });
+    }
+
     fn place_children(engine: *Engine, tree: Tree, node: u32) void {
         const style = &tree.style_of(node);
-        const rect = engine.rects[node];
-        const main: Axis = .main(style.direction);
-        const padding = Side.of(style, .vertical).padding;
-        const height = @max(rect.height - padding, 0);
+        const height = inner_space(style, .vertical, engine.rects[node].height);
         const grid = tree.grid_of(node);
         if (grid) |rows_and_columns| {
             engine.place_grid(tree, node, rows_and_columns, height);
@@ -1210,19 +1274,11 @@ pub const Engine = struct {
             }
             engine.share_lines(tree, node, height);
         }
-        const width = @max(rect.width - Side.of(style, .horizontal).padding, 0);
         var items = engine.items_on_line(tree, node);
         while (items.next()) |item| {
             if (engine.loosen(tree, item)) engine.size_subtree(tree, item, .assigned);
         }
-        if (grid == null) engine.place_lines(tree, node, .{
-            .axis = main,
-            .space = if (main == .horizontal) width else height,
-            .cross = if (main == .horizontal) height else width,
-            .whole = if (main == .horizontal) rect.width else rect.height,
-            .cross_whole = if (main == .horizontal) rect.height else rect.width,
-            .reference = engine.height_reference(node, height),
-        });
+        if (grid == null) engine.place_lines(tree, node, engine.inside_of(tree, node));
         var child = tree.first_child[node];
         while (child != none) : (child = tree.next_sibling[child]) {
             engine.visited_count += 1;
@@ -1246,6 +1302,22 @@ pub const Engine = struct {
         /// For percentages of the height.
         reference: ?f32,
     };
+
+    fn inside_of(engine: *const Engine, tree: Tree, node: u32) Inside {
+        const style = &tree.style_of(node);
+        const rect = engine.rects[node];
+        const main: Axis = .main(style.direction);
+        const width = inner_space(style, .horizontal, rect.width);
+        const height = inner_space(style, .vertical, rect.height);
+        return .{
+            .axis = main,
+            .space = if (main == .horizontal) width else height,
+            .cross = if (main == .horizontal) height else width,
+            .whole = if (main == .horizontal) rect.width else rect.height,
+            .cross_whole = if (main == .horizontal) rect.height else rect.width,
+            .reference = engine.height_reference(node, height),
+        };
+    }
 
     fn place_lines(engine: *Engine, tree: Tree, node: u32, asked: Inside) void {
         const style = &tree.style_of(node);
@@ -1279,7 +1351,7 @@ pub const Engine = struct {
         const is_turned = style.wrap and style.wrap_reverse;
         const side = Side.of(style, inside.axis.other()).turned(is_turned);
         var at = side.padding_before + spacing.before;
-        const has_letters = style.direction == .row and engine.nodes[node].has_letters;
+        const has_letters = style.direction == .row and engine.nodes[node].flags.has_letters;
         line.first = first;
         // The only line of a box ends where its items do.
         while (line.first != none) : (line.first = if (style.wrap) line.end() else none) {
@@ -1862,6 +1934,11 @@ fn align_offset(mode: style_rules.Align, free: f32) f32 {
         .end => free,
         .center => free / 2,
     };
+}
+
+/// What the padding leaves of a box that is so wide or so tall.
+fn inner_space(style: *const Style, axis: Axis, size: f32) f32 {
+    return @max(size - Side.of(style, axis).padding, 0);
 }
 
 /// Whether an item of a row goes where its letters meet the ones of the others. Almost none does,
