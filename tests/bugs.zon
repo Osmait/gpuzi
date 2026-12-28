@@ -2353,6 +2353,17 @@
             .elsewhere = "The five that did it: both ends, the same two with a selection, and to take away up to the start. That last one also stayed waiting when its answer was lost, and then the next press with shift took away what it selected",
             .general = .{ .check = "notes.keyboard_only" },
         },
+        .{
+            .issue = 495,
+            .what = "X11: a finger did not move a window by a title bar of the app, nor change its size by its edges, because only the buttons of the mouse counted",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: a finger moves a window and pulls its edges, which no desktop does with it",
+                "test.platform.x11: a finger makes a window no smaller than it may be, and does not move a large one",
+            },
+            .elsewhere = "Nothing more: on Wayland the compositor takes the finger as it takes a button. It was seen with the server of the tests, and not on a screen with fingers",
+            .general = .{ .none = "the simulator has no desktop that moves its windows, and the test says what the server is asked for" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -4,6 +4,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const wire = @import("wire.zig");
+const Carry = @import("carry.zig").Carry;
 const Clipboard = @import("../clipboard.zig").Clipboard;
 const Connection = @import("library.zig").Connection;
 const CursorLibrary = @import("library.zig").CursorLibrary;
@@ -56,6 +57,8 @@ pub const X11Window = struct {
     pointer: X11Pointer,
     cursors: Cursors,
     shape: stdx.PointerShape = .default,
+    /// The window that a finger moves, while it is down.
+    carry: ?Carry = null,
     /// Null when the app did not reserve its memory.
     clipboard: ?X11Clipboard = null,
     /// What this desktop does. It may start after the app.
@@ -529,6 +532,9 @@ pub const X11Window = struct {
     /// The window is about to go from the screen. Returns whether it had the keyboard.
     fn leave(window: *X11Window, which: WindowIndex) bool {
         const id = window.places.ids[which.index()] orelse return false;
+        if (window.carry) |carry| if (carry.window == which) {
+            window.carry = null;
+        };
         if (window.clipboard) |*clipboard| clipboard.drag.forget(id);
         return window.focused == which;
     }
@@ -559,6 +565,12 @@ pub const X11Window = struct {
             if (pointer.held) |began| if (button != began) return;
             clipboard.drag.let_go(time);
             pointer.let_go();
+            return;
+        };
+        if (window.carry) |*carry| if (!is_mouse and event.read(u32, 16) == carry.finger) {
+            const surface = &window.surfaces[carry.window.index()].?;
+            surface.go_to(carry.place_at(.{ event.fixed(32), event.fixed(36) }));
+            if (kind == touch_end) window.carry = null;
             return;
         };
         const scale = window.places.scale();
@@ -697,11 +709,31 @@ pub const X11Window = struct {
         window.server.flush();
     }
 
-    fn pull(window: *X11Window, surface: *const Surface, edge: ?stdx.WindowEdge) void {
-        const button = window.pointer.held orelse return;
+    fn pull(window: *X11Window, surface: *Surface, edge: ?stdx.WindowEdge) void {
+        const button = window.pointer.held orelse return window.carry_with_finger(surface, edge);
         const at = window.pointer.at_root;
         window.pointer.give_away();
         surface.pull(edge, at, button);
+    }
+
+    fn carry_with_finger(window: *X11Window, surface: *Surface, edge: ?stdx.WindowEdge) void {
+        // The place of a large one is of the desktop, and a dialog has the size that it has.
+        if (surface.state.is_maximized or surface.state.is_full_screen) return;
+        if (surface.is_fixed and edge != null) return;
+        const finger = window.pointer.take_finger() orelse return;
+        const is_old = surface.origin_is_old;
+        surface.learn_place(&window.screens);
+        // Its popups have not followed it yet, and do when it is asked again.
+        surface.origin_is_old = is_old;
+        window.carry = .{
+            .finger = finger,
+            .window = surface.index,
+            .edge = edge,
+            .from = window.pointer.finger_at,
+            .origin = surface.origin,
+            .size = surface.pixels,
+            .size_min = surface.pixels_min(),
+        };
     }
 
     pub fn name_of(window: *const X11Window, which: WindowIndex) []const u8 {

@@ -7,6 +7,7 @@ const wire = @import("wire.zig");
 const Atom = @import("server.zig").Atom;
 const FrameClock = @import("../frame_clock.zig").FrameClock;
 const Geometry = @import("../event.zig").Geometry;
+const Place = @import("carry.zig").Place;
 const Screens = @import("screens.zig").Screens;
 const Server = @import("server.zig").Server;
 const Size = stdx.Size;
@@ -210,11 +211,18 @@ pub const Surface = struct {
             };
         } else if (least.width > 0 or least.height > 0) {
             hints[0] = least_is_there;
-            hints[5] = Geometry.pixels_of(least.width, surface.scale_120);
-            hints[6] = Geometry.pixels_of(least.height, surface.scale_120);
+            const pixels = surface.pixels_min();
+            hints[5..7].* = .{ pixels.width, pixels.height };
         }
         const normal = known.wm_normal_hints;
         surface.server.set_numbers(surface.id, normal, known.wm_size_hints, &hints);
+    }
+
+    pub fn pixels_min(surface: *const Surface) Size {
+        return .{
+            .width = Geometry.pixels_of(surface.size_min.width, surface.scale_120),
+            .height = Geometry.pixels_of(surface.size_min.height, surface.scale_120),
+        };
     }
 
     pub fn show(surface: *const Surface) void {
@@ -448,6 +456,20 @@ pub const Surface = struct {
         const y: i32 = @intFromFloat(at[1]);
         const numbers = [5]u32{ @bitCast(x), @bitCast(y), direction, button, from_app };
         surface.ask_desktop(._NET_WM_MOVERESIZE, numbers);
+    }
+
+    /// What a finger asks for, and not the desktop.
+    pub fn go_to(surface: *const Surface, to: Place) void {
+        // The place is the one of the window itself, whatever the desktop puts around it.
+        const static_gravity: u32 = 10;
+        const flags = static_gravity | @as(u32, to.changes) << 8 | from_app << 12;
+        surface.ask_desktop(._NET_MOVERESIZE_WINDOW, .{
+            flags,
+            @bitCast(to.x),
+            @bitCast(to.y),
+            @bitCast(to.width),
+            @bitCast(to.height),
+        });
     }
 
     /// At a point of the window, in units of the app.

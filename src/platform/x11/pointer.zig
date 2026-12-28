@@ -89,6 +89,8 @@ pub const X11Pointer = struct {
     pinch_scale: f32 = 1,
     /// The finger on the screen that is followed. Others do nothing meanwhile.
     finger: ?u32 = null,
+    /// Where it is in the whole screen, in pixels.
+    finger_at: [2]f32 = .{ 0, 0 },
     /// Of the last thing that the person did. Copying needs to prove that it was asked for.
     time: ?u32 = null,
     /// The button that began it, while any is held.
@@ -290,10 +292,12 @@ pub const X11Pointer = struct {
             const goes_on = pointer.finger != null and pointer.queue.state.finger != null;
             if (goes_on) return;
             pointer.finger = which;
+            pointer.finger_at = pointer.at_root;
             pointer.time = event.read(u32, 12);
             return pointer.push(window, .{ .finger_pressed = at });
         }
         if (pointer.finger != which) return;
+        pointer.finger_at = pointer.at_root;
         const its_window = pointer.queue.state.finger_window;
         if (kind == .touch_update) return pointer.push(its_window, .{ .finger_moved = at });
         pointer.finger = null;
@@ -322,6 +326,15 @@ pub const X11Pointer = struct {
                 } });
             },
         }
+    }
+
+    /// The app hears no more of the finger that it follows. Null without one.
+    pub fn take_finger(pointer: *X11Pointer) ?u32 {
+        const finger = pointer.finger orelse return null;
+        pointer.finger = null;
+        if (pointer.queue.state.finger == null) return null;
+        pointer.push(pointer.queue.state.finger_window, .finger_cancelled);
+        return finger;
     }
 
     /// The desktop takes the pointer, and nobody says here that the button goes up.

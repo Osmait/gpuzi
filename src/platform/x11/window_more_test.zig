@@ -19,6 +19,7 @@ const expect_equal = std.testing.expectEqual;
 /// What is asked of the server.
 const create_window = 1;
 const configure_window = 12;
+const send_event = 25;
 const change_property = 18;
 const show_window = 8;
 const translate = 40;
@@ -680,4 +681,62 @@ test "x11: the first window waits for what the app wants, which may be to start 
         try window.wait(.{ .timeout_ms = 0 });
         try expect_equal(1, pretended.count_of(show_window));
     }
+}
+
+test "x11: a finger moves a window and pulls its edges, which no desktop does with it" {
+    const touch_begin = 18;
+    const touch_update = 19;
+    const touch_end = 20;
+    const Case = struct { command: stdx.WindowCommand, flags: u32, wanted: [4]i32 };
+    // The bits say which of the four numbers count, and that they are of the window itself.
+    for ([_]Case{
+        .{ .command = .move, .flags = 0b0011, .wanted = .{ 30, 40, 400, 300 } },
+        .{ .command = .{ .pull = .bottom_right }, .flags = 0b1100, .wanted = .{ 0, 0, 430, 340 } },
+        .{ .command = .{ .pull = .left }, .flags = 0b0101, .wanted = .{ 30, 0, 370, 300 } },
+        .{ .command = .{ .pull = .top }, .flags = 0b1010, .wanted = .{ 0, 40, 400, 260 } },
+    }) |case| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        try fixture.point(touch_begin, 7, 10, 10);
+        fixture.forget();
+        fixture.window.control(.main, case.command);
+        try expect(fixture.queue.pop().?.event.input == .finger_cancelled);
+        try fixture.point(touch_update, 7, 40, 50);
+        const asked = pretended.last(send_event).?;
+        try expect_equal(fixture.atom(._NET_MOVERESIZE_WINDOW), asked.read(u32, 20));
+        const static_from_app = 10 | 1 << 12;
+        try expect_equal(case.flags << 8 | static_from_app, asked.read(u32, 24));
+        try expect_equal(case.wanted, asked.read([4]i32, 28));
+        // What the finger does now is not of the app, and the next one is.
+        try fixture.point(touch_end, 7, 40, 50);
+        try expect_equal(null, fixture.queue.pop());
+        const start = pretended.heard_count();
+        try fixture.point(touch_begin, 8, 10, 10);
+        try fixture.point(touch_update, 8, 60, 60);
+        try expect_equal(1, fixture.fingers());
+        for (pretended.heard_since(start)) |*request| {
+            try expect(request.major() != send_event);
+        }
+    }
+}
+
+test "x11: a finger makes a window no smaller than it may be, and does not move a large one" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    window.control(.main, .{ .size_min = .{ .width = 300, .height = 200 } });
+    try fixture.point(18, 7, 10, 10);
+    window.control(.main, .{ .pull = .top_left });
+    try fixture.point(19, 7, 900, 900);
+    const asked = pretended.last(send_event).?;
+    try expect_equal([4]i32{ 100, 100, 300, 200 }, asked.read([4]i32, 28));
+    try fixture.point(20, 7, 900, 900);
+    try say_states(&fixture, &.{fixture.atom(._NET_WM_STATE_FULLSCREEN)});
+    const start = pretended.heard_count();
+    try fixture.point(18, 8, 10, 10);
+    window.control(.main, .move);
+    try fixture.point(19, 8, 60, 60);
+    for (pretended.heard_since(start)) |*request| try expect(request.major() != send_event);
 }
