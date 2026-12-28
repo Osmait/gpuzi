@@ -2,6 +2,7 @@
 
 const system = @import("system.zig");
 
+pub const Damage = @import("damage.zig").Damage;
 pub const Device = system.Device;
 pub const Bitmap = @import("glyphs.zig").Bitmap;
 pub const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
@@ -36,9 +37,10 @@ pub const swapchains_max = @import("frame_schedule.zig").swapchains_max;
 
 test {
     _ = @import("atlas.zig");
+    _ = @import("damage.zig");
     _ = @import("frame_schedule.zig");
     _ = @import("glyphs.zig");
-    _ = @import("image_queue.zig");
+    _ = @import("image_set.zig");
     _ = @import("kept_commands.zig");
     _ = @import("picture_pixels.zig");
     _ = @import("popups.zig");

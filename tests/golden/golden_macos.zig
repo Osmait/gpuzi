@@ -13,6 +13,8 @@ const posed_pieces = @import("posed_pieces.zig");
 const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
 const straight_lines = @import("straight_lines.zig");
+const repainted = @import("repainted.zig");
+const window_images = @import("window_images.zig");
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -30,6 +32,9 @@ pub fn main(init: std.process.Init) !void {
     try wide_colors.check(arena, &device);
     try straight;
     try posed_pieces.check(arena, &device);
+    try repainted.check(arena, &device);
+    device.windows_count = 0;
+    try window_images.check(arena, &device);
     std.debug.print("golden: {d} images differ\n", .{failures});
     if (failures > 0) return error.ImagesDiffer;
 }

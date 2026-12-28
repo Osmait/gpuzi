@@ -333,7 +333,9 @@ pub fn run_here(b: *std.Build, program: *std.Build.Step.Compile) *std.Build.Step
 pub fn add_gpu_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
     // The shader for Metal is a source that the system compiles when the app starts.
     if (is_macos(target)) {
-        const names = [_][]const u8{ "CoreGraphics", "CoreVideo", "Metal", "QuartzCore" };
+        const names = [_][]const u8{
+            "CoreGraphics", "CoreVideo", "IOSurface", "Metal", "QuartzCore",
+        };
         return add_frameworks(b, module, target, &names);
     }
     module.addImport("vulkan", vulkan_bindings(b));

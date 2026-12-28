@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 pub const Format = @import("format.zig").Format;
+const Area = @import("../damage.zig").Area;
 const Glyphs = @import("../glyphs.zig").Glyphs;
 const Id = objc.Id;
 const Kind = @import("../glyphs.zig").Kind;
@@ -36,12 +37,13 @@ const Origin = extern struct { x: u64, y: u64, z: u64 };
 const Region = extern struct { origin: Origin, size: Extent };
 const ClearColor = extern struct { red: f64, green: f64, blue: f64, alpha: f64 };
 
+const load_keep: usize = 1;
 const load_clear: usize = 2;
 const store_keep: usize = 1;
 const blend_one: usize = 1;
 const blend_one_minus_source_alpha: usize = 5;
 pub const usage_read: usize = 1;
-const usage_target: usize = 4;
+pub const usage_target: usize = 4;
 const storage_private: usize = 2;
 /// One memory that both use, or a copy that the system brings to the graphics card, where it has a
 /// memory of its own.
@@ -64,7 +66,11 @@ pub const Target = struct {
     size: Size,
     /// Where the picture starts in the scene, in whole pixels. A popup shows a part of it.
     offset: [2]f32 = .{ 0, 0 },
+    /// The only pixels that are painted. The others keep what they have. Null for all of them.
+    /// Only over a background that is not seen through.
+    area: ?Area = null,
     after: union(enum) {
+        nothing,
         /// Row after row, without gaps.
         copy_to: Id,
         /// The drawable that has the texture.
@@ -130,7 +136,9 @@ pub const Renderer = struct {
     }
 
     fn create_instances(renderer: *const Renderer) Error!Buffer {
-        return renderer.device.create_buffer(renderer.primitives_max * @sizeOf(scene.Primitive));
+        // One more for what is behind, when only a part is painted.
+        const count = renderer.primitives_max + 1;
+        return renderer.device.create_buffer(count * @sizeOf(scene.Primitive));
     }
 
     /// Waits for what the graphics card still draws. Also after an `init` that stopped half way.
@@ -199,7 +207,7 @@ pub const Renderer = struct {
         assert(frame.command == null);
         assert(!target.size.is_empty());
         const bytes = std.mem.sliceAsBytes(content.primitives);
-        assert(bytes.len <= frame.instances.bytes.len);
+        assert(content.primitives.len <= renderer.primitives_max);
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);
         const pool: objc.Pool = .start();
         defer pool.end();
@@ -216,6 +224,7 @@ pub const Renderer = struct {
         errdefer release_held(&frame.held);
         renderer.record_shapes(command, frame, target, content);
         switch (target.after) {
+            .nothing => {},
             .copy_to => |buffer| copy_target(command, target, buffer),
             .present => |drawable| send(void, command, "presentDrawable:", .{drawable}),
         }
@@ -292,12 +301,13 @@ pub const Renderer = struct {
         const pass = send(Id, objc.class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         const attachment = first_attachment(pass);
         send(void, attachment, "setTexture:", .{target.texture});
-        send(void, attachment, "setLoadAction:", .{load_clear});
+        const load = if (target.area == null) load_clear else load_keep;
+        send(void, attachment, "setLoadAction:", .{load});
         send(void, attachment, "setStoreAction:", .{store_keep});
         send(void, attachment, "setClearColor:", .{multiplied(content.background)});
         const encoder = send(Id, command, "renderCommandEncoderWithDescriptor:", .{pass});
         defer send(void, encoder, "endEncoding", .{});
-        if (content.primitives.len == 0) return;
+        if (content.primitives.len == 0 and target.area == null) return;
         send(void, encoder, "setRenderPipelineState:", .{renderer.pipeline});
         // What the shader calls `Viewport`.
         const viewport: [4]f32 = .{
@@ -316,6 +326,8 @@ pub const Renderer = struct {
             send(void, encoder, "setFragmentTexture:atIndex:", .{ texture, index });
         }
         renderer.give_videos(encoder, frame, &content);
+        if (target.area) |area| renderer.record_background(encoder, frame, area, content);
+        if (content.primitives.len == 0) return;
         send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
             triangle_strip, @as(usize, 0), @as(usize, 4), content.primitives.len,
         });
@@ -348,6 +360,56 @@ pub const Renderer = struct {
         // The next frame tries again.
         const sent: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
         leave_out(content.primitives, sent, left_out);
+    }
+
+    /// The pass keeps what the image has, so what is behind is painted as one more shape.
+    fn record_background(
+        renderer: *const Renderer,
+        encoder: Id,
+        frame: *const FrameResources,
+        area: Area,
+        content: Content,
+    ) void {
+        assert(content.background.alpha == 255);
+        const cut: [4]usize = .{ area.x, area.y, area.width, area.height };
+        const Cut = extern struct { all: [4]usize };
+        send(void, encoder, "setScissorRect:", .{@as(Cut, .{ .all = cut })});
+        const start = renderer.primitives_max * @sizeOf(scene.Primitive);
+        const behind: *scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes[start..].ptr));
+        behind.* = .{
+            // Its soft edge is out of what is cut.
+            .bounds = .{
+                @as(f32, @floatFromInt(area.x)) - 2,
+                @as(f32, @floatFromInt(area.y)) - 2,
+                @floatFromInt(area.width + 4),
+                @floatFromInt(area.height + 4),
+            },
+            .clip = .everywhere,
+            .parameters = @splat(0),
+            .color = content.background,
+            .border_color = .transparent,
+            .kind = .rectangle,
+        };
+        const offset = "setVertexBufferOffset:atIndex:";
+        send(void, encoder, offset, .{ @as(usize, start), @as(usize, 1) });
+        send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
+            triangle_strip, @as(usize, 0), @as(usize, 4), @as(usize, 1),
+        });
+        send(void, encoder, offset, .{ @as(usize, 0), @as(usize, 1) });
+    }
+
+    /// What the last frame of a slot had, until the next one is drawn. Its videos may be left out.
+    pub fn shapes_of(renderer: *const Renderer, slot: u32) []const scene.Primitive {
+        const shapes: [*]const scene.Primitive = @ptrCast(@alignCast(
+            renderer.frames[slot].instances.bytes.ptr,
+        ));
+        return shapes[0..renderer.primitives_max];
+    }
+
+    /// Until the graphics card has the last frame of a slot in its order, which is long before it
+    /// is drawn. Another program that uses its image waits by itself from then on.
+    pub fn wait_in_order(renderer: *const Renderer, slot: u32) void {
+        send(void, renderer.frames[slot].command, "waitUntilScheduled", .{});
     }
 
     /// Whether the last frame of a slot left the graphics card. Asked once for each frame.

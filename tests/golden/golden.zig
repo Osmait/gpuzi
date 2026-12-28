@@ -17,6 +17,7 @@ const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
 const straight_lines = @import("straight_lines.zig");
 const posed_pieces = @import("posed_pieces.zig");
+const repainted = @import("repainted.zig");
 const glyph_cases = @import("glyph_cases.zig");
 const png = @import("png.zig");
 const control_cases = @import("control_cases.zig");
@@ -69,6 +70,7 @@ pub fn main(init: std.process.Init) !void {
     const widened = wide_colors.check(arena, &device);
     const straight = straight_lines.check(arena, &device);
     const joined = posed_pieces.check(arena, &device);
+    const changed = repainted.check(arena, &device);
     device.deinit();
     const failures = try passed;
     try flown;
@@ -76,6 +78,7 @@ pub fn main(init: std.process.Init) !void {
     try widened;
     try straight;
     try joined;
+    try changed;
     if (failures > 0) return error.ImagesDiffer;
     // Asked after the end, because forgotten objects are reported while closing.
     if (device.message_count.load(.monotonic) > 0) return error.ValidationComplained;
@@ -103,6 +106,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.patterns",
             "golden.posed_images",
             "golden.posed_pieces",
+            "golden.repainted",
             "golden.videos",
             "golden.image_app",
             "golden.striped_letters",

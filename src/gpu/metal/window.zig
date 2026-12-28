@@ -1,16 +1,18 @@
-//! Shows frames in the layer of a window of a Mac. `FrameSchedule` decides, as with Vulkan. What
-//! it calls a swapchain is here the size of the images that the layer lends.
+//! Shows frames in the layer of a window of a Mac, in images of its own (ADR 0149).
+//! `FrameSchedule` decides, as with Vulkan. What it calls a swapchain is here the size of the
+//! images.
 
 const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
-const Format = @import("renderer.zig").Format;
+const Damage = @import("../damage.zig").Damage;
 const Frame = @import("../frame_schedule.zig").Frame;
 const FrameSchedule = @import("../frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("../glyphs.zig").Glyphs;
-const ImageQueue = @import("../image_queue.zig").ImageQueue;
 const Id = objc.Id;
+const Choice = @import("../image_set.zig").ImageSet.Choice;
+const LayerImages = @import("layer_images.zig").LayerImages;
 const Picture = @import("picture.zig").Picture;
 const Popup = @import("popups.zig").Popup;
 const PopupDraw = @import("../popups.zig").PopupDraw;
@@ -24,14 +26,10 @@ const send = objc.send;
 const swap_red_and_blue = @import("../picture_pixels.zig").swap_red_and_blue;
 const assert = stdx.assert;
 
-const ColorSpace = *const opaque {};
-extern const kCGColorSpaceSRGB: *const opaque {};
-extern const kCGColorSpaceDisplayP3: *const opaque {};
-extern fn CGColorSpaceCreateWithName(*const anyopaque) callconv(.c) ?ColorSpace;
-extern fn CGColorSpaceRelease(?ColorSpace) callconv(.c) void;
-
 /// Recover, choose the size of the images, and draw.
 const steps_max = 3;
+/// Who draws more often than this is moving something, and needs all its images.
+const rest_after_ns = 80 * std.time.ns_per_ms;
 
 pub const Window = struct {
     device: *Device,
@@ -42,11 +40,12 @@ pub const Window = struct {
     glyphs: Glyphs,
     durations: [frames_in_flight]?u64 = @splat(null),
     popups: [popups_max]Popup = @splat(.{}),
-    queue: ImageQueue = .{},
-    is_behind: bool = false,
+    images: LayerImages = .{},
+    /// What the last frame that was drawn had. Null when nothing is known of it.
+    last: ?Last = null,
 
     pub const Options = struct {
-        /// The `CAMetalLayer`. It must outlive the window.
+        /// A `CALayer` whose contents nobody else sets. It must outlive the window.
         surface: *anyopaque,
         size: Size,
         /// Only for a compositor that shows a part of an image. A layer shows all of it.
@@ -64,7 +63,16 @@ pub const Window = struct {
     };
 
     /// A frame that only needs its content.
-    pub const Started = Frame;
+    pub const Started = struct { frame: Frame, image: Choice };
+
+    const Last = struct {
+        slot: u32,
+        shapes_count: u32,
+        background: scene.Color,
+        /// Since then another glyph may be where one of that frame was.
+        evicted_count: u64,
+        time_ns: u64,
+    };
 
     /// The first window, with a device that was only prepared.
     pub fn init(
@@ -126,12 +134,13 @@ pub const Window = struct {
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
         });
-        prepare_layer(window.layer_of(), window.device, window.options.colors);
     }
 
     fn destroy_objects(window: *Window) void {
         if (window.renderer) |*renderer| renderer.deinit();
         window.renderer = null;
+        window.images.forget_all();
+        window.last = null;
         window.durations = @splat(null);
     }
 
@@ -154,7 +163,7 @@ pub const Window = struct {
         return window.schedule.window;
     }
 
-    /// A layer that is too large gives no image, and nothing is told of its size.
+    /// The system says when one is too large, and nothing is told of its size.
     pub fn limited(_: *const Window, size: Size) Size {
         return size;
     }
@@ -189,20 +198,22 @@ pub const Window = struct {
         // A lost one is opened again below, or given up.
         if (!window.schedule.lost) {
             try window.need_open();
-            _ = try window.check();
+            _ = try window.hear_finished();
         }
         for (0..steps_max) |_| switch (window.schedule.next()) {
             .wait => return null,
             .recover => try window.recover(),
             .give_up => return error.DeviceLost,
             .create_swapchain => |request| {
-                set_image_size(window.layer_of(), request.size);
+                window.images.forget_all();
                 window.schedule.swapchain_created(request.index);
                 while (window.schedule.reclaim()) |_| {}
             },
             .draw => |frame| {
+                // Before the app does its part, which would be for nothing.
+                const image = window.images.choose() orelse return null;
                 window.glyphs.start_frame(frame.slot, window.renderer.?.staging(frame.slot));
-                return frame;
+                return .{ .frame = frame, .image = image };
             },
         };
         return null;
@@ -211,39 +222,62 @@ pub const Window = struct {
     /// Returns false if the frame will not be seen.
     pub fn finish(
         window: *Window,
-        frame: Started,
+        started: Started,
         background: scene.Color,
         content: []const scene.Primitive,
     ) Renderer.Error!bool {
         const pool: objc.Pool = .start();
         defer pool.end();
+        const frame = started.frame;
+        const size = window.frame_size();
+        const renderer = &window.renderer.?;
+        const image = try window.images.take(
+            started.image,
+            window.device,
+            size,
+            window.options.colors,
+        );
+        const to_draw = window.glyphs.to_draw(background, content);
+        const change = window.change_to(background, content, to_draw.videos != null);
         window.schedule.submitted(frame);
-        // As late as it can be, because the layer has only three to lend.
-        const asked_ns = now_ns();
-        const drawable = send(Id, window.layer_of(), "nextDrawable", .{}) orelse {
-            // Its glyphs never left, so the next frame starts with the same ones to bring.
-            window.schedule.rendered(frame.slot);
-            window.schedule.released(frame.swapchain);
-            return false;
-        };
-        if (window.queue.waited(now_ns() - asked_ns)) window.is_behind = true;
-        window.renderer.?.draw(frame.slot, .{
-            .texture = send(Id, drawable, "texture", .{}),
-            .size = window.frame_size(),
-            .after = .{ .present = drawable },
-        }, window.glyphs.to_draw(background, content)) catch |failure| {
+        const damage = window.images.set.draw(image.index, frame.slot, change);
+        renderer.draw(frame.slot, .{
+            .texture = image.texture,
+            .size = size,
+            // What is seen through is not painted over what was there.
+            .area = if (background.alpha == 255) damage.area_in(size) else null,
+            .after = .nothing,
+        }, to_draw) catch |failure| {
             if (failure != error.DeviceLost) return failure;
             window.schedule.device_lost();
             return false;
         };
         window.glyphs.submitted(frame.slot);
+        window.last = .{
+            .slot = frame.slot,
+            .shapes_count = @intCast(content.len),
+            .background = background,
+            .evicted_count = window.glyphs.evicted_count(),
+            .time_ns = now_ns(),
+        };
+        // The screen is another program, and only waits for what the graphics card has in order.
+        renderer.wait_in_order(frame.slot);
+        window.images.show(window.layer_of());
         return true;
     }
 
-    /// The next refresh should pass without a frame, once: all of them are seen one later.
-    pub fn take_behind(window: *Window) bool {
-        defer window.is_behind = false;
-        return window.is_behind;
+    /// What is different from the last frame, whose shapes are still in the memory of its slot.
+    fn change_to(
+        window: *const Window,
+        background: scene.Color,
+        content: []const scene.Primitive,
+        has_videos: bool,
+    ) Damage {
+        const last = window.last orelse return .everything;
+        if (!std.meta.eql(last.background, background)) return .everything;
+        if (last.evicted_count != window.glyphs.evicted_count()) return .everything;
+        const before = window.renderer.?.shapes_of(last.slot)[0..last.shapes_count];
+        return .between(before, content, has_videos);
     }
 
     /// Draws a popup after a frame that `finish` accepted. Returns false when it keeps the last
@@ -301,13 +335,21 @@ pub const Window = struct {
         return picture;
     }
 
+    /// Whether somebody has to ask again with `check`.
     pub fn is_rendering(window: *const Window) bool {
-        return window.schedule.is_rendering();
+        return window.schedule.is_rendering() or window.images.set.is_restless();
     }
 
-    /// Hears about the frames in progress. Returns false if the device was lost, and with it
-    /// perhaps what is on the screen.
+    /// Hears about the frames in progress, and lets the images that are not seen rest when nobody
+    /// draws. Returns false if the device was lost, and with it perhaps what is on the screen.
     pub fn check(window: *Window) Renderer.Error!bool {
+        if (!try window.hear_finished()) return false;
+        const last = window.last orelse return true;
+        if (now_ns() - last.time_ns >= rest_after_ns) window.images.rest();
+        return true;
+    }
+
+    fn hear_finished(window: *Window) Renderer.Error!bool {
         if (window.schedule.lost) return false;
         const renderer = &(window.renderer orelse return true);
         for (window.schedule.slots, 0..) |swapchain, index| {
@@ -322,7 +364,8 @@ pub const Window = struct {
             }
             window.schedule.rendered(slot);
             window.glyphs.rendered(slot);
-            // The layer keeps the books of its images, so they are given back at once.
+            window.images.set.rendered(slot);
+            // `ImageSet` keeps the books of the images, so they are given back at once.
             window.schedule.released(swapchain.?);
         }
         while (window.schedule.reclaim()) |_| {}
@@ -344,25 +387,4 @@ fn now_ns() u64 {
     var time: std.c.timespec = undefined;
     assert(std.c.clock_gettime(.MONOTONIC, &time) == 0);
     return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
-}
-
-/// Before anything is drawn in a layer, which has no device until then.
-pub fn prepare_layer(layer: Id, device: *const Device, colors: stdx.Colors) void {
-    send(void, layer, "setDevice:", .{device.handle});
-    send(void, layer, "setPixelFormat:", .{@as(usize, @backingInt(Format.bgra8))});
-    // Without one the numbers would be the ones of each screen, whose red is another red.
-    const space = CGColorSpaceCreateWithName(switch (colors) {
-        .srgb => kCGColorSpaceSRGB,
-        .display_p3 => kCGColorSpaceDisplayP3,
-    });
-    defer CGColorSpaceRelease(space);
-    send(void, layer, "setColorspace:", .{space});
-}
-
-pub fn set_image_size(layer: Id, size: Size) void {
-    const wanted: objc.Size = .{
-        .width = @floatFromInt(size.width),
-        .height = @floatFromInt(size.height),
-    };
-    send(void, layer, "setDrawableSize:", .{wanted});
 }

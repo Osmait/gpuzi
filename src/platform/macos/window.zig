@@ -408,12 +408,6 @@ pub const MacWindow = struct {
         window.surfaces[which.index()].?.show_popups(boxes);
     }
 
-    /// The frame that is on its way is told as taken one refresh later, so that the ones that wait
-    /// for the screen get there.
-    pub fn skip_refresh(window: *MacWindow, which: WindowIndex) void {
-        window.surfaces[which.index()].?.skips_refresh = true;
-    }
-
     /// After the frame that left them their place.
     pub fn place_native_views(
         window: *MacWindow,

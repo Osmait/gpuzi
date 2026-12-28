@@ -4,6 +4,8 @@ Status: accepted
 
 Closes: nothing.
 
+ADR 0149 took the place of point 4.
+
 ## Decision
 
 1. **The computer is asked for its fonts in a thread** when the app brings all the families that it names. The

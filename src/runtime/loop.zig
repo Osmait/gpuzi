@@ -767,9 +767,6 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 part.pending = .lost;
                 loop.window.commit(window);
             }
-            if (comptime @hasDecl(Target, "take_behind") and @hasDecl(Window, "skip_refresh")) {
-                if (part.target.take_behind()) loop.window.skip_refresh(window);
-            }
             if (comptime @hasDecl(Window, "place_native_views")) if (view.native_views) |ask| {
                 loop.window.place_native_views(window, &ask(view.context, window));
             };

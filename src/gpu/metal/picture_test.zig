@@ -1,4 +1,4 @@
-//! A window of a Mac that is painted into a picture. Its layer is on no screen, and lends its
+//! A window of a Mac that is painted into a picture. Its layer is on no screen, and takes the
 //! images all the same.
 
 const std = @import("std");
@@ -19,7 +19,7 @@ test "metal: the picture of a window has red first, and lives longer than the wi
         else => return failure,
     };
     defer device.deinit();
-    const layer = objc.new("CAMetalLayer");
+    const layer = objc.new("CALayer");
     defer objc.release(layer);
     var content: scene.Scene = try .init(allocator, 2);
     defer content.deinit(allocator);

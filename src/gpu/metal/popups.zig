@@ -1,9 +1,10 @@
 //! The popups of a window of a Mac (ADR 0038). Each one has its own layer, and draws its part of
 //! the scene after the frame of the window, with the glyphs of the window. They are not paced: the
-//! window is.
+//! window is. Their layers lend the images, which are small and last as long as the popup.
 
 const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
+const Format = @import("renderer.zig").Format;
 const Id = objc.Id;
 const NamedVideos = @import("renderer.zig").NamedVideos;
 const PopupDraw = @import("../popups.zig").PopupDraw;
@@ -11,9 +12,9 @@ const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("../frame_schedule.zig").Size;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
-const prepare_layer = @import("window.zig").prepare_layer;
 const send = objc.send;
-const set_image_size = @import("window.zig").set_image_size;
+const color_space_of = @import("color_space.zig").color_space_of;
+const release_space = @import("color_space.zig").CGColorSpaceRelease;
 const assert = stdx.assert;
 
 pub const Popup = struct {
@@ -59,3 +60,20 @@ pub const Popup = struct {
         return true;
     }
 };
+
+/// Before anything is drawn in a layer, which has no device until then.
+fn prepare_layer(layer: Id, device: *const Device, colors: stdx.Colors) void {
+    send(void, layer, "setDevice:", .{device.handle});
+    send(void, layer, "setPixelFormat:", .{@as(usize, @backingInt(Format.bgra8))});
+    const space = color_space_of(colors);
+    defer release_space(space);
+    send(void, layer, "setColorspace:", .{space});
+}
+
+fn set_image_size(layer: Id, size: Size) void {
+    const wanted: objc.Size = .{
+        .width = @floatFromInt(size.width),
+        .height = @floatFromInt(size.height),
+    };
+    send(void, layer, "setDrawableSize:", .{wanted});
+}

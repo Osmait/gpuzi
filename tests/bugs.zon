@@ -1769,8 +1769,8 @@
             .what = "On a Mac, after one late frame all the next ones waited for their image, and were seen a refresh later",
             .class = .speed,
             .checks = .{
-                "test.gpu.image queue: after a late frame one refresh passes, and nobody waits any more",
-                "test.gpu.image queue: a screen that always makes them wait loses almost no refresh",
+                "test.gpu.image set: a still screen gives each image back, and two are enough",
+                "test.gpu.image set: a screen that never gives an image back does not stop the window",
             },
             .elsewhere = "Vulkan, where the compositor says when it takes each frame and at most two wait",
             .general = .{ .none = "it takes the queue of a real screen, and no frame is lost" },

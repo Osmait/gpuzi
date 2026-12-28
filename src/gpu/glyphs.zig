@@ -427,6 +427,13 @@ pub const Glyphs = struct {
         for (&glyphs.atlases.values) |*atlas| atlas.frame_finished(oldest - 1);
     }
 
+    /// How many ever had to leave their place, where another one may be since then.
+    pub fn evicted_count(glyphs: *const Glyphs) u64 {
+        var count: u64 = 0;
+        for (&glyphs.atlases.values) |*atlas| count += atlas.evicted_count;
+        return count;
+    }
+
     /// The device is gone, with both atlases and every frame. All glyphs have to be added again.
     pub fn forget_all(glyphs: *Glyphs) void {
         for (&glyphs.atlases.values) |*atlas| atlas.forget_all();
