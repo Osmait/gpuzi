@@ -2675,6 +2675,15 @@
         .failure = "error: WrongCell",
     },
     .{
+        .name = "absolute_box_forgets_the_padding",
+        .layer = "layout",
+        .file = "engine.zig",
+        .find = ".start => whole - start,",
+        .replace = ".start => whole,",
+        .system = "layout",
+        .failure = "error: LeavesItsParent",
+    },
+    .{
         .name = "wider_item_not_told_to_its_grid",
         .layer = "layout",
         .file = "engine.zig",

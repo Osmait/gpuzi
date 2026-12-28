@@ -8,6 +8,8 @@ What an app may notice:
 
 - A frame that shows what is on the screen already is not sent. In a test, `HeadlessApp.frame_count` counts the ones
   that are, and `same_count` the others.
+- An absolute element without `inset` at the left nor at the right takes the width from where it starts to the edge of
+  its parent, and not all of the parent. One with a long text in a parent with padding is narrower by that padding.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

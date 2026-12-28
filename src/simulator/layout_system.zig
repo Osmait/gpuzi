@@ -90,6 +90,8 @@ pub const LayoutSystem = struct {
         row_wrapped,
         column_wrapped,
         items_overflowed,
+        /// One that is out of the flow and says nothing else took all the room that it had.
+        absolute_wrapped,
         /// Two that follow each other in the tree and go the other way round.
         order_reversed,
         /// A height came from a width.
@@ -418,6 +420,7 @@ pub const LayoutSystem = struct {
         }
         try system.check_cells();
         try system.check_lines();
+        try system.check_absolutes();
         if (allowed) |limit| {
             if (engine.visited_count > limit) return error.WorkWithoutReason;
             if (engine.changed_count > 0) return error.ChangedForNothing;
@@ -529,6 +532,34 @@ pub const LayoutSystem = struct {
                 }
                 before = if (stays) child else none;
             }
+        }
+    }
+
+    /// What is out of the flow and says neither where nor how wide stays inside of its parent, or
+    /// is as narrow as it can be.
+    fn check_absolutes(system: *LayoutSystem) !void {
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            const parent = system.parent[node];
+            if (parent == none or system.grid[parent] != none) continue;
+            const style = &system.style[node];
+            if (style.position != .absolute or style.width != .auto) continue;
+            if (style.inset.left != .auto or style.inset.right != .auto) continue;
+            if (style.min_width != .auto or style.aspect != 0) continue;
+            const rect = system.engine.rects[node];
+            const range = system.engine.nodes[node].range;
+            const least = range.min + style.padding.left + style.padding.right;
+            if (rect.width <= least + 0.01) continue;
+            // An automatic margin takes nothing without insets.
+            const autos = style.margin_auto;
+            const start = rect.x - if (autos.left) 0 else style.margin.left;
+            const end = rect.x + rect.width + if (autos.right) 0 else style.margin.right;
+            const whole = system.engine.rects[parent].width;
+            if (start < -0.01 or end > whole + 0.01) return error.LeavesItsParent;
+            const most = range.max + style.padding.left + style.padding.right;
+            if (style.max_width != .auto or rect.width >= most - 0.01) continue;
+            system.situations.getPtr(.absolute_wrapped).* += 1;
         }
     }
 

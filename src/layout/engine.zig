@@ -855,9 +855,28 @@ pub const Engine = struct {
         if (style_rules.resolve(side.size, whole)) |width| return side.clamp(width, whole);
         const before = style_rules.resolve(side.inset_before, whole);
         const after = style_rules.resolve(side.inset_after, whole);
-        const space = whole - (before orelse 0) - (after orelse 0);
+        const space = if (before == null and after == null)
+            room_alone(tree, child, whole)
+        else
+            whole - (before orelse 0) - (after orelse 0);
         if (before != null and after != null) return side.stretched(space, whole);
         return side.clamp(engine.fitting_width(tree, child, space - side.margins()), whole);
+    }
+
+    /// The width that an absolute box without insets may take, from where it is placed to the edge
+    /// of its parent. In the middle, twice what there is to the closest edge.
+    fn room_alone(tree: Tree, child: u32, whole: f32) f32 {
+        const parent = tree.parent[child];
+        if (tree.grid_of(parent) != null) return whole;
+        const parent_style = &tree.style_of(parent);
+        const side: Side = .of(parent_style, .horizontal);
+        const start = side.padding_before;
+        const end = start + @max(whole - side.padding, 0);
+        return switch (place_alone(parent_style, &tree.style_of(child), .horizontal)) {
+            .start => whole - start,
+            .end => end,
+            .center => 2 * @min((start + end) / 2, whole - (start + end) / 2),
+        };
     }
 
     /// How tall the content is when nothing outside limits it, without the padding.
@@ -1445,22 +1464,12 @@ pub const Engine = struct {
         const parent_side: Side = .of(parent, axis);
         const left = @max(whole - parent_side.padding, 0) - size - side.margins();
         const free = engine.free_in(parent_node, axis, left);
-        const is_main = axis == Axis.main(parent.direction);
-        const offset = if (is_main)
-            switch (parent.justify_content) {
-                .start, .space_between => 0,
-                .end => free,
-                .center, .space_around, .space_evenly => free / 2,
-            }
-        else
-            align_offset(style_rules.align_of(parent, child), free);
-        const is_turned = if (is_main)
-            parent.reverse
-        else
-            parent.wrap and parent.wrap_reverse and
-                style_rules.align_of(parent, child) != .baseline;
-        const from_start = if (is_turned) free - offset else offset;
-        return parent_side.padding_before + side.margin_before + from_start;
+        const offset = switch (place_alone(parent, child, axis)) {
+            .start => 0,
+            .end => free,
+            .center => free / 2,
+        };
+        return parent_side.padding_before + side.margin_before + offset;
     }
 
     // Grids. The columns depend only on widths and the rows only on heights, as all of this.
@@ -1694,6 +1703,23 @@ pub const Engine = struct {
 /// unpacked, also when there is no `aspect`.
 fn width_asked(tree: Tree, parent: u32, child: u32) style_rules.Length {
     return style_rules.width_in(&tree.style_of(parent), &tree.style_of(child));
+}
+
+/// Where an item goes along one axis of a row or a column when it is the only one.
+fn place_alone(parent: *const Style, child: *const Style, axis: Axis) enum { start, center, end } {
+    const is_main = axis == Axis.main(parent.direction);
+    const mode: style_rules.Align = if (is_main) switch (parent.justify_content) {
+        .start, .space_between => .start,
+        .end => .end,
+        .center, .space_around, .space_evenly => .center,
+    } else style_rules.align_of(parent, child);
+    const is_turned = if (is_main) parent.reverse else parent.wrap and parent.wrap_reverse;
+    return switch (mode) {
+        .baseline => .start,
+        .start, .stretch => if (is_turned) .end else .start,
+        .end => if (is_turned) .start else .end,
+        .center => .center,
+    };
 }
 
 /// Whether an absolute box takes its width from a height that depends on the one of its parent.

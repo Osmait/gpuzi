@@ -1844,6 +1844,17 @@
             .elsewhere = "The pointer and the focus, which only left the first window, and the runs of the other checks",
             .general = .{ .check = "whole_app.mixed" },
         },
+        .{
+            .issue = 450,
+            .what = "An absolute element without insets took all the width of its parent and went out by the padding",
+            .class = .logic,
+            .checks = .{
+                "test.layout.layout: an absolute box without insets wraps before the edge of its parent",
+                "fault.absolute_box_forgets_the_padding",
+            },
+            .elsewhere = "Grids, where browsers count from the edge, and the heights, which nothing limits there",
+            .general = .{ .check = "fault.absolute_box_forgets_the_padding" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

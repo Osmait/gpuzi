@@ -435,6 +435,39 @@ test "layout: what keeps its start has its letters where they are seen" {
     };
 }
 
+test "layout: an absolute box without insets wraps before the edge of its parent" {
+    const Alone = struct { style: Style, x: f32, width: f32 };
+    // As Brave 159 places them, which is Chromium. Firefox does the same with what starts at the
+    // left. The others go out of their parent there, and the specification asks for these.
+    const cases = [_]Alone{
+        .{ .style = .{}, .x = 10, .width = 90 },
+        .{ .style = .{ .align_items = .center }, .x = 0, .width = 85 },
+        .{ .style = .{ .align_items = .end }, .x = 0, .width = 75 },
+        .{ .style = .{ .wrap = true, .wrap_reverse = true }, .x = 0, .width = 75 },
+        .{ .style = .{ .direction = .row }, .x = 10, .width = 90 },
+        .{ .style = .{ .direction = .row, .justify_content = .center }, .x = 0, .width = 85 },
+        .{ .style = .{ .direction = .row, .justify_content = .end }, .x = 0, .width = 75 },
+        .{ .style = .{ .direction = .row, .reverse = true }, .x = 0, .width = 75 },
+    };
+    var sample: Sample(7) = .{};
+    const parent = sample.add(none, .{});
+    const over = sample.add(parent, .{ .position = .absolute, .direction = .row, .wrap = true });
+    for (0..5) |_| _ = sample.add(over, fixed(20, 10));
+    // The same engine for all of them: where it goes also decides how wide it is.
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    engine.compute(sample.tree(), parent, .{ .width = 100, .height = 100 });
+    for (cases) |case| {
+        var style = case.style;
+        style.padding = .{ .left = 10, .right = 25 };
+        restyle(&engine, &sample, parent, style);
+        engine.compute(sample.tree(), parent, .{ .width = 100, .height = 100 });
+        try expectEqual(case.x, engine.rects[over].x);
+        try expectEqual(case.width, engine.rects[over].width);
+        try expectEqual(20, engine.rects[over].height);
+    }
+}
+
 test "layout: what the engine keeps of each box has a known size" {
     const kept = @sizeOf(std.meta.Child(@FieldType(Engine, "nodes"))) +
         @sizeOf(std.meta.Child(@FieldType(Engine, "items"))) + @sizeOf(Rect) +
