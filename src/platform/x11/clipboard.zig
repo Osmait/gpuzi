@@ -42,20 +42,21 @@ pub const Source = enum { clipboard, primary, drag };
 
 /// Something that comes from another program, in one piece or in many.
 pub const Reading = struct {
-    selection: u32,
-    property: u32,
+    asked: Asked,
     room: []u8,
     size: u64 = 0,
     /// It comes in pieces, and this is not the first one.
     in_pieces: bool = false,
     due_ns: u64,
 
+    pub const Asked = struct { selection: u32, target: u32, property: u32, time: u32 };
+
     pub const Result = union(enum) { waiting, failed, too_long, whole: []const u8 };
 
     pub fn start(
         server: *const Server,
         window: u32,
-        asked: struct { selection: u32, target: u32, property: u32, time: u32 },
+        asked: Asked,
         room: []u8,
     ) Reading {
         server.delete_property(window, asked.property);
@@ -68,8 +69,7 @@ pub const Reading = struct {
             .time = asked.time,
         }, "");
         return .{
-            .selection = asked.selection,
-            .property = asked.property,
+            .asked = asked,
             .room = room,
             .due_ns = now_ns() + duration_ns_max,
         };
@@ -77,14 +77,20 @@ pub const Reading = struct {
 
     /// The other program answered: the first piece, or that it does not have it.
     pub fn answered(reading: *Reading, server: *const Server, window: u32, event: View) Result {
-        if (event.read(u32, 20) != reading.property) return .failed;
-        const property = reading.take(server, window) orelse return .failed;
-        defer property.deinit();
-        if (property.kind() == server.atom(.INCR)) {
+        const property = event.read(u32, 20);
+        // A program that was too slow answers late, and that is not what was asked for last.
+        const asked = reading.asked;
+        if (event.read(u32, 12) != asked.selection or event.read(u32, 16) != asked.target or
+            event.read(u32, 4) != asked.time) return .waiting;
+        if (property != 0 and property != asked.property) return .waiting;
+        if (property == 0) return .failed;
+        const first = reading.take(server, window) orelse return .failed;
+        defer first.deinit();
+        if (first.kind() == server.atom(.INCR)) {
             reading.in_pieces = true;
             return .waiting;
         }
-        return reading.add(property) orelse reading.end();
+        return reading.add(first) orelse reading.end();
     }
 
     /// Another piece is there.
@@ -102,7 +108,7 @@ pub const Reading = struct {
     /// Taking it says that the next one may come.
     fn take(reading: *const Reading, server: *const Server, window: u32) ?Property {
         const size_max: u32 = @intCast(reading.room.len + 4);
-        return server.get_property(window, reading.property, size_max, .delete);
+        return server.get_property(window, reading.asked.property, size_max, .delete);
     }
 
     fn add(reading: *Reading, property: Property) ?Result {
@@ -118,6 +124,20 @@ pub const Reading = struct {
         // The room has one byte that is too much.
         if (reading.size >= reading.room.len) return .too_long;
         return .{ .whole = reading.room[0..reading.size] };
+    }
+};
+
+/// Where the other programs write what they are asked for. One that did not end may still write
+/// there, a piece each time that something is deleted, so the next one writes in the other.
+pub const Turns = struct {
+    is_second: bool = false,
+
+    pub fn choose(turns: Turns, places: [2]Atom) Atom {
+        return places[@intFromBool(turns.is_second)];
+    }
+
+    pub fn change(turns: *Turns) void {
+        turns.is_second = !turns.is_second;
     }
 };
 
@@ -142,6 +162,7 @@ pub const X11Clipboard = struct {
     /// What the app copied and nobody replaced.
     own: std.EnumArray(Source, ?Own) = .initFill(null),
     reading: ?struct { from: Selection, kind: Kind, step: Step, part: Reading } = null,
+    turns: Turns = .{},
     /// What the other program offers. The app says how long a text may be, and not how many names.
     names: [names_bytes_max]u8 align(4) = undefined,
     sendings: [sendings_max]?Sending = @splat(null),
@@ -277,7 +298,7 @@ pub const X11Clipboard = struct {
     }
 
     fn ask(clipboard: *X11Clipboard, source: Source, target: Atom, room: []u8) Reading {
-        const property: Atom = if (source == .primary) .GPUZI_PRIMARY else .GPUZI_TRANSFER;
+        const property = clipboard.turns.choose(.{ .GPUZI_TRANSFER, .GPUZI_TRANSFER_2 });
         return .start(clipboard.server, clipboard.window, .{
             .selection = clipboard.selection_of(source),
             .target = clipboard.server.atom(target),
@@ -302,7 +323,6 @@ pub const X11Clipboard = struct {
         const dragged = clipboard.server.atom(.XdndSelection);
         if (selection == dragged) return clipboard.drag.arrived(event);
         const reading = &(clipboard.reading orelse return);
-        if (reading.part.selection != selection) return;
         const result = reading.part.answered(clipboard.server, clipboard.window, event);
         clipboard.go_on(result);
     }
@@ -316,7 +336,7 @@ pub const X11Clipboard = struct {
             if (window != clipboard.window) return;
             clipboard.drag.property_changed(property);
             const reading = &(clipboard.reading orelse return);
-            if (reading.part.property != property or !reading.part.in_pieces) return;
+            if (reading.part.asked.property != property or !reading.part.in_pieces) return;
             return clipboard.go_on(reading.part.changed(clipboard.server, window));
         }
         for (&clipboard.sendings) |*slot| {
@@ -356,6 +376,10 @@ pub const X11Clipboard = struct {
     fn finish(clipboard: *X11Clipboard, result: ClipboardAnswer.Result) void {
         const reading = clipboard.reading.?;
         clipboard.reading = null;
+        switch (result) {
+            .too_slow, .too_long, .failed => clipboard.turns.change(),
+            else => {},
+        }
         clipboard.answer(reading.from, reading.kind, result);
     }
 

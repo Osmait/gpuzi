@@ -572,15 +572,17 @@ test "x11: how long a text may be says nothing of how many names it has" {
     var names: [12]u32 = @splat(77);
     names[11] = window.server.atom(.UTF8_STRING);
     for ([_][]const u8{ std.mem.sliceAsBytes(&names), "short" }, [_]u8{ 32, 8 }) |bytes, bits| {
+        if (bits == 32) try std.testing.expect(window.clipboard_access().read(.clipboard));
         pretended.properties[0] = .{
             .window = own,
             .name = transfer,
             .bits = bits,
             .bytes = bytes,
         };
-        if (bits == 32) try std.testing.expect(window.clipboard_access().read(.clipboard));
+        const target = window.server.atom(if (bits == 32) .TARGETS else .UTF8_STRING);
         pretended.say_numbers(selection_notify, &.{
-            .{ 8, own }, .{ 12, window.server.atom(.CLIPBOARD) }, .{ 20, transfer },
+            .{ 8, own },     .{ 12, window.server.atom(.CLIPBOARD) },
+            .{ 16, target }, .{ 20, transfer },
         });
         try window.wait(.{ .timeout_ms = 0 });
     }

@@ -1976,6 +1976,17 @@
             .elsewhere = "The first tag, clips, what `use` names, sheets of style, what is not seen, and 16,648 drawings of a computer, where none says them",
             .general = .{ .check = "images.drawings" },
         },
+        .{
+            .issue = 463,
+            .what = "In X11, after a paste that was too slow, the late answer of the other program was taken as the one of the next paste, which gave nothing",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: the late answer to a paste that ended is not the one of the next paste",
+                "test.platform.x11: what is pasted or dropped is whole and is what was asked for, whoever hangs",
+            },
+            .elsewhere = "What is dropped, the text that is selected, and a long text whose pieces go on after its paste ended. Wayland, macOS and Windows have a pipe or a call for each paste",
+            .general = .{ .none = "the simulated computer pastes in one step, and who answers what and when is only in the protocol of X11, so the check at random is a test of the platform with three programs that hang" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

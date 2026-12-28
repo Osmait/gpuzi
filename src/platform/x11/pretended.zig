@@ -31,7 +31,13 @@ pub const Request = struct {
     }
 };
 
-pub const Property = struct { window: u32, name: u32, bits: u8, bytes: []const u8 };
+pub const Property = struct {
+    window: u32,
+    name: u32,
+    kind: u32 = 1,
+    bits: u8,
+    bytes: []const u8,
+};
 
 pub const first_atom = 1000;
 pub const root = 100;
@@ -217,11 +223,15 @@ fn send_request(
     }
     request_count += 1;
     const map_window = 8;
+    const delete_property = 19;
     const set_owner = 22;
     if (request.major() == map_window) {
         const id = request.read(u32, 4);
         say_numbers(19, &.{ .{ 4, id }, .{ 8, id } });
     }
+    if (request.major() == delete_property) if (property_of(request)) |slot| {
+        slot.* = null;
+    };
     if (request.major() == set_owner) owner_asked = request.read(u32, 4);
     return @intCast(request_count);
 }
@@ -252,13 +262,16 @@ fn wait_for_reply(
         },
         get_owner => memory[8..12].* = @bitCast(owner orelse owner_asked),
         // Only that one has something to say, and it is the version of the protocol of dragging.
-        get_property => if (property_of(request)) |property| {
+        get_property => if (property_of(request)) |slot| {
+            const property = slot.*.?;
             const size: u32 = @intCast(property.bytes.len);
             memory[1] = property.bits;
             memory[4..8].* = @bitCast((size + 3) / 4);
-            memory[8..12].* = @bitCast(@as(u32, 1));
+            memory[8..12].* = @bitCast(property.kind);
             memory[16..20].* = @bitCast(size / (property.bits / 8));
             @memcpy(memory[32..][0..size], property.bytes);
+            const is_deleted = request.bytes[1] == 1;
+            if (is_deleted) slot.* = null;
         } else if (under != 0 and request.read(u32, 4) == under) {
             const version = 5;
             memory[1] = 32;
@@ -283,10 +296,10 @@ fn wait_for_reply(
     return memory;
 }
 
-fn property_of(request: *const Request) ?Property {
-    return for (properties) |slot| {
-        const property = slot orelse continue;
+fn property_of(request: *const Request) ?*?Property {
+    return for (&properties) |*slot| {
+        const property = slot.* orelse continue;
         if (property.window != request.read(u32, 4)) continue;
-        if (property.name == request.read(u32, 8)) break property;
+        if (property.name == request.read(u32, 8)) break slot;
     } else null;
 }

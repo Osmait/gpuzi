@@ -11,6 +11,7 @@ const DropNews = @import("../drop.zig").DropNews;
 const Places = @import("places.zig").Places;
 const Point = @import("../input.zig").Point;
 const Reading = @import("clipboard.zig").Reading;
+const Turns = @import("clipboard.zig").Turns;
 const Server = @import("server.zig").Server;
 const View = wire.View;
 const X11Clipboard = @import("clipboard.zig").X11Clipboard;
@@ -38,6 +39,7 @@ pub const X11Drag = struct {
     said: struct { window: WindowIndex, kind: ?stdx.DropKind } = .{ .window = .main, .kind = null },
     /// It was let go, and the other program is giving it.
     reading: ?Arriving = null,
+    turns: Turns = .{},
     going: ?Going = null,
 
     const Coming = struct {
@@ -201,7 +203,7 @@ pub const X11Drag = struct {
         arriving.part = .start(server, drag.clipboard.window, .{
             .selection = server.atom(.XdndSelection),
             .target = server.atom(name),
-            .property = server.atom(.GPUZI_DROP),
+            .property = server.atom(drag.turns.choose(.{ .GPUZI_DROP, .GPUZI_DROP_2 })),
             .time = time,
         }, room);
         drag.reading = arriving;
@@ -216,7 +218,7 @@ pub const X11Drag = struct {
 
     pub fn property_changed(drag: *X11Drag, property: u32) void {
         const reading = &(drag.reading orelse return);
-        if (reading.part.property != property or !reading.part.in_pieces) return;
+        if (reading.part.asked.property != property or !reading.part.in_pieces) return;
         drag.go_on(reading.part.changed(drag.server_of(), drag.clipboard.window));
     }
 
@@ -228,6 +230,7 @@ pub const X11Drag = struct {
         };
         const reading = drag.reading.?;
         drag.reading = null;
+        if (result != .whole) drag.turns.change();
         drag.finish(&reading, bytes);
     }
 

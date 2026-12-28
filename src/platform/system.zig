@@ -233,6 +233,7 @@ test {
         _ = @import("wayland.zig");
         _ = @import("x11/window_test.zig");
         _ = @import("x11/drag_test.zig");
+        _ = @import("x11/paste_test.zig");
         _ = @import("x11/script_test.zig");
         _ = @import("x11/window_more_test.zig");
         _ = @import("wayland_clipboard.zig");

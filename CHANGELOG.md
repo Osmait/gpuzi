@@ -40,6 +40,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In Linux, text is seen when the font of the person only has pictures in black and white, as Terminus in its `.otb`: the next font has its turn, and `list_font_families` leaves that one out.
 - An SVG whose names have another prefix than `svg:`, as Python writes them, is read.
 - An SVG with `transform-origin` in another place than the start, or with the size or the place of a shape in a style (`style="r:20px"`), is refused with `error.Unsupported`. It was drawn without them.
+- In X11, a paste after one that was too slow gives what was copied, and not the late answer to the first one. The same for what is dropped.
 
 ## 0.9.0, 2026-12-27
 
