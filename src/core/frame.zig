@@ -1433,6 +1433,9 @@ pub const Frame = struct {
     // Scrolling (ADR 0021), in `frame_scrolling.zig`.
 
     pub const scroll = scrolling.scroll;
+    pub const HeldScroll = scrolling.Held;
+    pub const hold_scroll = scrolling.hold_scroll;
+    pub const scroll_held = scrolling.scroll_held;
     pub const wheel = scrolling.wheel;
     pub const thumb_at = scrolling.thumb_at;
     pub const drag_thumb = scrolling.drag_thumb;

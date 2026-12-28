@@ -1987,6 +1987,18 @@
             .elsewhere = "What is dropped, the text that is selected, and a long text whose pieces go on after its paste ended. Wayland, macOS and Windows have a pipe or a call for each paste",
             .general = .{ .none = "the simulated computer pastes in one step, and who answers what and when is only in the protocol of X11, so the check at random is a test of the platform with three programs that hang" },
         },
+        .{
+            .issue = 465,
+            .what = "A finger that moved a page began to scroll a list as soon as it came under the place where the finger had come down",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.touch: a finger goes on with what it scrolls, whatever comes under where it began",
+                "test.runtime.touch: a finger goes on with the page when the list under it goes away",
+                "test.runtime.touch: only what was under a finger when it came down scrolls with it",
+            },
+            .elsewhere = "What the mouse and a finger drag, which is held by its key, and the bar of a list, by its area. A wheel has no start, and moves what is under the pointer",
+            .general = .{ .none = "the simulations of what scrolls have no fingers, which only the runtime knows, so the check at random, with a model of a page and a list, is a test of the runtime" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

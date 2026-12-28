@@ -607,6 +607,7 @@ test {
     _ = @import("written.zig");
     _ = @import("text_test.zig");
     _ = @import("touch_test.zig");
+    _ = @import("finger_nested_test.zig");
     _ = @import("title_bar_test.zig");
     _ = @import("alerts_test.zig");
     _ = @import("atspi/answers_test.zig");

@@ -41,6 +41,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - An SVG whose names have another prefix than `svg:`, as Python writes them, is read.
 - An SVG with `transform-origin` in another place than the start, or with the size or the place of a shape in a style (`style="r:20px"`), is refused with `error.Unsupported`. It was drawn without them.
 - In X11, a paste after one that was too slow gives what was copied, and not the late answer to the first one. The same for what is dropped.
+- A finger goes on with what it began to scroll until it goes up. A list that came under the place where it had come down took the rest of the movement.
 
 ## 0.9.0, 2026-12-27
 

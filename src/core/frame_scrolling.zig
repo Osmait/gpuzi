@@ -203,6 +203,28 @@ pub fn scroll(frame: *Frame, x: f32, y: f32, distance: Distance) void {
     _ = scroll_until(frame, area.scroll, scroll_end(frame, area.scroll), distance);
 }
 
+/// What scrolls with a finger from where it came down until it goes up, whatever is there later.
+pub const Held = struct {
+    innermost: ScrollRef = .nobody,
+    /// Around it, as it was last seen. It goes on with the finger when the other one goes away.
+    around: ScrollRef = .nobody,
+};
+
+pub fn hold_scroll(frame: *Frame, x: f32, y: f32) Held {
+    const area = frame.area_at(x, y) orelse return .{};
+    return .{ .innermost = area.scroll };
+}
+
+/// As a wheel does, over what was held.
+pub fn scroll_held(frame: *Frame, held: *Held, distance: Distance) void {
+    const scrolls = &frame.tree.scrolls;
+    if (scrolls.get(held.innermost) == null) held.* = .{ .innermost = held.around };
+    const entry = scrolls.get(held.innermost) orelse return;
+    held.around = entry.outer;
+    const from = held.innermost;
+    _ = scroll_until(frame, from, scroll_end(frame, from), distance);
+}
+
 /// Where a wheel stops going outwards: at what is modal, or at the window.
 fn scroll_end(frame: *Frame, innermost: ScrollRef) ScrollRef {
     const shot = frame.presented() orelse return .nobody;

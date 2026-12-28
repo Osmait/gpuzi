@@ -2,6 +2,7 @@
 //! came down. Over something that can be dragged, it is as the left button from the start.
 
 const std = @import("std");
+const core = @import("core");
 const platform = @import("platform");
 const Gesture = @import("gesture.zig").Gesture;
 const InputEvent = @import("loop.zig").InputEvent;
@@ -12,6 +13,8 @@ pub const Finger = struct {
     start: platform.Point = .{ .x = 0, .y = 0 },
     last: platform.Point = .{ .x = 0, .y = 0 },
     does: Does = .nothing,
+    /// Of what was under it when it came down.
+    held: core.Frame.HeldScroll = .{},
 
     const Does = enum {
         /// It is up, or it only closed something.
@@ -63,6 +66,7 @@ pub const Finger = struct {
         if (ui.close_floats(&state)) return;
         finger.does = if (Gesture.can_hold(ui, point)) .drags else .taps;
         if (finger.does == .drags) ui.gesture.press(ui, with_state(event, &state));
+        if (finger.does == .taps) finger.held = ui.here().hold_scroll(point.x, point.y);
     }
 
     fn move(finger: *Finger, ui: *Ui, point: platform.Point, time_ns: u64) void {
@@ -73,8 +77,7 @@ pub const Finger = struct {
         if (finger.does == .taps) return;
         if (finger.does == .scrolls) {
             // What is under the finger stays under it, so it goes the other way than a wheel.
-            const at = finger.start;
-            ui.here().scroll(at.x, at.y, .{
+            ui.here().scroll_held(&finger.held, .{
                 .x = finger.last.x - point.x,
                 .y = finger.last.y - point.y,
             });
