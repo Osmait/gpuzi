@@ -2043,6 +2043,17 @@
             .elsewhere = "Every property that a style or an attribute says, the stops of a gradient, and the functions that only the browsers know, such as `oklch()`, which librsvg and resvg pass over as here",
             .general = .{ .check = "images.drawings" },
         },
+        .{
+            .issue = 468,
+            .what = "A letter that is much wider than its size, as U+FDFD, was not painted at all once its start was out at the left",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.field: a letter that is wider than the field is seen while the caret is after it",
+                "test.scene.scene: a letter is there while any of its width is inside, however wide it is",
+            },
+            .elsewhere = "The three dots of a text that is cut, letters of a part with another size, and how a painted letter is cut, which knows its picture",
+            .general = .{ .none = "every letter of the simulations is half as wide as its size, and the model of the frame knows them by that, so the check of every place is a test of the scene" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

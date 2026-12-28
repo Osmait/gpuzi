@@ -327,6 +327,8 @@ pub const NamedGlyph = struct {
     x: f32,
     y: f32,
     size: f32,
+    /// How far the next letter goes after it. A few are more than ten times as wide as their size.
+    advance: f32 = 0,
     /// The font and the glyph. The scene does not look inside.
     name: u32,
     color: Color,
@@ -814,15 +816,16 @@ pub const Scene = struct {
     }
 
     /// Nobody knows yet how far its picture reaches, so it counts as seen when some part of three
-    /// times its size around it is.
+    /// times its size around it is, or of all that it moves the next one.
     pub fn add_named_glyph(scene: *Scene, glyph: NamedGlyph) error{SceneFull}!void {
         assert(std.math.isFinite(glyph.x));
         assert(std.math.isFinite(glyph.y));
         assert(glyph.size > 0);
+        assert(std.math.isFinite(glyph.advance));
         const reach: Clip = .{
             .left = glyph.x - glyph.size,
             .top = glyph.y - 2 * glyph.size,
-            .right = glyph.x + 2 * glyph.size,
+            .right = glyph.x + glyph.size + @max(glyph.size, glyph.advance),
             .bottom = glyph.y + glyph.size,
         };
         try scene.add(reach, .{
@@ -1432,6 +1435,33 @@ test "scene: a corner is as round as it is said, however round the others are" {
                 const step = (2 * half + 1) / 255;
                 try std.testing.expectApproxEqAbs(@min(corner, half), painted, step);
             }
+        }
+    }
+}
+
+test "scene: a letter is there while any of its width is inside, however wide it is" {
+    var scene: Scene = try .init(std.testing.allocator, 4);
+    defer scene.deinit(std.testing.allocator);
+    const size = 10;
+    for ([_]f32{ 0, 5, 20, 122 }) |advance| {
+        for (0..400) |place| {
+            const x = @as(f32, @floatFromInt(place)) - 200;
+            scene.clear();
+            scene.push_clip(.{ .x = 0, .y = 0, .width = 100, .height = 40 });
+            defer scene.pop_clip();
+            try scene.add_named_glyph(.{
+                .x = x,
+                .y = 20,
+                .size = size,
+                .advance = advance,
+                .name = 1,
+                .color = .{ .red = 1, .green = 2, .blue = 3 },
+            });
+            const is_inside = x + advance > 0 and x < 100;
+            if (is_inside) try std.testing.expectEqual(1, scene.count);
+            // And one that is far is not.
+            const is_far = x + advance + size < 0 or x > 100 + size;
+            if (is_far and advance >= size) try std.testing.expectEqual(0, scene.count);
         }
     }
 }

@@ -46,6 +46,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A small corner is painted as it is said when the others have a large number, such as 9,999. It was painted sharp.
 - In X11, a wheel that turns while the pointer enters a window does not scroll the other way.
 - An SVG whose colors are `var(--name, color)` or `hwb()` has those colors. One that gives a value to a name and asks for it is refused with `error.Unsupported`.
+- A letter that is much wider than its size, as `﷽`, is painted while any part of it is inside of its field.
 
 ## 0.9.0, 2026-12-27
 

@@ -1396,6 +1396,7 @@ pub const Seen = struct {
             .x = x + @as(f32, @floatFromInt(glyph.x)) * per_part,
             .y = seen.row.baseline - @as(f32, @floatFromInt(glyph.y)) * per_part,
             .size = size,
+            .advance = glyph.advance * seen.entry.style.size,
             .name = @bitCast(glyph.name),
             .color = color,
         };
