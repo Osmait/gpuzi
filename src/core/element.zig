@@ -224,6 +224,7 @@ fn kept_from(element: *const Element, style: *const layout.Style) Kept {
         const is_style = comptime std.mem.eql(u8, name, "style");
         @field(kept, name) = if (is_style) .from(style) else @field(element, name);
     }
+    kept.style = kept.style.cutting(element.clips or element.scroll != null);
     return kept;
 }
 

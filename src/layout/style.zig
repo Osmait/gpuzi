@@ -87,6 +87,10 @@ pub const Style = struct {
     /// The width divided by the height. Zero is none. A height that is `auto` follows the width,
     /// and a width that is `auto` follows a height in points. What stretches does not follow: an
     /// image in a row wants another `align_self`, as in CSS.
+    ///
+    /// The side that follows is no less than what is inside needs, unless `min_width` or
+    /// `min_height` says a number for it, also zero. What clips or scrolls keeps its shape, and so
+    /// does what has nothing inside, neither boxes nor a text: an image, a drawing or a `content`.
     aspect: f32 = 0,
     grow: f32 = 0,
     shrink: f32 = 1,
@@ -362,27 +366,32 @@ pub inline fn follows_width(style: *const Style) bool {
     return style.aspect > 0 and style.height == .auto;
 }
 
+pub const Followed = packed struct(u2) { width: bool = false, min_width: bool = false };
+
 /// Writes the lengths that `aspect` gives before any layout, for which only points count. After it,
-/// a box with both sizes has no `aspect`, unless its width is the one that came from the height:
-/// then it returns true.
-pub fn settle_aspect(style: *Style) bool {
-    if (style.aspect == 0) return false;
+/// a box with both sizes has no `aspect`, unless its width is the one that came from the height.
+/// Returns what was `auto` and has a length now.
+pub fn settle_aspect(style: *Style) Followed {
+    var followed: Followed = .{};
+    if (style.aspect == 0) return followed;
     if (style.width != .auto) {
         if (style.height != .auto) style.aspect = 0;
-        return false;
+        return followed;
     }
     if (style.height == .points) {
         const height = Side.of(style, .vertical).clamp(bounded(style.height.points), null);
         style.width = .{ .points = bounded(height * style.aspect) };
-        return true;
+        followed.width = true;
+        return followed;
     }
     if (style.min_width == .auto and style.min_height == .points) {
         style.min_width = .{ .points = bounded(style.min_height.points * style.aspect) };
+        followed.min_width = true;
     }
     if (style.max_width == .auto and style.max_height == .points) {
         style.max_width = .{ .points = bounded(style.max_height.points * style.aspect) };
     }
-    return false;
+    return followed;
 }
 
 /// The width that a child asks for. In a row of a known height, one that stretches and has an

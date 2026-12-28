@@ -49,6 +49,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A letter that is much wider than its size, as `﷽`, is painted while any part of it is inside of its field.
 - A screen reader hears and finds what is in a popup that goes past the edge of its window.
 - A finger goes on with the page when the list that it came down on goes away before it moves.
+- An element with an `aspect` grows when the text or the elements inside need more than its shape. They went out over what comes next.
 
 ## 0.9.0, 2026-12-27
 

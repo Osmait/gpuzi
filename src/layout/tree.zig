@@ -63,6 +63,14 @@ pub const Tree = struct {
         return .{ .min = style_rules.bounded(range.min), .max = style_rules.bounded(range.max) };
     }
 
+    /// Whether there is something in it that asks for room: other boxes, or a text. An image has
+    /// none, whatever its `content` says that it is by itself.
+    pub fn has_inside(tree: Tree, node: u32) bool {
+        if (tree.first_child[node] != none or tree.grid_of(node) != null) return true;
+        const leaves = tree.leaves orelse return false;
+        return leaves.widths(leaves.context, node) != null;
+    }
+
     pub fn leaf_height(tree: Tree, node: u32, width: f32) f32 {
         assert(width >= 0);
         const known = if (tree.leaves) |leaves|

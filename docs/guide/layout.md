@@ -109,7 +109,9 @@ Other things that a line can do, all of them in `style`:
   bottom.
 - `aspect` is the width divided by the height, such as `16.0 / 9.0`. Give the box a width of any kind and its
   height follows, or a height in points and its width does. What stretches does not follow: in a row, say
-  another `align_self`.
+  another `align_self`. A text or other boxes inside make it larger when they need more. With
+  `min_height = .{ .points = 0 }`, or `min_width` when the width follows, it keeps its shape and they go out of
+  it. An image keeps the shape always, and so does what clips or scrolls.
 
 `paint` has what few boxes need: a gradient, corners that are not all equal, and borders on some sides only.
 It is a pointer to a value that may be temporary, because it is copied.

@@ -29,6 +29,7 @@ pub const extent_max = @import("style.zig").extent_max;
 pub const none = @import("tree.zig").none;
 
 test {
+    _ = @import("aspect_tests.zig");
     _ = @import("browser_cases.zig");
     _ = @import("engine.zig");
     _ = @import("flex.zig");

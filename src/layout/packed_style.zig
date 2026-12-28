@@ -67,11 +67,13 @@ const Places = packed struct(u16) {
 const Cell = packed struct(u32) {
     column: PackedColumns,
     row: PackedRows,
-    /// `aspect` gave the width from the height.
-    width_followed: bool,
+    /// What `aspect` gave from the height, which nobody said.
+    followed: style_zig.Followed,
     /// Almost no box has one, and all of them are asked.
     has_aspect: bool,
-    _: u8 = 0,
+    /// Of a box with an `aspect`: what is larger than it is cut, or scrolls.
+    cuts: bool = false,
+    _: u6 = 0,
 };
 
 pub const PackedStyle = struct {
@@ -97,7 +99,7 @@ pub const PackedStyle = struct {
 
     pub fn from(asked: *const Style) PackedStyle {
         var settled = asked.*;
-        const width_followed = style_zig.settle_aspect(&settled);
+        const followed = style_zig.settle_aspect(&settled);
         const style = &settled;
         const lengths = [lengths_count]Length{
             style.width,     style.height,      style.min_width,    style.min_height,
@@ -135,7 +137,7 @@ pub const PackedStyle = struct {
             .cell = .{
                 .column = .from(style.column),
                 .row = .from(style.row),
-                .width_followed = width_followed,
+                .followed = followed,
                 .has_aspect = style.aspect != 0,
             },
             .places = .{
@@ -155,6 +157,30 @@ pub const PackedStyle = struct {
             .row_gap = style.row_gap orelse 0,
             .content = style.content,
         };
+    }
+
+    /// The same style for a box that cuts what does not fit in it, or that scrolls. A style does
+    /// not say it, and it only matters with an `aspect`.
+    pub fn cutting(kept: PackedStyle, cuts: bool) PackedStyle {
+        var result = kept;
+        result.cell.cuts = cuts and kept.cell.has_aspect;
+        return result;
+    }
+
+    /// Whether the content counts when the width follows the height, as `min_width` says when it is
+    /// `auto`.
+    pub fn may_widen(kept: *const PackedStyle) bool {
+        if (!kept.cell.has_aspect or kept.cell.cuts) return false;
+        const units = kept.choices.units;
+        const follows = units & 0b11 == 0 or kept.cell.followed.width;
+        return follows and (units >> shift_of(2) & 0b11 == 0 or kept.cell.followed.min_width);
+    }
+
+    /// The same for a height that follows the width, and `min_height`.
+    pub fn may_heighten(kept: *const PackedStyle) bool {
+        if (!kept.cell.has_aspect or kept.cell.cuts) return false;
+        const units = kept.choices.units;
+        return units >> shift_of(1) & 0b11 == 0 and units >> shift_of(3) & 0b11 == 0;
     }
 
     /// Inline, so that whoever wants one field does not pay for the other 28. In a window that
@@ -205,7 +231,7 @@ pub const PackedStyle = struct {
         const units = kept.choices.units;
         if (units & 0b11 == 0) return kept.numbers[0];
         if (units & 0b1100 == 0) return kept.numbers[1];
-        if (!kept.cell.width_followed) return 0;
+        if (!kept.cell.followed.width) return 0;
         if (kept.numbers[1] == 0) return 1;
         // The limits may have changed it. Nobody works out a length with it again, but it has to be
         // a number, also when there is almost no height.

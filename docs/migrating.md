@@ -12,6 +12,10 @@ What an app may notice:
   its parent, and not all of the parent. One with a long text in a parent with padding is narrower by that padding.
 - An empty `TextField` or `TextArea` without a placeholder is one line taller, as it is with a letter, and so is a
   `Select` with nothing chosen.
+- An element with an `aspect` and a text or other elements inside is as large as they need, when that is more than its
+  shape. Before, they went out of it. With `min_height = .{ .points = 0 }`, or `min_width` when it is the width that
+  follows, it is as before. An image keeps its shape, and so does what clips or scrolls. And a row no longer shrinks
+  a width that follows a height, unless `min_width` says so.
 - A font that only has pictures in black and white, as Terminus in its `.otb`, is not in `list_font_families`, and
   the next one that has the letters is used in its place. `Ui.init` refuses it with `error.BadFont` when the app
   brings it.

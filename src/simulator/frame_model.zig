@@ -687,6 +687,13 @@ const grids = [_]layout.Grid{
     .from(.{ .columns = &.{.auto}, .rows = &.{ .auto, .{ .share = 1 } } }),
 };
 
+/// As the frame keeps the style of an element. What clips or scrolls has no `auto` minimum when it
+/// follows an `aspect`.
+pub fn style_kept(element: *const core.Element) layout.PackedStyle {
+    const cuts = element.clips or element.scroll != null;
+    return layout.PackedStyle.from(&element.style).cutting(cuts);
+}
+
 fn quarters(prng: *stdx.Prng, count: u32) f32 {
     return @as(f32, @floatFromInt(prng.below(count))) / 4;
 }
@@ -837,7 +844,7 @@ pub const Picture = struct {
             for (model.entities[view.entity].slice()) |part| {
                 const node = picture.needs.nodes;
                 picture.needs.nodes += 1;
-                picture.style[node] = .from(&part.element.style);
+                picture.style[node] = style_kept(&part.element);
                 picture.grid[node] = model.grid_of(&part.element);
                 picture.needs.grids += @intFromBool(picture.grid[node] != none);
                 picture.drawing[node] = model.drawing_of(&part.element);

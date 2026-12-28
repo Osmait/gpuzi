@@ -2076,6 +2076,21 @@
             .elsewhere = "The bar that is dragged, which ends with what it scrolls, and the wheel, which looks for what is under it at each step",
             .general = .{ .none = "a finger that goes on after what it held needs an app that changes in the middle of a gesture and somebody who knows where the page has to be, which only the test of the runtime does" },
         },
+        .{
+            .issue = 466,
+            .what = "A box with an `aspect` and a text or other boxes inside kept its shape when they needed more, and they went out over what comes next",
+            .class = .logic,
+            .checks = .{
+                "test.layout.layout: a box with an aspect is no smaller than what is inside of it",
+                "test.layout.layout: what is after a box with an aspect goes after what is inside of it",
+                "test.layout.layout: an aspect grows in a grid too",
+                "test.layout.layout: a text makes its box larger than its aspect, and an image does not",
+                "test.layout.layout: a box with an aspect follows what is inside when it changes, and when it is cut",
+                "test.runtime.aspect: a text and what is in a box make it taller, and an image or a list do not",
+            },
+            .elsewhere = "The width that follows a height, which had the same error, also in a grid and out of the flow, and random trees laid out by Chromium and by Firefox: what is still different is in ADR 0151",
+            .general = .{ .check = "fault.aspect_forgets_the_height_inside" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

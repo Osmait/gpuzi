@@ -4,6 +4,8 @@ Status: accepted, 2026-12-24. Evidence: 910 cases of Taffy in `tests/taffy`, whe
 the same boxes; the checks `reversed_order` and `aspect_kept` of the simulator, with a fault for each one.
 Closes: nothing.
 
+ADR 0151 changes point 3: what is inside may need more than the shape.
+
 ## Decision
 
 1. **`Style.reverse` and `Style.wrap_reverse`** are `row-reverse`, `column-reverse` and `wrap-reverse`. The

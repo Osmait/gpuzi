@@ -33,6 +33,7 @@ pub const LayoutSystem = struct {
         "grid",
         "reversed_order",
         "aspect_kept",
+        "aspect_grows",
     };
     /// Nodes are slots. An event about a slot that does not fit the state does nothing.
     pub const Event = union(enum) {
@@ -80,6 +81,8 @@ pub const LayoutSystem = struct {
         wrap_reverse,
         row_gap,
         aspect,
+        /// Not in the style either: what does not fit in it is cut.
+        cuts,
     };
     pub const Options = struct { capacity: u32 };
     pub const Situation = enum {
@@ -96,6 +99,13 @@ pub const LayoutSystem = struct {
         order_reversed,
         /// A height came from a width.
         height_followed,
+        /// What is inside needed more than that.
+        height_grew,
+        /// A width came from a height, and the same.
+        width_followed,
+        width_grew,
+        /// An image kept the shape that it was given, and so did a box that cuts what is inside.
+        shape_kept,
         /// Something in a row stands on the line of the others.
         letters_met,
         /// Something in a grid takes several columns or rows.
@@ -122,6 +132,7 @@ pub const LayoutSystem = struct {
     packed_style: [nodes_limit]layout.PackedStyle = @splat(.from(&.{})),
     /// In `templates`, or `none`.
     grid: [nodes_limit]u32 = @splat(none),
+    cuts: [nodes_limit]bool = @splat(false),
     /// Marked since the last `compute`.
     marked: [nodes_limit]bool = @splat(false),
     /// Whether every mark since the last `compute` was for nothing.
@@ -254,8 +265,10 @@ pub const LayoutSystem = struct {
                 system.mark(set.node);
             } else {
                 const before = system.packed_style[set.node];
-                change(&system.style[set.node], set.field, set.choice);
-                system.packed_style[set.node] = .from(&system.style[set.node]);
+                if (set.field == .cuts) {
+                    system.cuts[set.node] = set.choice % 3 == 1;
+                } else change(&system.style[set.node], set.field, set.choice);
+                system.packed_style[set.node] = system.packed_of(set.node);
                 system.only_touched = false;
                 system.marked[set.node] = true;
                 system.engine.mark_style(system.links(), set.node, &before);
@@ -294,19 +307,31 @@ pub const LayoutSystem = struct {
         };
     }
 
-    fn widths_of(_: *const anyopaque, _: u32) ?layout.Range {
-        return null;
+    fn packed_of(system: *const LayoutSystem, node: u32) layout.PackedStyle {
+        const kept: layout.PackedStyle = .from(&system.style[node]);
+        return kept.cutting(system.cuts[node]);
     }
 
-    fn height_of(_: *const anyopaque, _: u32, _: f32) ?f32 {
-        return null;
+    /// The others have a size of their own, as an image.
+    fn is_text(node: u32) bool {
+        return node % 3 != 0;
     }
 
-    /// Some have letters, which stand somewhere above the bottom.
+    fn widths_of(context: *const anyopaque, node: u32) ?layout.Range {
+        const system: *const LayoutSystem = @ptrCast(@alignCast(context));
+        const width = system.style[node].content.width;
+        return if (is_text(node)) .{ .min = width, .max = width } else null;
+    }
+
+    fn height_of(context: *const anyopaque, node: u32, _: f32) ?f32 {
+        const system: *const LayoutSystem = @ptrCast(@alignCast(context));
+        return if (is_text(node)) system.style[node].content.height else null;
+    }
+
+    /// The letters stand somewhere above the bottom.
     fn baseline_of(context: *const anyopaque, node: u32, _: f32) ?f32 {
         const system: *const LayoutSystem = @ptrCast(@alignCast(context));
-        const height = system.style[node].content.height;
-        return if (node % 3 == 0) null else 0.75 * height;
+        return if (is_text(node)) 0.75 * system.style[node].content.height else null;
     }
 
     fn mark(system: *LayoutSystem, node: u32) void {
@@ -328,7 +353,8 @@ pub const LayoutSystem = struct {
         system.used_before[slot] = true;
         system.first_child[slot] = none;
         system.style[slot] = .{ .content = .{ .width = 10, .height = 10 } };
-        system.packed_style[slot] = .from(&system.style[slot]);
+        system.cuts[slot] = false;
+        system.packed_style[slot] = system.packed_of(slot);
         system.grid[slot] = none;
         system.engine.reset(slot);
         system.link(slot, parent, position);
@@ -496,7 +522,7 @@ pub const LayoutSystem = struct {
     }
 
     /// In a line, each item is after the one before it in the tree, or before it when the line goes
-    /// the other way. And a height that follows a width does.
+    /// the other way. And what follows its other side does.
     fn check_lines(system: *LayoutSystem) !void {
         const rects = system.engine.rects;
         for (0..system.capacity) |index| {
@@ -513,7 +539,10 @@ pub const LayoutSystem = struct {
                 // One that stretches is as tall as its line, as in CSS.
                 const fills = mode == .stretch and !item.margin_auto.top and
                     !item.margin_auto.bottom;
-                if (style.direction == .row and !fills) try system.check_aspect(child);
+                if (style.direction == .row and !fills) try system.check_height(child);
+                if (style.direction == .column and !style.wrap and mode != .stretch) {
+                    try system.check_width(child);
+                }
                 const meets = style.direction == .row and mode == .baseline;
                 system.situations.getPtr(.letters_met).* += @intFromBool(meets);
                 // One that goes out of its place may pass over the others.
@@ -563,15 +592,74 @@ pub const LayoutSystem = struct {
         }
     }
 
-    fn check_aspect(system: *LayoutSystem, node: u32) !void {
+    /// The height that follows a width is what `aspect` says, or what the inside needs when that is
+    /// more and nothing says that it does not count.
+    fn check_height(system: *LayoutSystem, node: u32) !void {
         const style = &system.style[node];
         if (style.aspect == 0 or style.width == .auto or style.height != .auto) return;
         if (style.min_height != .auto or style.max_height != .auto) return;
         const rect = system.engine.rects[node];
         const least = style.padding.top + style.padding.bottom;
-        const wanted = @max(rect.width / style.aspect, least);
-        if (@abs(rect.height - wanted) > 0.01) return error.WrongAspect;
-        system.situations.getPtr(.height_followed).* += 1;
+        const followed = @max(rect.width / style.aspect, least);
+        const counts = system.inside_counts(node);
+        var alone = style.*;
+        alone.aspect = 0;
+        alone.width = .{ .points = rect.width };
+        alone.min_width = alone.width;
+        alone.max_width = alone.width;
+        const inside = if (counts) (try system.laid_out(node, &alone)).height else 0;
+        if (@abs(rect.height - @max(followed, inside)) > 0.01) return error.WrongAspect;
+        system.note_shape(node, .height_followed, .height_grew, inside > followed + 0.01);
+    }
+
+    /// The same for a width that follows a height in points.
+    fn check_width(system: *LayoutSystem, node: u32) !void {
+        const style = &system.style[node];
+        if (style.aspect == 0 or style.width != .auto or style.height != .points) return;
+        if (style.min_width != .auto or style.max_width != .auto) return;
+        if (style.min_height != .auto or style.max_height != .auto) return;
+        const rect = system.engine.rects[node];
+        const height = @max(style.height.points, style.padding.top + style.padding.bottom);
+        const least = style.padding.left + style.padding.right;
+        const followed = @max(height * style.aspect, least);
+        const counts = system.inside_counts(node);
+        var alone = style.*;
+        alone.aspect = 0;
+        // There is no room at all, so it is as narrow as it can be.
+        alone.margin_auto = .{};
+        alone.margin.left = 1e6;
+        const inside = if (counts) (try system.laid_out(node, &alone)).width else 0;
+        if (@abs(rect.width - @max(followed, inside)) > 0.01) return error.WrongAspect;
+        system.note_shape(node, .width_followed, .width_grew, inside > followed + 0.01);
+    }
+
+    /// Whether it has boxes, a grid or a text inside, and does not cut them.
+    fn inside_counts(system: *const LayoutSystem, node: u32) bool {
+        if (system.cuts[node]) return false;
+        return system.first_child[node] != none or system.grid[node] != none or is_text(node);
+    }
+
+    fn note_shape(
+        system: *LayoutSystem,
+        node: u32,
+        followed: Situation,
+        grew: Situation,
+        has_grown: bool,
+    ) void {
+        system.situations.getPtr(if (has_grown) grew else followed).* += 1;
+        const is_kept_so = !system.inside_counts(node);
+        system.situations.getPtr(.shape_kept).* += @intFromBool(is_kept_so);
+    }
+
+    /// Where a new engine puts a box when it has another style.
+    fn laid_out(system: *LayoutSystem, node: u32, style: *const layout.Style) !layout.Rect {
+        const kept = system.packed_style[node];
+        defer system.packed_style[node] = kept;
+        system.packed_style[node] = .from(style);
+        var buffer: std.heap.FixedBufferAllocator = .init(system.scratch);
+        var engine: layout.Engine = try .init(buffer.allocator(), system.capacity);
+        engine.compute(system.links(), root, system.available);
+        return engine.rects[node];
     }
 
     /// When nothing really changed, the work that the marks justify: each marked node, its
@@ -843,5 +931,6 @@ fn change(style: *layout.Style, field: LayoutSystem.Field, choice: u32) void {
         .wrap_reverse => style.wrap_reverse = choice % 2 != 0,
         .row_gap => style.row_gap = if (choice == 0) null else small[choice % small.len],
         .aspect => style.aspect = aspects[choice % aspects.len],
+        .cuts => unreachable,
     }
 }

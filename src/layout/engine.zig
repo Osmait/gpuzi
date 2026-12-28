@@ -73,6 +73,8 @@ const Node = struct {
     /// As old as `height`.
     /// There is room for it beside the flags.
     has_letters: bool = false,
+    /// `Tree.has_inside`, only of a box with an `aspect`.
+    has_inside: bool = false,
     first_dirty: u32 = none,
     next_dirty: u32 = none,
     /// Of the content, without its padding.
@@ -222,7 +224,11 @@ pub const Engine = struct {
     /// Asking for the old one avoids a copy of every style. Whoever replaces it has both.
     pub fn mark_style(engine: *Engine, tree: Tree, node: u32, before: *const PackedStyle) void {
         engine.mark(tree, node);
-        if (style_rules.looks_same_outside(&before.unpack(), &tree.style_of(node))) return;
+        // A style that is not packed does not say it.
+        const cuts_as_before = before.cell.cuts == tree.style[node].cell.cuts;
+        const old = before.unpack();
+        const looks_same = style_rules.looks_same_outside(&old, &tree.style_of(node));
+        if (cuts_as_before and looks_same) return;
         engine.nodes[node].flags.outside_changed = true;
     }
 
@@ -385,7 +391,10 @@ pub const Engine = struct {
             return true;
         }
         style_rules.check(style);
-        const same_outside = node.flags.known and !node.flags.outside_changed;
+        const has_inside = style.aspect > 0 and tree.has_inside(index);
+        const same_outside = node.flags.known and !node.flags.outside_changed and
+            node.has_inside == has_inside;
+        node.has_inside = has_inside;
         node.flags.touched = true;
         if (node.flags.range_known) engine.update_known_range(tree, index);
         return same_outside;
@@ -413,17 +422,20 @@ pub const Engine = struct {
             return;
         }
         if (!node.flags.range_changed) return;
+        const is_fixed = style.width == .points and !tree.style[index].may_widen();
         if (tree.grid_of(tree.parent[index]) != null and style.position == .flow) {
-            if (style.width == .points) return;
+            if (is_fixed) return;
             parent.flags.touched = true;
             if (parent.flags.range_known) parent.flags.range_outdated = true;
             return;
         }
-        if (width_uses_content(parent_style, style, parent.flags.shrunk)) {
+        if (tree.style[index].may_widen() or
+            width_uses_content(parent_style, style, parent.flags.shrunk))
+        {
             parent.flags.touched = true;
         }
         if (!parent.flags.range_known or parent.flags.marked) return;
-        if (style.position == .absolute or style.width == .points) return;
+        if (style.position == .absolute or is_fixed) return;
         const before = node.contribution;
         const after = engine.contribution_of(tree, tree.parent[index], index);
         if (std.meta.eql(before, after)) return;
@@ -456,7 +468,7 @@ pub const Engine = struct {
             var child = tree.first_in_flow(engine.ranging.nodes[index]);
             while (child != none) : (child = tree.next_in_flow(child)) {
                 engine.visited_count += 1;
-                if (tree.style_of(child).width == .points) continue;
+                if (!needs_range(tree, child)) continue;
                 if (!engine.nodes[child].flags.range_known) engine.ranging.push(child);
             }
         }
@@ -504,11 +516,14 @@ pub const Engine = struct {
     /// What a child adds to the range of its parent. Percentages of a width that is being looked
     /// for count as `auto`. The parent is said, because one that was removed may still point to
     /// what has no parent any more.
-    fn contribution_of(engine: *const Engine, tree: Tree, parent: u32, child: u32) Range {
+    fn contribution_of(engine: *Engine, tree: Tree, parent: u32, child: u32) Range {
         const style = &tree.style_of(child);
         const side: Side = .of(style, .horizontal);
         const margins = side.margins();
-        const asked = if (style.aspect == 0) style.width else width_asked(tree, parent, child);
+        const asked = if (style.aspect == 0)
+            style.width
+        else
+            engine.width_asked(tree, parent, child);
         if (asked == .points) {
             const width = side.clamp(style_rules.bounded(asked.points), null) + margins;
             return .{ .min = width, .max = width };
@@ -778,7 +793,7 @@ pub const Engine = struct {
         const style = &tree.style_of(child);
         var side: Side = .of(style, axis);
         if (axis == .horizontal and style.aspect > 0) {
-            side.size = width_asked(tree, tree.parent[child], child);
+            side.size = engine.width_asked(tree, tree.parent[child], child);
         }
         const base = style_rules.resolve(style.basis, reference) orelse
             (if (style.basis == .auto) style_rules.resolve(side.size, reference) else null) orelse
@@ -810,8 +825,26 @@ pub const Engine = struct {
         return .{ .min = range.min + padding, .max = range.max + padding };
     }
 
+    /// The width that a child asks for. The one that follows its height is no less than what is
+    /// inside needs, as with `min-width: auto` in CSS.
+    /// The styles are not asked for from whoever has them at hand: their address would make all of
+    /// both be unpacked, also when there is no `aspect`.
+    fn width_asked(engine: *Engine, tree: Tree, parent: u32, child: u32) style_rules.Length {
+        const asked = style_rules.width_in(&tree.style_of(parent), &tree.style_of(child));
+        if (asked != .points) return asked;
+        return .{ .points = @max(asked.points, engine.least_width(tree, child)) };
+    }
+
+    /// Of a box whose width follows its height: what is inside needs it, with the padding. Zero
+    /// when that does not count.
+    fn least_width(engine: *Engine, tree: Tree, node: u32) f32 {
+        if (!tree.style[node].may_widen() or !engine.nodes[node].has_inside) return 0;
+        return engine.content_size(tree, node, .horizontal).min;
+    }
+
     /// `min-width: auto` of CSS: an item does not shrink below its content, nor below its size
-    /// when that is smaller.
+    /// when that is smaller. One that follows its other side does not shrink at all, or it would
+    /// lose its shape.
     fn automatic_minimum(
         engine: *Engine,
         tree: Tree,
@@ -820,9 +853,13 @@ pub const Engine = struct {
         reference: ?f32,
     ) f32 {
         const side: Side = .of(&tree.style_of(child), axis);
+        const max = side.limits(reference).max;
+        if (axis == .horizontal and tree.style[child].may_widen()) {
+            const asked = engine.width_asked(tree, tree.parent[child], child);
+            if (asked == .points) return @max(@min(asked.points, max), side.padding);
+        }
         const content = engine.content_size(tree, child, axis).min;
         const stated = style_rules.resolve(side.size, reference) orelse content;
-        const max = side.limits(reference).max;
         return @max(@min(content, stated, max), side.padding);
     }
 
@@ -839,7 +876,11 @@ pub const Engine = struct {
         if (!parent_style.wrap and style_rules.stretches(parent_style, style)) {
             return side.stretched(space, space);
         }
-        if (style_rules.resolve(side.size, space)) |width| return side.clamp(width, space);
+        const asked = if (style.aspect == 0)
+            side.size
+        else
+            engine.width_asked(tree, tree.parent[child], child);
+        if (style_rules.resolve(asked, space)) |width| return side.clamp(width, space);
         return side.clamp(engine.fitting_width(tree, child, space - side.margins()), space);
     }
 
@@ -852,7 +893,11 @@ pub const Engine = struct {
     /// An absolute box refers to its parent with the padding included.
     fn absolute_width(engine: *Engine, tree: Tree, child: u32, whole: f32) f32 {
         const side: Side = .of(&tree.style_of(child), .horizontal);
-        if (style_rules.resolve(side.size, whole)) |width| return side.clamp(width, whole);
+        const asked = if (tree.style[child].may_widen())
+            engine.width_asked(tree, tree.parent[child], child)
+        else
+            side.size;
+        if (style_rules.resolve(asked, whole)) |width| return side.clamp(width, whole);
         const before = style_rules.resolve(side.inset_before, whole);
         const after = style_rules.resolve(side.inset_after, whole);
         const space = if (before == null and after == null)
@@ -894,7 +939,9 @@ pub const Engine = struct {
         if (!style_rules.follows_width(style)) return height;
         const whole = engine.nodes[node].width_arranged / style.aspect;
         const padding = Side.of(style, .vertical).padding;
-        return std.math.clamp(whole - padding, 0, style_rules.extent_max);
+        const followed = std.math.clamp(whole - padding, 0, style_rules.extent_max);
+        const counts = tree.style[node].may_heighten() and engine.nodes[node].has_inside;
+        return if (counts) @max(followed, height) else followed;
     }
 
     fn inner_width(engine: *const Engine, tree: Tree, node: u32) f32 {
@@ -1409,7 +1456,9 @@ pub const Engine = struct {
         // Only now is there a height to follow, when it depends on the one of the parent.
         if (is_late) {
             const across: Side = .of(style, .horizontal);
-            const width = across.clamp(style_rules.bounded(height * style.aspect), whole.width);
+            const followed = style_rules.bounded(height * style.aspect);
+            const wanted = @max(followed, engine.least_width(tree, child));
+            const width = across.clamp(wanted, whole.width);
             if (engine.nodes[child].width_arranged != width) {
                 engine.nodes[child].width_arranged = width;
                 engine.size_subtree(tree, child, .stretched);
@@ -1601,7 +1650,7 @@ pub const Engine = struct {
         var child = tree.first_in_flow(node);
         while (child != none) : (child = tree.next_in_flow(child)) {
             engine.visited_count += 1;
-            if (tree.style_of(child).width != .points) _ = engine.range_of(tree, child);
+            if (needs_range(tree, child)) _ = engine.range_of(tree, child);
         }
         const style = &tree.style_of(node);
         const sizing = engine.size_columns(tree, node, grid, .{ .points = space });
@@ -1614,7 +1663,11 @@ pub const Engine = struct {
             const part = stretch_of(sizing, engine.items[child].rest.cell);
             const fills = style.justify_items == .stretch and side.size == .auto and
                 !side.has_auto_margin();
-            const width = if (style_rules.resolve(side.size, part.length)) |width|
+            const asked = if (tree.style[child].may_widen())
+                engine.width_asked(tree, node, child)
+            else
+                side.size;
+            const width = if (style_rules.resolve(asked, part.length)) |width|
                 side.clamp(width, part.length)
             else if (fills)
                 side.stretched(part.length, part.length)
@@ -1698,11 +1751,9 @@ pub const Engine = struct {
     }
 };
 
-/// What `width_in` says of a box with an `aspect`.
-/// Not with the styles that whoever asks has at hand: their address would make all of both be
-/// unpacked, also when there is no `aspect`.
-fn width_asked(tree: Tree, parent: u32, child: u32) style_rules.Length {
-    return style_rules.width_in(&tree.style_of(parent), &tree.style_of(child));
+/// Whether the parent has to know how wide what is inside of a child is, to give it a width.
+fn needs_range(tree: Tree, child: u32) bool {
+    return tree.style_of(child).width != .points or tree.style[child].may_widen();
 }
 
 /// Where an item goes along one axis of a row or a column when it is the only one.
@@ -1763,7 +1814,8 @@ fn width_uses_content(parent: *const Style, child: *const Style, shrunk: bool) b
 fn height_uses_content(parent: *const Style, child: *const Style, shrunk: bool) bool {
     if (child.position == .absolute) {
         const fills = child.inset.top != .auto and child.inset.bottom != .auto;
-        return child.height == .auto and !fills;
+        // Its height follows its width then, although it is between two edges.
+        return child.height == .auto and (!fills or child.aspect > 0);
     }
     if (parent.direction == .row) return child.height != .points;
     // A percentage may count as `auto`.
