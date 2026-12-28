@@ -71,6 +71,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On Wayland, taps go on working after a window closes or hides with a finger on it, and after the desktop takes the finger to move a window or to drag something out. After one closes with a button of the mouse held, the next press can move a window at once.
 - On Wayland, what floats and moves or grows from the moment that it opens, as a menu that slides in, is seen all the way. It was not seen until it stopped.
 - On Wayland, a menu or a tooltip that is open goes along when its window gets shorter, or when the desktop has to move it to keep it on the screen.
+- An element that leaves a row aligned by its letters does not make its new parent lay out all its children again for nothing.
 
 ## 0.9.0, 2026-12-27
 

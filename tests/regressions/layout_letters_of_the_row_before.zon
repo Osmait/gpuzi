@@ -1,0 +1,40 @@
+.{
+    .system = "layout",
+    .failure = "error: WorkWithoutReason",
+    .options = .{ .capacity = 7 },
+    .events = .{
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 3, .position = 0 } },
+        .{ .set = .{
+            .node = 2,
+            .field = .align_items,
+            .choice = 14,
+        } },
+        .{ .set = .{
+            .node = 4,
+            .field = .width,
+            .choice = 14,
+        } },
+        .{ .set = .{
+            .node = 2,
+            .field = .direction,
+            .choice = 1,
+        } },
+        .{ .move = .{
+            .node = 4,
+            .parent = 2,
+            .position = 1,
+        } },
+        .compute,
+        .{ .move = .{
+            .node = 4,
+            .parent = 0,
+            .position = 3,
+        } },
+        .compute,
+        .{ .touch = 4 },
+        .compute,
+    },
+}

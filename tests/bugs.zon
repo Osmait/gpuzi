@@ -2328,6 +2328,18 @@
             .elsewhere = "X11 and a Mac place them again when the window moves, and a Mac when its size changes too. A window that got shorter was seen in labwc. A screen that ends somewhere else was only seen with the compositor of the tests: the protocol promises it since version 3 of the shell, and not every desktop may do it",
             .general = .{ .none = "the simulator has no edge of a window nor of a screen, and the test has both" },
         },
+        .{
+            .issue = 492,
+            .what = "An element that left a row aligned by its letters made its new parent measure and place all its children again the next time that it was worked out, although nothing changed",
+            .class = .speed,
+            .checks = .{
+                "test.layout.layout: what left a row whose letters meet is no more work for its new parent",
+                "simulation.regressions",
+                "simulation.layout.work_follows_change",
+            },
+            .elsewhere = "The other flags of a node that somebody above looks at, which `update_height` and `forget_changes` take away whoever the parent is",
+            .general = .{ .check = "simulation.layout.work_follows_change" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

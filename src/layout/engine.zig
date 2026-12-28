@@ -593,12 +593,15 @@ pub const Engine = struct {
         const before = node.height;
         node.height = engine.content_height(tree, index);
         if (is_start) return;
-        // Whoever asks for it puts it back when it places its line again.
-        const baseline_used = node.flags.baseline_used;
-        node.flags.baseline_used = false;
-        if (node.flags.known and before == node.height and !baseline_used) return;
         const parent = &engine.nodes[tree.parent[index]];
         const parent_style = &tree.style_of(tree.parent[index]);
+        // It may have left the row that asked for its letters, and then nobody does. Of several
+        // lines only the last one is remembered.
+        const may_meet = parent.has_letters or parent_style.wrap or parent.flags.baseline_used;
+        // Whoever asks for it puts it back when it places its line again.
+        const baseline_used = node.flags.baseline_used and may_meet;
+        node.flags.baseline_used = false;
+        if (node.flags.known and before == node.height and !baseline_used) return;
         const style = &tree.style_of(index);
         const is_in_grid = tree.grid_of(tree.parent[index]) != null and style.position == .flow;
         const is_used = baseline_used or if (is_in_grid)
