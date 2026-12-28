@@ -19,6 +19,8 @@ pub const Touch = struct {
     touch: ?*wl.Touch = null,
     /// The finger that the app knows of, as the compositor numbers it.
     followed: ?i32 = null,
+    /// The serial that it came down with.
+    began: u32 = 0,
     /// Null until the window says so, as in `Pointer`.
     shows: ?*const Shows = null,
     /// The surface under the finger. It is of that surface until it goes up, wherever it moves.
@@ -39,14 +41,24 @@ pub const Touch = struct {
         touch.end(.finger_cancelled);
     }
 
+    /// The desktop was asked for something with this press: to move the window, or to take what is
+    /// dragged. If it was the one of the finger, the desktop has it now, and does not have to say
+    /// when it goes up.
+    pub fn give(touch: *Touch, serial: u32) void {
+        if (touch.began == serial) touch.end(.finger_cancelled);
+    }
+
     fn on_touch(_: *wl.Touch, event: wl.Touch.Event, touch: *Touch) void {
         switch (event) {
             .down => |down| {
                 touch.serial.* = down.serial;
                 // The app closed it while this was on its way.
                 if (down.surface == null and touch.shows != null) return;
+                // A number is only free again once its finger is gone.
+                if (touch.followed == down.id) touch.end(.finger_cancelled);
                 if (touch.followed != null) return;
                 touch.followed = down.id;
+                touch.began = down.serial;
                 touch.held.* = down.serial;
                 touch.over = .of(touch.shows, down.surface);
                 const pressed: Input = .{ .finger_pressed = touch.point_of(down.x, down.y) };
@@ -66,10 +78,11 @@ pub const Touch = struct {
         }
     }
 
-    fn end(touch: *Touch, input: Input) void {
+    pub fn end(touch: *Touch, input: Input) void {
         if (touch.followed == null) return;
         touch.followed = null;
-        touch.held.* = null;
+        // A button that went down later may be what is held.
+        if (touch.held.* == touch.began) touch.held.* = null;
         touch.push(input);
     }
 

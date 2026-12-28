@@ -1893,7 +1893,7 @@
                 "test.platform.x11: a finger that goes up while something is dragged with the mouse has ended",
                 "test.platform.x11: the script of every system",
             },
-            .elsewhere = "Windows that hide, fingers that go up while the mouse drags, and Wayland, where each one is told",
+            .elsewhere = "Windows that hide, and fingers that go up while the mouse drags. Wayland had it too, and it was repaired later (#490)",
             .general = .{ .check = "test.platform.x11: the script of every system" },
         },
         .{
@@ -2296,6 +2296,18 @@
             },
             .elsewhere = "The width of a column, of a row that does not wrap and of a leaf, whose least one is never more than the most, and what an item adds to its parent, which keeps their order",
             .general = .{ .check = "simulation.layout.aspect_grows" },
+        },
+        .{
+            .issue = 490,
+            .what = "On Wayland the next tap did nothing after a window closed with a finger on it, and with a desktop that counts the fingers no tap did anything any more",
+            .class = .platform,
+            .checks = .{
+                "test.faults.faults: a finger that nobody lifts does not end all the fingers",
+                "test.faults.faults: a button that was held in a window that closes is not held in the next one",
+                "test.faults.faults: the script of every system",
+            },
+            .elsewhere = "Windows that hide, a finger that the desktop takes to move a window, to change its size or to drag something out, and the mouse: after a window closed with a button held, the next press moved no window. All of it was seen with the compositor of the tests, and not with a finger",
+            .general = .{ .check = "test.faults.faults: the script of every system" },
         },
     },
     .no_errors = .{

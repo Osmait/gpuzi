@@ -1,12 +1,14 @@
 //! A person in front of a Wayland window: their mouse, their fingers and their keyboard, which come
 //! and go.
 
+const stdx = @import("stdx");
 const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Keyboard = @import("keyboard.zig").Keyboard;
 const Pointer = @import("pointer.zig").Pointer;
 const Touch = @import("touch.zig").Touch;
+const WindowIndex = stdx.WindowIndex;
 const now_ns = @import("clock.zig").now_ns;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
@@ -52,6 +54,13 @@ pub const Seat = struct {
         seat.keyboard.deinit();
         seat.seat.release();
         seat.* = undefined;
+    }
+
+    /// That window closes or hides, and then nobody may say that what is held in it goes up. The
+    /// queue tells the app that it ended there.
+    pub fn forget(seat: *Seat, window: WindowIndex) void {
+        if (seat.pointer.over.window == window) seat.pointer.let_go();
+        if (seat.touch.over.window == window) seat.touch.end(.finger_cancelled);
     }
 
     /// Callbacks cannot return an error, so whoever called them asks afterwards.

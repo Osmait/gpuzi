@@ -68,6 +68,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In a `TextArea`, the caret is seen after spaces at the end of a full row. It went out of the box with them.
 - In a `TextArea`, Home and End go to the ends of the row that is seen, and command with the arrows does so on a Mac. They went to the ends of the whole line, which may be rows away. `TextAction` has the ends of the line apart.
 - A row that wraps is no narrower than its widest item when a negative margin of another one makes all of them take less.
+- On Wayland, taps go on working after a window closes or hides with a finger on it, and after the desktop takes the finger to move a window or to drag something out. After one closes with a button of the mouse held, the next press can move a window at once.
 
 ## 0.9.0, 2026-12-27
 

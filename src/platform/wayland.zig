@@ -133,6 +133,7 @@ pub const WaylandWindow = struct {
     pub fn close_window(window: *WaylandWindow, which: WindowIndex) void {
         assert(which != .main);
         if (window.clipboard) |*clipboard| clipboard.drag.said.forget(which);
+        if (window.person) |*person| person.forget(which);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
         window.shows.windows[which.index()] = null;
@@ -403,6 +404,7 @@ pub const WaylandWindow = struct {
     /// Off the screen, and still open, until `raise`.
     pub fn hide_window(window: *WaylandWindow, which: WindowIndex) void {
         const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        if (window.person) |*person| person.forget(which);
         surface.hide();
     }
 
@@ -460,6 +462,7 @@ pub const WaylandWindow = struct {
                     },
                     else => unreachable,
                 }
+                if (command != .show_menu) person.touch.give(serial);
             },
         }
     }

@@ -59,7 +59,7 @@ const sendings_max = 8;
 
 pub const WaylandClipboard = struct {
     queue: *EventQueue,
-    seat: *const Seat,
+    seat: *Seat,
     memory: *ClipboardMemory,
     copied: ?Exchange(CopiedProtocol) = null,
     selected: ?Exchange(SelectedProtocol) = null,
@@ -86,7 +86,7 @@ pub const WaylandClipboard = struct {
 
     pub const Options = struct {
         queue: *EventQueue,
-        seat: *const Seat,
+        seat: *Seat,
         memory: *ClipboardMemory,
         /// Not its own: whoever found them destroys them.
         managers: Managers,

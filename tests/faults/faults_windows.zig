@@ -591,9 +591,39 @@ const Hands = struct {
         });
     }
 
+    fn enter(window: *platform.Window, which: gpuzi.WindowIndex) void {
+        const there: fake_wayland.Argument = .{ .number = 256 };
+        fake_wayland.send(fake_wayland.find("wl_pointer").?, 0, &.{
+            .{ .number = 0 }, .{ .pointer = window.handles_of(which).surface }, there, there,
+        });
+    }
+
     fn leave() void {
         const pointer = fake_wayland.find("wl_pointer").?;
         fake_wayland.send(pointer, 1, &.{ .{ .number = 0 }, .{ .pointer = pointer } });
+    }
+
+    fn touch(serial: u32, window: *platform.Window, which: gpuzi.WindowIndex, id: u32) void {
+        const there: fake_wayland.Argument = .{ .number = 256 };
+        fake_wayland.send(fake_wayland.find("wl_touch").?, 0, &.{
+            .{ .number = serial },
+            .{ .number = 0 },
+            .{ .pointer = window.handles_of(which).surface },
+            .{ .number = id },
+            there,
+            there,
+        });
+    }
+
+    /// How many fingers the app heard, and whether one is down.
+    fn expect_fingers(queue: *platform.EventQueue, count: u32, is_down: bool) !void {
+        var found: u32 = 0;
+        while (queue.pop()) |entry| switch (entry.event) {
+            .input => |input| found += @intFromBool(input == .finger_pressed),
+            else => {},
+        };
+        try std.testing.expectEqual(count, found);
+        try std.testing.expectEqual(is_down, queue.state.finger != null);
     }
 
     fn expect_grab(window: *platform.Window, serial: u32) !void {
@@ -653,6 +683,75 @@ test "faults: a window is moved with the press that is held, whatever came after
     Hands.click(25, Hands.right, false);
     Hands.write(26);
     try Hands.expect_grab(&window, 26);
+}
+
+test "faults: a button that was held in a window that closes is not held in the next one" {
+    start_again();
+    fake_typist.typist = .{ .writes = true, .turn = fake_typist.turns };
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 128);
+    defer queue.deinit(allocator);
+    queue.want(.{ .windows = platform.windows_max });
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    defer window.deinit();
+    const mouse = 1;
+    Hands.plug(mouse);
+    Hands.enter(&window, last_window);
+    Hands.click(10, Hands.left, true);
+    // The surface is gone, so the pointer never leaves it, and the button goes up nowhere.
+    window.close_window(last_window);
+    queue.forget_window(last_window);
+    Hands.enter(&window, .main);
+    Hands.click(12, Hands.left, true);
+    try Hands.expect_grab(&window, 12);
+}
+
+test "faults: a finger that nobody lifts does not end all the fingers" {
+    const Case = enum { closes, hides, moves, pulls, drags };
+    // Some compositors count the fingers, and others give a number again once it is free.
+    for (std.enums.values(Case)) |case| for ([_]u32{ 0, 1 }) |next| {
+        errdefer std.debug.print("the finger ended when the window {t}\n", .{case});
+        start_again();
+        fake_typist.typist = .{ .writes = true, .turn = fake_typist.turns };
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 128);
+        defer queue.deinit(allocator);
+        queue.want(.{ .windows = platform.windows_max });
+        var memory: platform.ClipboardMemory = try .init(allocator, .{
+            .text_bytes_max = 16,
+            .drop_bytes_max = 16,
+        });
+        defer memory.deinit(allocator);
+        var window: platform.Window = undefined;
+        try open_panel_with(&window, &queue, &memory);
+        defer window.deinit();
+        const touch = 4;
+        Hands.plug(touch);
+        const which: gpuzi.WindowIndex = switch (case) {
+            .closes, .hides => last_window,
+            .moves, .pulls, .drags => .main,
+        };
+        Hands.touch(1, &window, which, 0);
+        try Hands.expect_fingers(&queue, 1, true);
+        // The desktop has the finger from there on, and does not have to say when it goes up.
+        switch (case) {
+            .closes => {
+                window.close_window(last_window);
+                queue.forget_window(last_window);
+            },
+            .hides => {
+                window.hide_window(last_window);
+                queue.leave_window(last_window);
+            },
+            .moves => window.control(.main, .move),
+            .pulls => window.control(.main, .{ .pull = .left }),
+            .drags => try window.clipboard_access().drag(.main, .{ .text = "a card" }),
+        }
+        try Hands.expect_fingers(&queue, 0, false);
+        Hands.touch(2, &window, .main, next);
+        try Hands.expect_fingers(&queue, 1, true);
+    };
 }
 
 fn is_told_size(window: *platform.Window) !bool {
@@ -877,10 +976,19 @@ const panel: stdx.Layer = .{
 
 /// A window of the usual ones, and a panel that lets the clicks through as the last one.
 fn open_panel(window: *platform.Window, queue: *platform.EventQueue) !void {
+    try open_panel_with(window, queue, null);
+}
+
+fn open_panel_with(
+    window: *platform.Window,
+    queue: *platform.EventQueue,
+    memory: ?*platform.ClipboardMemory,
+) !void {
     try window.init(queue, .{
         .title = "editor",
         .app_id = "dev.gpuzi.editor",
         .size = .{ .width = 90, .height = 90 },
+        .clipboard = memory,
     });
     errdefer window.deinit();
     fake_wayland.compositor.configures = true;

@@ -14,11 +14,14 @@ const WindowIndex = stdx.WindowIndex;
 const Side = struct {
     pub const hidden_takes_none = true;
     pub const can_hide = true;
-    pub const has_fingers = false;
+    pub const has_fingers = true;
     pub const moves_focus = false;
 
     window: *platform.Window,
     queue: *platform.EventQueue,
+    /// Whether the compositor gives another number to each finger, or the first one that is free.
+    counts_fingers: bool,
+    finger: u32 = 0,
 
     const no_list: [3]u64 = @splat(0);
     const zero: Argument = .{ .number = 0 };
@@ -117,7 +120,15 @@ const Side = struct {
             .pressed, .released => fake_wayland.send(pointer, 3, &.{
                 zero, zero, left_button, .{ .number = @intFromBool(said == .pressed) },
             }),
-            .finger_pressed, .finger_released => unreachable,
+            .finger_pressed => {
+                side.finger += @intFromBool(side.counts_fingers);
+                fake_wayland.send(fake_wayland.find("wl_touch").?, 0, &.{
+                    zero, zero, about, .{ .number = side.finger }, place, place,
+                });
+            },
+            .finger_released => fake_wayland.send(fake_wayland.find("wl_touch").?, 1, &.{
+                zero, zero, .{ .number = side.finger },
+            }),
             .close_asked => fake_wayland.send(side.part(which, "toplevel"), 1, &.{}),
             .resized => |size| side.tell_size(which, .{ size.width, size.height }),
         }
@@ -140,11 +151,9 @@ test "faults: the script of every system" {
             .size = .{ .width = 300, .height = 200 },
         });
         defer window.deinit();
-        const mouse_and_keyboard = 3;
-        fake_wayland.send(fake_wayland.find("wl_seat").?, 0, &.{
-            .{ .number = mouse_and_keyboard },
-        });
-        var side: Side = .{ .window = &window, .queue = &queue };
+        const all_hands = 7;
+        fake_wayland.send(fake_wayland.find("wl_seat").?, 0, &.{.{ .number = all_hands }});
+        var side: Side = .{ .window = &window, .queue = &queue, .counts_fingers = seed % 2 == 0 };
         try script.run(&side, seed, 60);
     }
 }

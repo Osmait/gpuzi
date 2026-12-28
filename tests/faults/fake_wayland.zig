@@ -371,7 +371,7 @@ pub fn find(name: []const u8) ?*Proxy {
 }
 
 pub fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
-    var list: [5]Argument = undefined;
+    var list: [6]Argument = undefined;
     @memcpy(list[0..arguments.len], arguments);
     _ = proxy.dispatcher.?(proxy.implementation, proxy, opcode, null, &list);
 }

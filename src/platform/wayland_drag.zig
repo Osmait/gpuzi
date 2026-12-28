@@ -229,6 +229,7 @@ pub const WaylandDrag = struct {
         // The pointer shows it. A picture of what is dragged would need a surface of its own.
         device.startDrag(source, surface, null, serial);
         drag.source = source;
+        seat.touch.give(serial);
     }
 
     fn on_source(source: *wl.DataSource, event: wl.DataSource.Event, drag: *WaylandDrag) void {

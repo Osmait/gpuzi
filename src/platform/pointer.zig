@@ -177,7 +177,7 @@ pub const Pointer = struct {
     }
 
     /// Whatever is still down goes up somewhere else.
-    fn let_go(pointer: *Pointer) void {
+    pub fn let_go(pointer: *Pointer) void {
         if (pointer.down != 0) pointer.held.* = null;
         pointer.down = 0;
     }
