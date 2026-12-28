@@ -1442,6 +1442,15 @@
         .failure = "error: BarElsewhere",
     },
     .{
+        .name = "a_row_that_is_seen_moves_its_list",
+        .layer = "core",
+        .file = "scroll.zig",
+        .find = "const is_cut = end > track.offset + track.viewport and !is_seen;",
+        .replace = "const is_cut = end > track.offset + track.viewport or is_seen and false;",
+        .system = "scroll",
+        .failure = "error: MovedInVain",
+    },
+    .{
         .name = "bar_goes_as_far_as_the_pointer",
         .layer = "core",
         .file = "frame_scrolling.zig",

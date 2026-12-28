@@ -2141,6 +2141,17 @@
             .elsewhere = "On Linux the letters worked, and `ctrl+q` in Greek did not, because that key writes a semicolon there. The shortcuts of a Mac that are heard in any app find their key with the same function. What a Mac gives with command, and what it says of its layouts, was only read: it compiles, and no Mac ran it. Wine only has the keyboard of the United States, so the layouts of Windows were not seen either",
             .general = .{ .none = "the layouts are of each system. What is done with what they write is in one place, which the tests of the three go through" },
         },
+        .{
+            .issue = 475,
+            .what = "Bringing a row into sight that is seen already painted a frame for nothing and took the next turn of the wheel from the page, in a list that shows all of its rows",
+            .class = .logic,
+            .checks = .{
+                "test.core.scroll: a row that is seen already keeps no turn of the wheel from the page",
+                "fault.a_row_that_is_seen_moves_its_list",
+            },
+            .elsewhere = "What brings an element, the focus or the caret into sight goes through the same function, on both axes. A place that an app asks for by its number waits for the next frame, and is left as it was",
+            .general = .{ .check = "fault.a_row_that_is_seen_moves_its_list" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

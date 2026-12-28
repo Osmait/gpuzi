@@ -379,6 +379,9 @@ const thumb_strip = thumb_width + 2 * thumb_margin;
 /// How much of something is seen at once, and where all that there is starts and ends.
 pub const Extent = struct { viewport: f32 = 0, start: f64 = 0, end: f64 = 0 };
 
+/// What a layout may add or take away by rounding.
+const rounds_max = 0.5;
+
 /// How far one axis has moved.
 pub const Track = struct {
     /// What was asked for. `settle` brings it inside the limits.
@@ -406,7 +409,7 @@ pub const Track = struct {
 
     /// Less than this is what a layout rounds, and nobody would see a difference by moving.
     fn is_longer(track: *const Track) bool {
-        return track.end - track.start - track.viewport >= 0.5;
+        return track.end - track.start - track.viewport >= rounds_max;
     }
 
     /// False when it is there already.
@@ -420,7 +423,12 @@ pub const Track = struct {
     /// could already be seen.
     pub fn reveal(track: *Track, start: f64, end: f64) bool {
         const before = track.offset;
-        if (end > track.offset + track.viewport) track.offset = end - track.viewport;
+        // Of content that is all seen, what seems to be out of sight is what the layout rounds. The
+        // next turn of the wheel would go to it, and not to what is around, as `last` says. What
+        // ends after the content is of something that came and is not here yet.
+        const is_seen = !track.is_longer() and end < track.end + rounds_max;
+        const is_cut = end > track.offset + track.viewport and !is_seen;
+        if (is_cut) track.offset = end - track.viewport;
         // If not all of it fits, its start is what matters.
         if (start < track.offset) track.offset = start;
         return track.offset != before;

@@ -288,7 +288,7 @@ pub const ScrollSystem = struct {
         system.situations.getPtr(situation).* += 1;
     }
 
-    pub fn random_event(_: *const ScrollSystem, prng: *stdx.Prng) Event {
+    pub fn random_event(system: *const ScrollSystem, prng: *stdx.Prng) Event {
         return switch (prng.below(100)) {
             0...30 => .{ .wheel = .{
                 .y = prng.below(220),
@@ -304,7 +304,7 @@ pub const ScrollSystem = struct {
                 .distance = random_distance(prng),
             } },
             44 => .{ .breadth = prng.between(1, 400) },
-            45...52 => .{ .reveal = prng.below(if (prng.chance(50)) 30 else 200_000) },
+            45...52 => .{ .reveal = system.random_row(prng) },
             53...56 => .{ .count = random_count(prng) },
             57...59 => .{ .header = prng.below(120) },
             60...63 => .{ .resize = prng.between(1, 400) },
@@ -316,6 +316,13 @@ pub const ScrollSystem = struct {
             73...75 => .{ .whole = if (prng.chance(50)) .header else .footer },
             else => .show,
         };
+    }
+
+    /// Nearly always one that there is, when there are few.
+    fn random_row(system: *const ScrollSystem, prng: *stdx.Prng) u32 {
+        const row = prng.below(if (prng.chance(50)) 30 else 200_000);
+        const count = system.page.count;
+        return if (count == 0 or count > 12) row else row % (count + 1);
     }
 
     fn random_place(prng: *stdx.Prng) u32 {
@@ -378,7 +385,7 @@ pub const ScrollSystem = struct {
                 system.page.row_width = @floatFromInt(breadth);
                 system.edit(1);
             },
-            .reveal => |row| system.reveal(row),
+            .reveal => |row| try system.reveal(row),
             .go => |to| system.scroll_to(
                 @floatFromInt(to.across),
                 if (to.down == furthest) std.math.floatMax(f64) else @floatFromInt(to.down),
@@ -483,11 +490,16 @@ pub const ScrollSystem = struct {
         system.note(if (is_across) .dragged_across else .dragged_down);
     }
 
-    fn reveal(system: *ScrollSystem, row: u32) void {
+    fn reveal(system: *ScrollSystem, row: u32) !void {
         // Asking for what there is not is a mistake of the app.
         if (row >= system.page.count or system.window_shown == 0) return;
         const list: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        const has_changed = system.frame.has_changed;
         system.frame.reveal_row(.{ .list = list, .row = row });
+        // Of a list that shows all of its rows, each one is seen already.
+        const is_seen = system.list.offset_max() == 0 and row < system.count_shown;
+        const is_moved = system.frame.has_changed and !has_changed;
+        if (system.has_list and is_seen and is_moved) return error.MovedInVain;
         if (!system.has_list) {
             system.asked = row;
             return;

@@ -1522,3 +1522,57 @@ test "scroll: what starts to scroll, and nothing else, is laid out from its star
         try expect_equal(step[1], .{ box.x, box.y });
     }
 }
+
+/// A page of 100 x 100 with a list as tall as its three rows, and something below it.
+const Page = struct {
+    fn describe(_: *anyopaque, _: stdx.Handle, builder: *Builder) error{DescriptionFull}!void {
+        try builder.open(.{
+            .key = 1,
+            .style = .{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } },
+            .scroll = &.{},
+        });
+        const rows = try builder.open_rows(.{
+            .key = list_key,
+            .style = .{ .max_height = .{ .points = 200 }, .shrink = 0 },
+            .scroll = &.{},
+        }, .{ .count = 3, .row_height = 33.3 });
+        for (rows.first..rows.end) |index| try builder.leaf(.{
+            .key = index + 1,
+            .style = .{ .height = .{ .points = 33.3 } },
+            .fill = color_of(@intCast(index)),
+        });
+        builder.close();
+        try builder.leaf(.{ .style = .{ .height = .{ .points = 300 }, .shrink = 0 } });
+        builder.close();
+    }
+};
+
+test "scroll: a row that is seen already keeps no turn of the wheel from the page" {
+    var tops: [2]f32 = undefined;
+    for ([_]bool{ false, true }, &tops) |reveals, *top| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        const frame = &window.frame;
+        const source: Source = .{ .context = &window, .describe = &Page.describe };
+        const show = struct {
+            fn show(one: *Frame, what: Source) !void {
+                for (0..4) |_| switch (one.build(what)) {
+                    .prepared => |number| {
+                        one.submit(number);
+                        try expect(one.present(number));
+                    },
+                    .nothing => return,
+                    .refused => return error.Refused,
+                };
+            }
+        }.show;
+        try show(frame, source);
+        if (reveals) frame.reveal_row(.{ .list = .{ .view = view, .key = list_key }, .row = 2 });
+        try expect(!frame.has_changed);
+        frame.scroll(50, 50, .{ .y = 40 });
+        try show(frame, source);
+        top.* = frame.scene.items()[0].bounds[1];
+    }
+    try std.testing.expectApproxEqAbs(-6.7, tops[0], 0.01);
+    try expect_equal(tops[0], tops[1]);
+}
