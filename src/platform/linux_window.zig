@@ -166,6 +166,13 @@ pub const LinuxWindow = union(enum) {
         }
     }
 
+    pub fn popup_drawn(window: *LinuxWindow, which: WindowIndex, index: u32) void {
+        switch (window.*) {
+            .wayland => |*some| some.popup_drawn(which, index),
+            .x11 => {},
+        }
+    }
+
     /// Without an input method in X11 yet: what the keys and the accents write arrives.
     pub fn tell_writing(window: *LinuxWindow, writing: ?Writing) void {
         switch (window.*) {

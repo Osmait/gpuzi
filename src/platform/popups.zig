@@ -144,8 +144,10 @@ pub const Popups = struct {
             } = .waiting,
             /// A configuration that the next commit acknowledges.
             serial: ?u32 = null,
-            /// Something was presented in it, which is still there when it is dismissed.
+            /// Something may be in it, which is still there when it is dismissed.
             has_buffer: bool = false,
+            /// Its first image was given to the compositor. Before that nobody may ask it to move.
+            is_drawn: bool = false,
             /// The compositor was told another box than the last one of the app.
             is_late: bool = false,
         };
@@ -190,8 +192,8 @@ pub const Popups = struct {
         fn move(slot: *Slot, parent: Parent, box: Box) !bool {
             const role = &(slot.role orelse return false);
             if (role.popup.getVersion() < repositions_since) return false;
-            role.is_late = !role.has_buffer;
-            if (role.has_buffer) {
+            role.is_late = !role.is_drawn;
+            if (role.is_drawn) {
                 const positioner = try positioner_of(parent, box);
                 defer positioner.destroy();
                 // Nobody asks which one of the answers it is: the last one counts.
@@ -302,7 +304,7 @@ pub const Popups = struct {
         const same_count = for (boxes, 0..) |box, index| {
             const slot = &popups.slots[index];
             const role = slot.role orelse break index;
-            const may_go = role.is_late and role.has_buffer;
+            const may_go = role.is_late and role.is_drawn;
             const is_there = std.meta.eql(slot.place, box.touching(parent.window));
             if (is_same_place(slot.box, box) and is_there and !may_go) {
                 // A view that floats may change what it answers, and it is drawn again when it
@@ -350,6 +352,13 @@ pub const Popups = struct {
             viewport.setSource(.fromInt(0), .fromInt(0), width, height);
         }
         role.has_buffer = true;
+    }
+
+    /// Its image is on its way to the screen.
+    pub fn drawn(popups: *Popups, index: u32) void {
+        const slot = &popups.slots[index];
+        const role = &slot.role.?;
+        role.is_drawn = true;
         // It may go to its place after this image, and perhaps nothing else asks for a frame.
         if (role.is_late) slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
     }

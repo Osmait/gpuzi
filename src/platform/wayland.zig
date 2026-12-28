@@ -380,6 +380,11 @@ pub const WaylandWindow = struct {
         window.surfaces[which.index()].?.popups.prepare(index, shown);
     }
 
+    /// The image of a popup is on its way to the screen.
+    pub fn popup_drawn(window: *WaylandWindow, which: WindowIndex, index: u32) void {
+        window.surfaces[which.index()].?.popups.drawn(index);
+    }
+
     /// Where somebody writes, for the input method. Null when nobody does.
     pub fn tell_writing(window: *WaylandWindow, writing: ?Writing) void {
         if (window.method) |*method| method.tell(writing);

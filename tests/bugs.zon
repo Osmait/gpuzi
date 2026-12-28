@@ -2505,6 +2505,16 @@
             .elsewhere = "Nothing more: the links of the first process come from its own arguments",
             .general = .{ .none = "the simulator of the bus reads values, and does not know what an app keeps of them" },
         },
+        .{
+            .issue = 508,
+            .what = "On Wayland, a popup whose first image could not be drawn could be asked to move before the compositor had shown it, which only one that is seen may be",
+            .class = .combination,
+            .checks = .{
+                "test.faults.faults: a popup whose first image failed is not asked to move before it is seen",
+            },
+            .elsewhere = "Nothing more: a window and a layer do not ask for another place",
+            .general = .{ .none = "the simulator of the popups has no driver that fails, and the pretended compositor does" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

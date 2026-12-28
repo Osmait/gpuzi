@@ -488,6 +488,7 @@ fn show_in_popups(
         const size = box.size();
         window.prepare_popup(which, @intCast(index), .{ .drawn = size, .size = size });
         fake_wayland.show(surface, .{ size.width, size.height });
+        window.popup_drawn(which, @intCast(index));
     }
     try window.wait(.{});
 }
@@ -589,6 +590,37 @@ test "faults: a popup that moves before its first image is seen on the way, and 
         }
         try std.testing.expectEqual(null, calls.misuse);
     };
+}
+
+test "faults: a popup whose first image failed is not asked to move before it is seen" {
+    start_again();
+    const desk = &fake_popups.desk;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "menus",
+        .app_id = "dev.gpuzi.menus",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        try std.testing.expect(try is_told_size(&window));
+        var box: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 9 };
+        try show_in_popups(&window, .main, &.{box});
+        try std.testing.expect(window.popup_state(.main, 0) == .ready);
+        // The driver has no image for it, so nothing reaches the compositor.
+        const size = box.size();
+        window.prepare_popup(.main, 0, .{ .drawn = size, .size = size });
+        box.y += 1;
+        for (0..4) |_| try show_in_popups(&window, .main, &.{box});
+        const popup = desk.open_one(0).?;
+        try std.testing.expect(popup.is_seen);
+        try std.testing.expectEqual(box.corner(), popup.place);
+        try std.testing.expectEqual(1, desk.popup_count);
+    }
+    try std.testing.expectEqual(null, calls.misuse);
 }
 
 test "faults: a popup is placed again when its window or its screen ends somewhere else" {

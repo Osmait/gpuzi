@@ -1026,6 +1026,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     .primitives = items[float.first..][0..float.count],
                 });
                 is_whole = is_whole and is_drawn;
+                // Only a compositor that waits for its first image has to know.
+                if (comptime !@hasDecl(Window, "popup_drawn")) continue;
+                if (is_drawn) loop.window.popup_drawn(window, @intCast(index));
             }
             return is_whole;
         }
