@@ -216,7 +216,7 @@ test "x11: what was let go in a window that closed is not of the next one" {
         .bytes = "a card",
     };
     pretended.say_numbers(31, &.{
-        .{ 4, asked.time },    .{ 8, fixture.id() },   .{ 12, asked.selection },
+        .{ 4, asked.time },    .{ 8, fixture.id() },    .{ 12, asked.selection },
         .{ 16, asked.target }, .{ 20, asked.property },
     });
     try fixture.hear();
