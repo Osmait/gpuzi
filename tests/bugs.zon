@@ -1786,8 +1786,8 @@
             .what = "On a Mac each turn of the loop put the thread to sleep to ask who had something, and a timer woke it up",
             .class = .speed,
             .checks = .{
-                "test.platform.mac watcher: asking who has something never puts the thread to sleep",
-                "test.platform.mac watcher: another descriptor with the number of one that was closed is heard",
+                "mac_test.mac watcher: asking who has something never puts the thread to sleep",
+                "mac_test.mac watcher: another descriptor with the number of one that was closed is heard",
             },
             .elsewhere = "The watch of the files, which has a thread of its own and always waits for something",
             .general = .{ .none = "only a Mac does it, and the test counts who wakes up" },
@@ -1871,9 +1871,7 @@
                 "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
             },
             .elsewhere = "The clicks, which leave the wheels out already, and Wayland, where the compositor does it",
-            .general = .{
-                .check = "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
-            },
+            .general = .{ .none = "only X11 has this protocol, and the test that drags at random needs what the platform has inside" },
         },
         .{
             .issue = 452,
@@ -1884,9 +1882,7 @@
                 "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
             },
             .elsewhere = "Letting go before a slow program answered, which gave it the place where it was before",
-            .general = .{
-                .check = "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
-            },
+            .general = .{ .none = "only X11 has this protocol, and the test that drags at random needs what the platform has inside" },
         },
         .{
             .issue = 453,
@@ -1909,9 +1905,7 @@
                 "test.platform.x11: this program has what was copied when the server says so, whoever copies meanwhile",
             },
             .elsewhere = "What is dragged, which goes the same way, and Wayland, where each copy is an object of its own",
-            .general = .{
-                .check = "test.platform.x11: this program has what was copied when the server says so, whoever copies meanwhile",
-            },
+            .general = .{ .none = "only X11 tells late who copied, and the test that copies at random needs what the platform has inside" },
         },
         .{
             .issue = 456,
