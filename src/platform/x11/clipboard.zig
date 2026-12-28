@@ -383,6 +383,11 @@ pub const X11Clipboard = struct {
     /// `SelectionClear`: another program copied something.
     pub fn lost(clipboard: *X11Clipboard, event: View) void {
         const source = clipboard.source_of(event.read(u32, 12)) orelse return;
+        const own = clipboard.own.get(source) orelse return;
+        // It may come after this app copied again, and then it is of the copy before. The clock of
+        // the server starts again after 49 days.
+        const since: i32 = @bitCast(own.time -% event.read(u32, 4));
+        if (since > 0) return;
         clipboard.own.set(source, null);
     }
 

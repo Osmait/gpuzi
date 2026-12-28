@@ -1900,6 +1900,19 @@
             .elsewhere = "Windows that hide, fingers that go up while the mouse drags, and Wayland, where each one is told",
             .general = .{ .check = "test.platform.x11: the script of every system" },
         },
+        .{
+            .issue = 454,
+            .what = "In X11 a copy was lost when another program had copied something just before and it was heard late",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: a copy is not lost for one of another program that was before it",
+                "test.platform.x11: this program has what was copied when the server says so, whoever copies meanwhile",
+            },
+            .elsewhere = "What is dragged, which goes the same way, and Wayland, where each copy is an object of its own",
+            .general = .{
+                .check = "test.platform.x11: this program has what was copied when the server says so, whoever copies meanwhile",
+            },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

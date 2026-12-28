@@ -510,6 +510,82 @@ test "x11: a finger that goes up while something is dragged with the mouse has e
     try expect_equal(1, fixture.fingers());
 }
 
+test "x11: a copy is not lost for one of another program that was before it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const lost = 29;
+    fixture.window.pointer.time = 5;
+    const access = fixture.window.clipboard_access();
+    try access.write(.clipboard, "first");
+    // Another program copied something at 6, and this one something else at 7, before it heard it.
+    fixture.window.pointer.time = 7;
+    try access.write(.clipboard, "second");
+    for ([_]u32{ 6, 8 }) |time| {
+        pretended.say_numbers(lost, &.{
+            .{ 4, time }, .{ 8, fixture.id() }, .{ 12, fixture.atom(.CLIPBOARD) },
+        });
+        try fixture.hear();
+        const has_it = fixture.window.clipboard.?.own.get(.clipboard) != null;
+        try expect_equal(time < 7, has_it);
+    }
+}
+
+/// This program and another one copy at random moments, and this one hears late of the other.
+fn copy_in_turns(prng: *stdx.Prng) !void {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const lost = 29;
+    const another = 7777;
+    const steps = 40;
+    const access = fixture.window.clipboard_access();
+    // The time of the server starts again after 49 days.
+    var time: u32 = std.math.maxInt(u32) - prng.below(60);
+    pretended.owner = another;
+    var is_ours = false;
+    // When the other one copied, as this one has not heard yet.
+    var late: [steps]u32 = undefined;
+    var late_count: usize = 0;
+    for (0..steps) |_| {
+        time +%= 1 + prng.below(3);
+        switch (prng.below(3)) {
+            0 => {
+                pretended.owner = null;
+                fixture.window.pointer.time = time;
+                try access.write(.clipboard, "ours");
+                is_ours = true;
+            },
+            1 => {
+                pretended.owner = another;
+                // Only who had it is told.
+                late[late_count] = time;
+                late_count += @intFromBool(is_ours);
+                is_ours = false;
+            },
+            else => {
+                for (late[0..late_count]) |when| pretended.say_numbers(lost, &.{
+                    .{ 4, when }, .{ 8, fixture.id() }, .{ 12, fixture.atom(.CLIPBOARD) },
+                });
+                late_count = 0;
+                try fixture.hear();
+            },
+        }
+        if (late_count > 0) continue;
+        const has_it = fixture.window.clipboard.?.own.get(.clipboard) != null;
+        try expect_equal(is_ours, has_it);
+        pretended.forget();
+    }
+}
+
+test "x11: this program has what was copied when the server says so, whoever copies meanwhile" {
+    for (0..200) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        errdefer std.debug.print("the seed is {d}\n", .{seed});
+        try copy_in_turns(&prng);
+    }
+}
+
 test "x11: the keyboard goes back to who had it, also from a window that is hidden" {
     var fixture: Fixture = undefined;
     try fixture.init();
