@@ -313,6 +313,8 @@ pub const RowMove = struct {
     from: u32,
     /// Something else moved the caret since the last time, also if it is in the same place.
     is_new_column: bool = false,
+    /// Null for the one that the handler of the text has.
+    tag: ?u28 = null,
     /// The text of the app: `Fingerprint.hash` and size. When the frame has another one, it has to
     /// be laid out first.
     text_hash: u64,
@@ -1535,7 +1537,7 @@ pub const Frame = struct {
             else
                 texts.row_at(slot, box, wish.from).start;
             const at: Pointed = .{ .offset = edge, .what = .press, .extends = wish.extends };
-            return at.told_to(handler);
+            return tell_rows(handler, at, wish.tag);
         }
         const caret = texts.caret_among_letters(slot, box, wish.from);
         var x = caret.x;
@@ -1553,7 +1555,13 @@ pub const Frame = struct {
             texts.offset_at(slot, box, x, y);
         frame.row_goal = .{ .id = wish.id, .text = entry.fingerprint, .x = x, .offset = offset };
         const pointed: Pointed = .{ .offset = offset, .what = .press, .extends = wish.extends };
-        return pointed.told_to(handler);
+        return tell_rows(handler, pointed, wish.tag);
+    }
+
+    fn tell_rows(handler: HandlerOf(Pointed), pointed: Pointed, tag: ?u28) Handler {
+        var whole = pointed;
+        whole.tag = tag orelse return pointed.told_to(handler);
+        return handler.with(whole);
     }
 
     /// Scrolls whatever is around the focus to show the row of its caret, when the caret or the

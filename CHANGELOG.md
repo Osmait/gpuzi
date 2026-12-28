@@ -66,7 +66,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On Windows, `context.reduces_motion()`, `context.text_scale()`, `context.saves_power()` and `ui.hear_sleep` say what the system says. They never changed.
 - A limit that an app gives and that cannot be used, such as 1,000 glyphs or an atlas of 8,192, ends the program at its start with its name, its value and what it takes, before a window opens. A view with more than 64 elements inside of each other and a grid with more than 16 columns say so too. They all ended with "assertion failed".
 - In a `TextArea`, the caret is seen after spaces at the end of a full row. It went out of the box with them.
-- In a `TextArea`, Home and End go to the ends of the row that is seen, and command with the arrows does so on a Mac. They went to the ends of the whole line, which may be rows away. `TextAction` has the ends of the line apart.
+- In a `TextArea`, Home and End go to the ends of the row that is seen, and command with the arrows does so on a Mac. They went to the ends of the whole line, which may be rows away. `TextAction` has the ends of a row apart, with names such as `.row_start`, and `RowsAsked` has a `tag` that comes back in `Pointed`.
 - A row that wraps is no narrower than its widest item when a negative margin of another one makes all of them take less.
 - On Wayland, taps go on working after a window closes or hides with a finger on it, and after the desktop takes the finger to move a window or to drag something out. After one closes with a button of the mouse held, the next press can move a window at once.
 - On Wayland, what floats and moves or grows from the moment that it opens, as a menu that slides in, is seen all the way. It was not seen until it stopped.

@@ -144,10 +144,26 @@ pub const Case = struct {
     }
 
     fn press(case: *Case, offset: u32) void {
+        case.press_with(offset, false);
+    }
+
+    fn press_with(case: *Case, offset: u32, has_shift: bool) void {
         var lease = case.ui.store.lease(case.area).?;
         defer lease.release();
         const area = lease.value;
-        area.point(&lease.context, .{ .offset = offset, .what = .press, .extends = false });
+        area.point(&lease.context, .{ .offset = offset, .what = .press, .extends = has_shift });
+    }
+
+    /// All in one function of the app, which may write in between.
+    fn act_and_insert(
+        case: *Case,
+        actions: []const elements.TextAction,
+        written: []const u8,
+    ) !void {
+        var lease = case.ui.store.lease(case.area).?;
+        defer lease.release();
+        for (actions) |action| lease.value.act(&lease.context, action);
+        try lease.value.insert(&lease.context, written);
     }
 
     pub fn editor(case: *const Case) *const elements.Editor {
@@ -736,4 +752,104 @@ test "area: up goes on in the column where home and end left the caret" {
     const written: platform.Input = .{ .key_pressed = .{ .key = .any, .text = letters } };
     try case.run(&.{ text_end, written, key("home") });
     try expect_equal(15, case.editor().cursor);
+}
+
+test "area: what follows an end of the line in one function counts from there" {
+    const Step = struct {
+        written: []const u8 = "abc",
+        actions: []const elements.TextAction,
+        inserted: []const u8 = "",
+        after: []const u8 = "abc",
+        cursor: u32,
+        selected: []const u8 = "",
+    };
+    for ([_]Step{
+        .{ .actions = &.{.start}, .inserted = "# ", .after = "# abc", .cursor = 2 },
+        .{ .actions = &.{.delete_start}, .inserted = "x", .after = "x", .cursor = 1 },
+        .{ .actions = &.{ .start, .right }, .cursor = 1 },
+        .{ .actions = &.{ .start, .end }, .inserted = "x", .after = "abcx", .cursor = 4 },
+        .{
+            .written = "ab\ncd",
+            .actions = &.{ .start, .select_end },
+            .after = "ab\ncd",
+            .cursor = 5,
+            .selected = "cd",
+        },
+        .{
+            .written = "ab\ncd",
+            .actions = &.{.select_start},
+            .after = "ab\ncd",
+            .cursor = 3,
+            .selected = "cd",
+        },
+        // The line, and not the row of ten letters that the caret is in.
+        .{
+            .written = "aaaa bbbb cccc",
+            .actions = &.{.start},
+            .after = "aaaa bbbb cccc",
+            .cursor = 0,
+        },
+    }) |step| {
+        errdefer std.debug.print("{any} in \"{s}\"\n", .{ step.actions, step.written });
+        var case: Case = try .init();
+        defer case.deinit();
+        {
+            var lease = case.ui.store.lease(case.area).?;
+            defer lease.release();
+            try lease.value.set_text(&lease.context, step.written);
+            lease.value.act_area(&lease.context, .text_end);
+        }
+        try case.run(&.{});
+        try case.act_and_insert(step.actions, step.inserted);
+        try case.run(&.{});
+        try expect_text(step.after, case.editor().bytes());
+        try expect_equal(step.cursor, case.editor().cursor);
+        try expect_text(step.selected, case.editor().selected());
+    }
+}
+
+test "area: an end of the line in an area that nobody has shown yet" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var lease = case.ui.store.lease(case.area).?;
+    defer lease.release();
+    try lease.value.set_text(&lease.context, "abc");
+    lease.value.act_area(&lease.context, .text_start);
+    lease.value.act(&lease.context, .end);
+    try expect_equal(3, case.editor().cursor);
+}
+
+test "area: an end of the row is done after the function, and a lost one takes nothing away" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // Rows of ten letters: "aaaa bbbb " and "cccc".
+    const written = "aaaa bbbb cccc";
+    try case.type_text(written);
+    try case.act_and_insert(&.{.delete_row_start}, "");
+    try case.run(&.{});
+    try expect_text("aaaa bbbb ", case.editor().bytes());
+    // Another wish takes its place, of it or of another text, or the text changes before the rows
+    // are known.
+    for ([_]elements.TextAction{ .row_end, .copy, .left }) |after| {
+        {
+            var lease = case.ui.store.lease(case.area).?;
+            defer lease.release();
+            try lease.value.set_text(&lease.context, written);
+            lease.value.act(&lease.context, .delete_row_start);
+            lease.value.act(&lease.context, after);
+            if (after == .left) try lease.value.insert(&lease.context, "x");
+            if (after == .copy) lease.context.move_rows(TextArea.box_key, .{
+                .extends = false,
+                .from = 0,
+                .bytes = "",
+            });
+        }
+        try case.run(&.{});
+        const size = case.editor().size;
+        try expect_equal(written.len + @intFromBool(after == .left), size);
+        // With shift, a press only selects.
+        case.press_with(4, true);
+        try expect_equal(size, case.editor().size);
+        try expect_equal(4, case.editor().cursor);
+    }
 }

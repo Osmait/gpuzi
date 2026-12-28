@@ -32,9 +32,10 @@ What an app may notice:
 - On Windows, `reduces_motion`, `text_scale` and `saves_power` of the context say what the person chose, and
   `ui.hear_sleep` is told. The last two need `.hears_power = true`, as on the other systems.
 - In a `TextArea`, Home and End go to the ends of the row that is seen, and not of the whole line, also with Shift. So do
-  command and the arrows on a Mac, where command and Backspace takes away up to the start of the row. `TextAction` has
-  `.line_start`, `.line_end`, `.select_line_start` and `.select_line_end` for an app that binds its keys to the ends
-  of the line, and a `switch` over it needs four more cases.
+  command and the arrows on a Mac, where command and Backspace takes away up to the start of the row. The new
+  `.row_start`, `.row_end`, `.select_row_start`, `.select_row_end` and `.delete_row_start` of `TextAction` do it, and a
+  `switch` over it needs five more cases. `.start`, `.end` and the others mean the ends of the line, as before. An app
+  with a list of its own for the keys has the line until it binds them to the new ones.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

@@ -2340,6 +2340,19 @@
             .elsewhere = "The other flags of a node that somebody above looks at, which `update_height` and `forget_changes` take away whoever the parent is",
             .general = .{ .check = "simulation.layout.work_follows_change" },
         },
+        .{
+            .issue = 493,
+            .what = "What an app did after `act(.start)` or another end of the line in the same function was done where the caret was before, because they had become answers of the next frame",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.area: what follows an end of the line in one function counts from there",
+                "test.runtime.area: an end of the line in an area that nobody has shown yet",
+                "test.runtime.area: an end of the row is done after the function, and a lost one takes nothing away",
+                "notes.keyboard_only",
+            },
+            .elsewhere = "The five that did it: both ends, the same two with a selection, and to take away up to the start. That last one also stayed waiting when its answer was lost, and then the next press with shift took away what it selected",
+            .general = .{ .check = "notes.keyboard_only" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

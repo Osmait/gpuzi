@@ -45,6 +45,8 @@ pub const RowsAsked = struct {
     /// Something else moved the caret since the last time, so the column starts where it is now.
     /// Without it, a caret that went away and came back goes to the column of before.
     is_new_column: bool = false,
+    /// Said as `Pointed.tag`, to know this answer from a press. Null for the one of the element.
+    tag: ?u28 = null,
 };
 
 /// How another window of the app looks when it opens (ADR 0041).
@@ -1367,6 +1369,7 @@ pub const Store = struct {
             .extends = move.extends,
             .from = move.from,
             .is_new_column = move.is_new_column,
+            .tag = move.tag,
             .text_hash = Fingerprint.hash_of(move.bytes),
             .text_size = @intCast(move.bytes.len),
         };
