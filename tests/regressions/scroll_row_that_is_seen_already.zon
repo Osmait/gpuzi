@@ -1,0 +1,22 @@
+.{
+    .system = "scroll",
+    .failure = "error: RowElsewhere",
+    .options = .{
+        .row_height = 33.3,
+        .list_height = 166,
+        .row_width = 213,
+        .count = 132,
+        .padding = 0,
+        .justify = .end,
+        .grows = false,
+    },
+    .events = .{
+        .open_or_close,
+        .open_or_close,
+        .{ .count = 5 },
+        .show,
+        .{ .reveal = 4 },
+        .{ .wheel = .{ .y = 87, .distance = 1 } },
+        .show,
+    },
+}

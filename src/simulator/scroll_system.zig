@@ -110,8 +110,11 @@ const Position = struct {
 
     /// What is between two places of the content, or its start when it does not fit.
     fn reveal(position: *Position, top: f64, bottom: f64) void {
-        if (bottom > position.offset + position.viewport) position.offset = bottom -
-            position.viewport;
+        // Of what is all seen, the end that seems to be further is what a layout rounds.
+        const is_seen = position.offset_max() == 0 and bottom < position.content + 0.5;
+        if (bottom > position.offset + position.viewport and !is_seen) {
+            position.offset = bottom - position.viewport;
+        }
         if (top < position.offset) position.offset = top;
     }
 
