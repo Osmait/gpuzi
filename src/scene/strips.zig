@@ -63,6 +63,16 @@ pub const Limits = struct {
     sheet_size: u32 = 256 * 1_024,
 };
 
+/// What each one takes.
+pub const limit_rules = .{
+    .width_max = side_rule,
+    .height_max = side_rule,
+    .edges_max = stdx.LimitRule{},
+    .strips_max = stdx.LimitRule{},
+    .sheet_size = stdx.LimitRule{ .least = band_size },
+};
+const side_rule: stdx.LimitRule = .{ .most = std.math.maxInt(u16) };
+
 /// An outline, with how its numbers become pixels. `Raster.draw` takes it.
 pub const Outline = struct {
     words: []const u32,

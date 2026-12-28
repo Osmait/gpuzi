@@ -299,6 +299,7 @@ pub const HeadlessApp = struct {
     pub fn init(allocator: std.mem.Allocator, options: Options) !HeadlessApp {
         assert(options.windows >= 1);
         assert(options.windows <= windows_max);
+        stdx.check_limits("HeadlessApp.Options.glyphs", options.glyphs, gpu.glyph_limit_rules);
         const geometry: platform.Geometry = .{
             .size = options.size,
             .scale_120 = options.scale_120,

@@ -33,10 +33,13 @@ pub const BoundedHeap = struct {
     free: [classes_count]u32 = @splat(none),
     taken_count: u32 = 0,
 
+    pub const size_least = size_min;
+    pub const size_most = size_min << (classes_count - 1);
+
     /// What is left after the last multiple of the smallest piece is never used.
     pub fn init(allocator: std.mem.Allocator, size: u32) std.mem.Allocator.Error!BoundedHeap {
-        assert(size >= size_min);
-        assert(size <= size_min << (classes_count - 1));
+        assert(size >= size_least);
+        assert(size <= size_most);
         const memory = try reserve_aligned(allocator, u8, .fromByteUnits(alignment), size);
         var heap: BoundedHeap = .{ .memory = memory };
         // The largest one first, so that each one starts at a multiple of its size.

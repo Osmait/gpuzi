@@ -29,6 +29,8 @@ const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
+const images_zig = @import("images.zig");
+const text = @import("text");
 const Inspector = @import("inspector.zig").Inspector;
 const ui_input = @import("ui_input.zig");
 const Reload = @import("reload.zig").Reload;
@@ -174,8 +176,7 @@ pub const Ui = struct {
         var limits = options.limits;
         limits.entities = 0;
         for (kinds) |kind| limits.entities += kind.entities_max;
-        assert(options.windows >= 1);
-        assert(options.windows <= windows_max);
+        check_options(&options);
         var pages: platform.SmallPages = .{ .inner = allocator };
         const small = pages.allocator();
         const windows = try stdx.reserve(allocator, AppWindow, options.windows);
@@ -226,6 +227,28 @@ pub const Ui = struct {
             .hides_pointer = options.hides_pointer,
             .on_refusal = options.on_refusal,
         };
+    }
+
+    /// Nothing is made smaller or larger in silence: the app says it right, before any window.
+    fn check_options(options: *const Options) void {
+        const of = "Ui.Options";
+        stdx.check_limits(of, .{ .windows = options.windows }, .{
+            .windows = stdx.LimitRule{ .most = windows_max },
+        });
+        stdx.check_limits(of ++ ".limits", options.limits, core.frame_limit_rules);
+        stdx.check_limits(of ++ ".images", options.images, images_zig.limit_rules);
+        const strips_max = options.drawings.raster.strips_max;
+        stdx.check_limits(of ++ ".drawings", options.drawings, .{
+            .shapes_max = stdx.LimitRule{},
+            // What was just worked out is always there.
+            .strips_max = stdx.LimitRule{ .least = strips_max },
+        });
+        const raster = of ++ ".drawings.raster";
+        stdx.check_limits(raster, options.drawings.raster, scene.strips.limit_rules);
+        const fonts = options.fonts orelse return;
+        stdx.check_limits(of ++ ".fonts.limits", fonts.limits, text.composer_limit_rules);
+        const inside = of ++ ".fonts.limits.fonts";
+        stdx.check_limits(inside, fonts.limits.fonts, text.font_limit_rules);
     }
 
     fn create_fonts(allocator: std.mem.Allocator, options: FontOptions) Error!*AppFonts {
@@ -1009,7 +1032,8 @@ pub const Ui = struct {
         if (window.now.was_atlas_full or !glyphs.has_too_many_pictures()) return;
         window.now.was_atlas_full = true;
         const format = "the images that are seen at once do not fit in an atlas of {d} by {d} " ++
-            "pixels, and parts of them are missing. Its size is `pictures_side`";
+            "pixels, and parts of them are missing. Its size is `pictures_side`, a " ++
+            "multiple of 8 up to 4096";
         const side = glyphs.limits.pictures_side;
         stdx.log.warn(format, .{ side, side });
     }
@@ -1019,8 +1043,9 @@ pub const Ui = struct {
         if (window.now.was_letters_full or !glyphs.has_too_many_letters()) return;
         window.now.was_letters_full = true;
         const format = "the letters and drawings that are seen at once do not fit in an atlas " ++
-            "of {d} by {d} pixels, and some are missing. Its size is `letters_side`, of " ++
-            "`limits.glyphs` for the first window and of `other_glyphs` for the others";
+            "of {d} by {d} pixels, and some are missing. Its size is `letters_side`, a " ++
+            "multiple of 8 up to 4096, of `limits.glyphs` for the first window and of " ++
+            "`other_glyphs` for the others";
         const side = glyphs.limits.letters_side;
         stdx.log.warn(format, .{ side, side });
     }

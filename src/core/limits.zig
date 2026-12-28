@@ -1,8 +1,14 @@
 //! How much a window may hold, and what is said when that is not enough.
 
+const std = @import("std");
 const stdx = @import("stdx");
+const text = @import("text");
+const none = @import("tree.zig").none;
+const shapes_per_block = @import("tree.zig").shapes_per_block;
+const LimitRule = stdx.LimitRule;
 
-/// The defaults are the ones of docs/budgets/phase-2.md.
+/// The defaults are the ones of docs/budgets/phase-2.md. What each one
+/// takes is in `limit_rules`: 1 or more, and zero for some of them.
 pub const Limits = struct {
     /// Elements kept between frames, all views together.
     nodes: u32 = 16_384,
@@ -16,14 +22,14 @@ pub const Limits = struct {
     /// Bytes of the texts described in one frame, all together. A screen reader reads all of the
     /// window at once, so with less than all of it, or of the elements above, it reads a part.
     text_size: u32 = 1 << 20,
-    /// Texts kept between frames, and the glyphs of all of them.
+    /// Texts kept between frames, and the glyphs of all of them, which are a multiple of 16.
     texts: u32 = 8_192,
     glyphs: u32 = 131_072,
     /// Letters that look different from the rest of their text, all texts together.
     text_parts: u32 = 4_096,
     /// Elements that say something about the keyboard.
     keys: u32 = 512,
-    /// Elements that scroll.
+    /// Elements that scroll, or zero. No more than 65,534.
     scrolls: u32 = 256,
     /// Elements with a gradient, or with corners or sides that are not equal.
     paints: u32 = 1_024,
@@ -42,6 +48,30 @@ pub const Limits = struct {
     primitives: u32 = 32_768,
     /// What can be seen and stops a click, whether or not it answers.
     hit_areas: u32 = 8_192,
+};
+
+/// What each one takes. The largest ones are what the places of a pool are counted with.
+pub const limit_rules = .{
+    .nodes = LimitRule{},
+    .views = LimitRule{},
+    .view_depth = LimitRule.any,
+    // It comes from the list of entities.
+    .entities = LimitRule.any,
+    .descriptions = LimitRule{},
+    .text_size = LimitRule.any,
+    .texts = LimitRule{},
+    .glyphs = LimitRule{ .least = text.glyphs_per_block, .step = text.glyphs_per_block },
+    .text_parts = LimitRule.any,
+    .keys = LimitRule{},
+    .scrolls = LimitRule{ .least = 0, .most = std.math.maxInt(u16) - 1 },
+    .paints = LimitRule{},
+    .grids = LimitRule{},
+    .drawings = LimitRule{ .most = none / 2 - 1 },
+    .drawing_words = LimitRule{ .least = 0, .most = none / 2 },
+    .said = LimitRule.any,
+    .blocks = LimitRule{ .most = none / shapes_per_block },
+    .primitives = LimitRule{},
+    .hit_areas = LimitRule.any,
 };
 
 pub const Pool = enum {

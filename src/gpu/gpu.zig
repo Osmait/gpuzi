@@ -12,6 +12,7 @@ pub const Glyph = @import("atlas.zig").Entry;
 pub const GlyphKind = @import("glyphs.zig").Kind;
 pub const GlyphUse = @import("glyphs.zig").Use;
 pub const Glyphs = @import("glyphs.zig").Glyphs;
+pub const glyph_limit_rules = @import("glyphs.zig").limit_rules;
 pub const KeptCommands = @import("kept_commands.zig").KeptCommands;
 pub const Loader = system.Loader;
 pub const Offscreen = system.Offscreen;

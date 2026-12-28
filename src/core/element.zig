@@ -512,7 +512,10 @@ pub const Builder = struct {
         element: Element,
         origin: Origin,
     ) error{DescriptionFull}!void {
-        assert(builder.depth < depth_max);
+        if (builder.depth == depth_max) @panic(std.fmt.comptimePrint(
+            "a view has more than {d} elements inside of each other: a part of it may be a view",
+            .{depth_max},
+        ));
         const is_root = builder.depth == 0;
         // A view has one root: without it nobody would know how to place its parts.
         if (is_root) assert(builder.count == builder.first);
@@ -561,6 +564,12 @@ pub const Builder = struct {
         template: layout.Template,
     ) error{DescriptionFull}!void {
         if (element.text != null or element.view != null) @panic("a grid only holds elements");
+        if (@max(template.columns.len, template.rows.len) > layout.tracks_max) {
+            @panic(std.fmt.comptimePrint(
+                "a grid takes no more than {d} columns, and says the height of {0d} rows at most",
+                .{layout.tracks_max},
+            ));
+        }
         if (builder.grids_count == builder.grids.len) {
             builder.full = .grids;
             return error.DescriptionFull;

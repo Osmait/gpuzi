@@ -122,6 +122,8 @@ app of photos asks for more in `App.Options.limits.glyphs`:
 | 2,560 by 1,440 | 2,048 | 16 MiB |
 | 3,840 by 2,160 | 4,096 | 64 MiB |
 
+It ends there: `pictures_side` is a multiple of 8, up to 4,096.
+
 These are pixels of the screen: a photo of 640 by 480 units is 1,280 by 960 pixels on a screen with a scale of
 two. The other windows have an atlas of their own, of 512 by 512 pixels, which `App.Options.other_glyphs`
 changes.

@@ -35,6 +35,9 @@ pub const DropKind = @import("desktop.zig").DropKind;
 pub const DropKinds = @import("desktop.zig").DropKinds;
 pub const Layer = @import("layer.zig").Layer;
 pub const Letters = @import("letters.zig").Letters;
+pub const LimitRule = @import("limit.zig").LimitRule;
+pub const check_limits = @import("limit.zig").check_limits;
+pub const wrong_limit = @import("limit.zig").wrong_limit;
 /// So that an app can tell what gpuzi says from what it says itself, and choose how much of it.
 pub const log = @import("std").log.scoped(.gpuzi);
 pub const Notice = @import("desktop.zig").Notice;
@@ -121,6 +124,7 @@ test {
     _ = @import("global_shortcut.zig");
     _ = @import("layer.zig");
     _ = @import("letters.zig");
+    _ = @import("limit.zig");
     _ = @import("desktop.zig");
     _ = @import("objc.zig");
     _ = @import("origin.zig");

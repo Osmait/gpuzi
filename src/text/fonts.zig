@@ -30,6 +30,16 @@ pub const Limits = struct {
     kept_size: u32 = 1 << 20,
 };
 
+/// What each one takes.
+pub const limit_rules = .{
+    .fonts = stdx.LimitRule{ .most = std.math.maxInt(u8) },
+    .heap_size = stdx.LimitRule{
+        .least = stdx.BoundedHeap.size_least,
+        .most = stdx.BoundedHeap.size_most,
+    },
+    .kept_size = stdx.LimitRule.any,
+};
+
 /// The bytes of a font file. They have to stay while the font is open.
 pub const FontFile = struct {
     bytes: []const u8,

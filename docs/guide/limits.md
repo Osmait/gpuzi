@@ -28,6 +28,18 @@ Each one has a comment in [limits.zig](../../src/core/limits.zig) and in
 [runtime.zig](../../src/runtime/runtime.zig). Some cannot be changed: 64 timers, 16 windows, 4 channels, 64
 elements inside of each other in one view, 64 actions, 16 columns in a grid and 64 entries in a menu.
 
+A few do not take any number. The program ends at its start with one that they do not take, and says which one it
+was. Nothing is rounded in silence.
+
+| Limit | What it takes |
+| --- | --- |
+| `glyphs` | A multiple of 16, and 16 at least |
+| `scrolls` | Up to 65,534. Zero for an app where nothing scrolls |
+| `view_depth`, `text_size`, `text_parts`, `drawing_words`, `said`, `hit_areas` | Zero too, for an app that has none |
+| The others of `Ui.Options.limits` | 1 at least, also when the app has none |
+| `letters_side`, `pictures_side` | A multiple of 8, up to 4,096 |
+| `letters_max`, `pictures_max` | From 1 to 65,534 |
+
 To know how much your app uses, open the inspector with Ctrl+Shift+I and press M.
 
 All of it is reserved at the start, and most of it is not used yet. Many systems give pages of 2 MB, and then
@@ -105,6 +117,9 @@ that message about a `switch`, in a file that is not yours. Use `catch` for it.
 | `what takes the focus has no key`, `what hears something has no key` | Give a `key` to that element |
 | `a list of T is as tall as its rows…` | Give it a height. See [lists.md](lists.md) |
 | `… does not fit: it needs …` | A limit: see above |
+| `… cannot be 1000: it takes 16 or more…` | Give that limit a value that it takes: see above |
+| `a view has more than 64 elements inside of each other…` | Make a view of its own of what is inside |
+| `a grid takes no more than 16 columns…` | Put a grid inside of a cell, or say only the first rows |
 
 ## When the app does not start, or ends by itself
 

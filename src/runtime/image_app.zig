@@ -80,6 +80,7 @@ pub const ImageApp = struct {
         view: View,
     ) !void {
         assert(options.size.width > 0 and options.size.height > 0);
+        stdx.check_limits("ImageApp.Options.glyphs", options.glyphs, gpu.glyph_limit_rules);
         const size: platform.Size = .{
             .width = platform.Geometry.pixels_of(options.size.width, options.scale_120),
             .height = platform.Geometry.pixels_of(options.size.height, options.scale_120),

@@ -11,6 +11,8 @@ const Atlas = @import("atlas.zig").Atlas;
 const AtlasUse = @import("atlas.zig").Use;
 const Entry = @import("atlas.zig").Entry;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const atlas_entries_max = @import("atlas.zig").entries_max;
+const atlas_side_max = @import("atlas.zig").side_max;
 const tile_side = @import("atlas.zig").tile_side;
 const Videos = @import("videos.zig").Videos;
 const VideoSet = @import("videos.zig").VideoSet;
@@ -64,6 +66,22 @@ var made_count: std.atomic.Value(u64) = .init(0);
 
 /// A glyph of an earlier frame, with the place that it had.
 pub const Use = packed struct(u64) { place: AtlasUse, kind: Kind };
+
+/// What each number of `Glyphs.Limits` takes.
+pub const limit_rules = .{
+    .letters_side = side_rule,
+    .letters_max = entries_rule,
+    .pictures_side = side_rule,
+    .pictures_max = entries_rule,
+    .upload_bytes = stdx.LimitRule{},
+    .uploads_max = stdx.LimitRule{},
+};
+const side_rule: stdx.LimitRule = .{
+    .least = tile_side,
+    .most = atlas_side_max,
+    .step = tile_side,
+};
+const entries_rule: stdx.LimitRule = .{ .most = atlas_entries_max };
 
 pub const Glyphs = struct {
     atlases: std.EnumArray(Kind, Atlas),
@@ -121,8 +139,11 @@ pub const Glyphs = struct {
 
     /// The defaults are the ones of docs/budgets/phase-3.md.
     pub const Limits = struct {
+        /// Of the square where the letters are kept, in pixels: a multiple of 8, up to 4,096.
         letters_side: u32 = 2_048,
+        /// From 1 to 65,534.
         letters_max: u32 = 16_384,
+        /// The same two for images, drawings and letters of many colors.
         pictures_side: u32 = 1_024,
         pictures_max: u32 = 2_048,
         /// Pixels that one frame may bring, in bytes.

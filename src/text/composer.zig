@@ -52,6 +52,9 @@ pub const Limits = struct {
     characters: u32 = 16_384,
 };
 
+/// What each one takes.
+pub const limit_rules = .{ .characters = stdx.LimitRule{ .least = fonts_zig.piece_size_max } };
+
 /// Letters inside of a text that are of another family or of another size.
 pub const Span = struct {
     /// In bytes of the text.

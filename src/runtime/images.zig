@@ -67,6 +67,18 @@ pub const Corner = struct {
     }
 };
 
+/// What each number of `Images.Limits` takes.
+pub const limit_rules = .{
+    .count_max = stdx.LimitRule{ .least = 0, .most = std.math.maxInt(u16) },
+    .pixels_bytes_max = stdx.LimitRule.any,
+    .file_bytes_max = stdx.LimitRule.any,
+    // A photo is never kept so small, and says so when it is loaded.
+    .kept_side_max = stdx.LimitRule.any,
+    .photo_pixels_max = stdx.LimitRule.any,
+    .drawings_bytes_max = stdx.LimitRule.any,
+    .drawn_side_max = stdx.LimitRule{},
+};
+
 pub const Images = struct {
     entries: []Entry,
     /// All of the entries before this one are in use, or can never be used again.

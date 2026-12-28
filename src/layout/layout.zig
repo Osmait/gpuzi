@@ -24,6 +24,7 @@ pub const Size = @import("style.zig").Size;
 pub const Style = @import("style.zig").Style;
 pub const Template = @import("grid.zig").Template;
 pub const Track = @import("grid.zig").Track;
+pub const tracks_max = @import("grid.zig").tracks_max;
 pub const Tree = @import("tree.zig").Tree;
 pub const extent_max = @import("style.zig").extent_max;
 pub const none = @import("tree.zig").none;

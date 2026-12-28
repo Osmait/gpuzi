@@ -15,6 +15,7 @@ pub const ElementId = @import("keys.zig").ElementId;
 pub const Entity = @import("entity.zig").Entity;
 pub const Frame = @import("frame.zig").Frame;
 pub const FrameLimits = @import("limits.zig").Limits;
+pub const frame_limit_rules = @import("limits.zig").limit_rules;
 pub const FrameNumber = @import("frame.zig").Number;
 pub const FramePool = @import("limits.zig").Pool;
 pub const FrameFull = @import("limits.zig").Full;

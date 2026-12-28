@@ -2243,6 +2243,23 @@
             .elsewhere = "The list of what is missing on Windows, which did not have fingers and pinching either, and has them now. A Mac says all of it except the size of the texts, which it does not have. Wine gave the messages, which the test sent itself. That a real Windows sends them, and how its settings change, was read in its documents and not seen",
             .general = .{ .none = "what each system says is of that system, and nothing asks Windows for it but its own code" },
         },
+        .{
+            .issue = 482,
+            .what = "A limit with a value that cannot be used, such as 1,000 glyphs, no grids or an atlas of 8,192, a view with 65 elements inside of each other and a grid of 17 columns ended the app with nothing but \"assertion failed\"",
+            .class = .misuse,
+            .checks = .{
+                "test.stdx.limit: the first one that is wrong is said, with what it takes",
+                "test.runtime.limits: each value of the limits of a window works, or is refused by its name",
+                "test.runtime.limits: each value of the limits of the glyphs works, or is refused by its name",
+                "test.runtime.limits: each value of the limits of the images works, or is refused by its name",
+                "panics.wrong_limit",
+                "panics.wrong_atlas",
+                "panics.too_deep",
+                "panics.too_many_columns",
+            },
+            .elsewhere = "All the limits that an app gives: those of the windows, of the glyphs of each kind of app, of the images, of the drawings and of the fonts, and how many windows. The clipboard and the events take any number",
+            .general = .{ .none = "the test gives many values to each limit in turn, and a new limit without a rule does not compile. A simulation chooses limits that work" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

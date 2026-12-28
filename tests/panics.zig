@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const layout = @import("layout");
 const runtime = @import("runtime");
 const scene = @import("scene");
 const stdx = @import("stdx");
@@ -25,6 +26,10 @@ pub fn main(init: std.process.Init) !void {
         endless_telling,
         telling_from_outside,
         window_without_size,
+        wrong_limit,
+        wrong_atlas,
+        too_deep,
+        too_many_columns,
     };
     switch (std.meta.stringToEnum(Case, arguments[1]).?) {
         .assert => stdx.assert(arguments.len == 0),
@@ -57,6 +62,12 @@ pub fn main(init: std.process.Init) !void {
         .window_without_size => try open_a_window_without_size(arena),
         .change_while_describing => try describe(arena, Meddler),
         .reversed_list => try open_reversed_list(arena),
+        .wrong_limit => try start(arena, .{ .glyphs = 1_000 }),
+        .wrong_atlas => _ = try runtime.HeadlessApp.init(arena, .{
+            .glyphs = .{ .pictures_side = 8_192 },
+        }),
+        .too_deep => try nest(arena, 65),
+        .too_many_columns => try open_columns(arena, 17),
         .drag_without_key => {
             var store: core.Store = try .init(arena, &.{.of(Dragged, 1)});
             const window: @FieldType(core.Frame, "window") = .{ .width = 10, .height = 10 };
@@ -112,6 +123,21 @@ const Counter = struct {
         counter.state.count += 1;
     }
 };
+
+fn start(arena: std.mem.Allocator, limits: core.FrameLimits) !void {
+    _ = try runtime.Ui.init(arena, .{ .entities = &.{.of(Counter, 1)}, .limits = limits });
+}
+
+fn nest(arena: std.mem.Allocator, count: u32) !void {
+    var builder: core.Builder = try .init(arena, .{ .elements = count });
+    for (0..count) |_| try builder.open(.{});
+}
+
+fn open_columns(arena: std.mem.Allocator, comptime count: u32) !void {
+    var builder: core.Builder = try .init(arena, .{ .elements = 1, .grids = 1 });
+    const columns: [count]layout.Track = @splat(.auto);
+    try builder.open_grid(.{}, .{ .columns = &columns });
+}
 
 fn open_reversed_list(arena: std.mem.Allocator) !void {
     var builder: core.Builder = try .init(arena, .{ .elements = 4 });

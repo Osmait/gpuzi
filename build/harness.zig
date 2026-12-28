@@ -579,6 +579,18 @@ pub const Harness = struct {
             .{ .name = "endless_telling", .message = "handlers tell each other without end" },
             .{ .name = "telling_from_outside", .message = "was told to panics.Echo while" },
             .{ .name = "window_without_size", .message = "a window cannot open as 0 by 32" },
+            .{
+                .name = "wrong_limit",
+                .message = "`Ui.Options.limits.glyphs` cannot be 1000: it takes 16 or more, " ++
+                    "in multiples of 16",
+            },
+            .{
+                .name = "wrong_atlas",
+                .message = "`HeadlessApp.Options.glyphs.pictures_side` cannot be 8192: it takes " ++
+                    "from 8 to 4096, in multiples of 8",
+            },
+            .{ .name = "too_deep", .message = "a view has more than 64 elements inside" },
+            .{ .name = "too_many_columns", .message = "a grid takes no more than 16 columns" },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);

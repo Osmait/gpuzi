@@ -225,6 +225,9 @@ pub const App = struct {
     fn set_up(app: *App, allocator: std.mem.Allocator, options: Options, view: View) !void {
         assert(view.window_count >= 1);
         assert(view.window_count <= windows_max);
+        const rules = gpu.glyph_limit_rules;
+        stdx.check_limits("App.Options.limits.glyphs", options.limits.glyphs, rules);
+        stdx.check_limits("App.Options.other_glyphs", options.other_glyphs, rules);
         app.memory = .{ .parent = allocator };
         app.complaints = options.vulkan.complaints;
         app.others = &.{};
@@ -571,6 +574,7 @@ test {
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
     _ = @import("painting_test.zig");
+    _ = @import("limits_test.zig");
     _ = @import("past_edge_test.zig");
     _ = @import("text_keys_test.zig");
     _ = @import("chord_test.zig");
