@@ -339,6 +339,20 @@ pub const X11Drag = struct {
         });
     }
 
+    /// It closed. What comes for it is not of the next one with its number.
+    pub fn forget_window(drag: *X11Drag, window: WindowIndex) void {
+        drag.said.forget(window);
+        if (drag.coming) |coming| if (coming.window == window) {
+            drag.coming = null;
+        };
+        const reading = drag.reading orelse return;
+        if (reading.window != window) return;
+        drag.reading = null;
+        // What the other program still sends is of nobody.
+        drag.turns.change();
+        drag.tell_finished(reading.source, reading.id, false);
+    }
+
     /// The window that it goes out of is gone, and nobody hears any more that the button goes up.
     pub fn forget(drag: *X11Drag, from: u32) void {
         const going = drag.going orelse return;

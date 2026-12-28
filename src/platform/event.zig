@@ -346,6 +346,10 @@ pub const EventQueue = struct {
             single.* = null;
             queue.remove(index);
         }
+        const dropped = queue.singles.get(.drop) orelse return;
+        if (queue.entries[dropped].window != window) return;
+        queue.singles.set(.drop, null);
+        queue.remove(dropped);
     }
 
     /// What came after it moves one place, wherever it is written down.
@@ -974,4 +978,22 @@ test "event queue: nobody is in a window that closed, and what waited of it is n
         .{ 0, .close_requested }, .{ 1, .input }, .{ 1, .input }, .{ 1, .input },
     }, heard[0..count]);
     try std.testing.expect(queue.state.focused and queue.state.pointer == null);
+}
+
+test "event queue: what was let go in a window that closed is not of the next one" {
+    var queue: EventQueue = try .init(std.testing.allocator, 32);
+    defer queue.deinit(std.testing.allocator);
+    queue.wanted.windows = 3;
+    const card: Event = .{ .drop = .{ .dropped = .{
+        .at = .{ .x = 1, .y = 1 },
+        .kind = .text,
+        .bytes = "a card",
+    } } };
+    for ([_]WindowIndex{ .of(1), .of(2) }) |over| {
+        queue.push_in(1, over, card);
+        queue.forget_window(.of(1));
+        const is_there = over != WindowIndex.of(1);
+        try std.testing.expectEqual(is_there, queue.has_dropped());
+        try std.testing.expectEqual(is_there, queue.pop() != null);
+    }
 }

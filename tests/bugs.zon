@@ -2386,6 +2386,19 @@
             .elsewhere = "Nothing more: #483 kept it once the desktop had answered, and this is the time before that",
             .general = .{ .none = "the simulator has no desktop that answers later, and the test has the two orders" },
         },
+        .{
+            .issue = 497,
+            .what = "What was let go in a window that closed was dropped in the next window with its number, and what was over it lit a place of that one",
+            .class = .combination,
+            .checks = .{
+                "test.platform.event queue: what was let go in a window that closed is not of the next one",
+                "test.platform.x11: what was let go in a window that closed is not of the next one",
+                "test.platform.x11: what is over a window that closes is not over the next one",
+                "test.faults.faults: what was let go in a window that closes is not of the next one with its number",
+            },
+            .elsewhere = "Three places had the number of the window: the queue, on every system, and what is over a window and what is being given to it, in X11 and on Wayland",
+            .general = .{ .none = "no simulation gives the number of a window to another one while a different program is still giving something" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

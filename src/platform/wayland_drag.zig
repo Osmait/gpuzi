@@ -98,6 +98,17 @@ pub const WaylandDrag = struct {
         }
     }
 
+    /// It closed. What comes for it is not of the next one with its number.
+    pub fn forget_window(drag: *WaylandDrag, window: WindowIndex) void {
+        drag.said.forget(window);
+        if (drag.coming) |coming| if (coming.window == window) drag.forget();
+        const reading = &(drag.reading orelse return);
+        if (reading.window != window) return;
+        reading.text.close();
+        reading.offer.destroy();
+        drag.reading = null;
+    }
+
     fn forget(drag: *WaylandDrag) void {
         if (drag.coming) |coming| coming.offer.object.destroy();
         drag.coming = null;

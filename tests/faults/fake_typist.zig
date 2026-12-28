@@ -431,7 +431,7 @@ fn introduce(device: *Proxy, kinds: []const [*:0]const u8) *Proxy {
     return offered;
 }
 
-fn say_hello(device: *Proxy, kinds: []const [*:0]const u8) *Proxy {
+pub fn say_hello(device: *Proxy, kinds: []const [*:0]const u8) *Proxy {
     const offered = fake_wayland.create("wl_data_offer");
     typist.offers[typist.offers_used] = .{ .object = offered, .kinds = kinds };
     typist.offers_used += 1;
@@ -552,12 +552,12 @@ fn ask_and_not_read() void {
     send(source, 1, &.{ picture, of(std.c.open("/dev/null", .{})) });
 }
 
-fn say(text: []const u8) void {
+pub fn say(text: []const u8) void {
     const descriptor = typist.asked orelse return;
     if (std.c.write(descriptor, text.ptr, text.len) != text.len) @panic("the pipe is full");
 }
 
-fn hang_up() void {
+pub fn hang_up() void {
     const descriptor = typist.asked orelse return;
     _ = std.c.close(descriptor);
     typist.asked = null;

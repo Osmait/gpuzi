@@ -75,6 +75,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In X11 a finger moves a window by a title bar of the app, and pulls its edges to change its size. Only the mouse did.
 - A row that stops aligning by its letters does not lay out all its children again when one of them is touched.
 - In X11 a size that an app asks for right after `.maximize` or `.full_screen` is kept for when the window goes back. It was lost until the desktop had answered.
+- What was let go in a window that closes before it arrives is not dropped in the next window that opens.
 
 ## 0.9.0, 2026-12-27
 

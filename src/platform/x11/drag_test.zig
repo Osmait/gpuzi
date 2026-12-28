@@ -154,3 +154,88 @@ test "x11: what is dragged goes to where its button goes up, whatever happens on
         try drag(&prng);
     }
 }
+
+const second: stdx.WindowIndex = .of(3);
+/// Another program that drags something over the windows of this one.
+const source = 9_000;
+
+/// What the other program says of what it drags, to a window of this one.
+fn say(
+    fixture: *Fixture,
+    window: u32,
+    name: @import("server.zig").Atom,
+    numbers: [3]u32,
+) !void {
+    pretended.say_numbers(33, &.{
+        .{ 4, window },      .{ 8, fixture.atom(name) }, .{ 12, source },
+        .{ 16, numbers[0] }, .{ 20, numbers[1] },        .{ 24, numbers[2] },
+    });
+    try fixture.hear();
+}
+
+/// A text comes over the window, and the app takes it there.
+fn come_over(fixture: *Fixture, which: stdx.WindowIndex) !void {
+    const id = fixture.window.places.ids[which.index()].?;
+    const version = 5 << 24;
+    try say(fixture, id, .XdndEnter, .{ version, fixture.atom(.UTF8_STRING), 0 });
+    try say(fixture, id, .XdndPosition, .{ 0, 10 << 16 | 10, 100 });
+    fixture.window.control(which, .{ .take_drop = .text });
+}
+
+fn open_second(fixture: *Fixture) !void {
+    fixture.queue.wanted.windows = second.index() + 1;
+    try fixture.window.open(second, .{
+        .title = "another",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 90, .height = 30 },
+    });
+}
+
+/// As the runtime does.
+fn close_second(fixture: *Fixture) void {
+    fixture.queue.forget_window(second);
+    fixture.window.close_window(second);
+}
+
+test "x11: what was let go in a window that closed is not of the next one" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try open_second(&fixture);
+    try come_over(&fixture, second);
+    try say(&fixture, fixture.window.places.ids[second.index()].?, .XdndDrop, .{ 0, 100, 0 });
+    const asked = fixture.window.clipboard.?.drag.reading.?.part.asked;
+    close_second(&fixture);
+    try open_second(&fixture);
+    fixture.forget();
+    pretended.properties[0] = .{
+        .window = fixture.id(),
+        .name = asked.property,
+        .kind = asked.target,
+        .bits = 8,
+        .bytes = "a card",
+    };
+    pretended.say_numbers(31, &.{
+        .{ 4, asked.time },    .{ 8, fixture.id() },   .{ 12, asked.selection },
+        .{ 16, asked.target }, .{ 20, asked.property },
+    });
+    try fixture.hear();
+    try expect_equal(null, fixture.window.clipboard.?.drag.reading);
+    try expect_equal(0, fixture.count(.drop));
+}
+
+test "x11: what is over a window that closes is not over the next one" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try open_second(&fixture);
+    try come_over(&fixture, second);
+    try expect_equal(1, fixture.count(.drop));
+    const id = fixture.window.places.ids[second.index()].?;
+    close_second(&fixture);
+    try open_second(&fixture);
+    fixture.forget();
+    // It has not heard yet that the window is gone.
+    try say(&fixture, id, .XdndPosition, .{ 0, 20 << 16 | 20, 100 });
+    try expect_equal(0, fixture.count(.drop));
+}

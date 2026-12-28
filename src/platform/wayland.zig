@@ -132,7 +132,7 @@ pub const WaylandWindow = struct {
     /// The surface of a window that the app closed. Its frames on the GPU ended before.
     pub fn close_window(window: *WaylandWindow, which: WindowIndex) void {
         assert(which != .main);
-        if (window.clipboard) |*clipboard| clipboard.drag.said.forget(which);
+        if (window.clipboard) |*clipboard| clipboard.drag.forget_window(which);
         if (window.person) |*person| person.forget(which);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;

@@ -843,6 +843,54 @@ test "faults: a finger that nobody lifts does not end all the fingers" {
     };
 }
 
+test "faults: what was let go in a window that closes is not of the next one with its number" {
+    for ([_]bool{ false, true }) |is_let_go| {
+        errdefer std.debug.print("it was let go before: {}\n", .{is_let_go});
+        start_again();
+        fake_typist.typist = .{ .writes = true, .turn = fake_typist.turns };
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 128);
+        defer queue.deinit(allocator);
+        queue.want(.{ .windows = platform.windows_max });
+        var memory: platform.ClipboardMemory = try .init(allocator, .{
+            .text_bytes_max = 16,
+            .drop_bytes_max = 16,
+        });
+        defer memory.deinit(allocator);
+        var window: platform.Window = undefined;
+        try open_panel_with(&window, &queue, &memory);
+        defer window.deinit();
+        const device = fake_wayland.find("wl_data_device").?;
+        const offered = fake_typist.say_hello(device, &.{"UTF8_STRING"});
+        const there: fake_wayland.Argument = .{ .number = 256 };
+        const over: fake_wayland.Argument = .{ .pointer = window.handles_of(last_window).surface };
+        fake_wayland.send(device, 1, &.{
+            .{ .number = 5 }, over, there, there, .{ .pointer = offered },
+        });
+        window.control(last_window, .{ .take_drop = .text });
+        if (is_let_go) {
+            fake_wayland.send(device, 4, &.{});
+            fake_typist.say("a card");
+            fake_typist.hang_up();
+        }
+        window.close_window(last_window);
+        queue.forget_window(last_window);
+        while (queue.pop()) |_| {}
+        // The next one is answered as the first one of all is.
+        fake_wayland.compositor.commit_count = 0;
+        try open_last(&window);
+        // It said nothing, so a step and a drop of before are of nobody.
+        if (!is_let_go) {
+            fake_wayland.send(device, 3, &.{ .{ .number = 0 }, there, there });
+            fake_wayland.send(device, 4, &.{});
+        }
+        for (0..3) |_| {
+            try window.wait(.{});
+            while (queue.pop()) |entry| try std.testing.expect(entry.event != .drop);
+        }
+    }
+}
+
 fn is_told_size(window: *platform.Window) !bool {
     try window.wait(.{});
     var told = false;
@@ -1080,6 +1128,10 @@ fn open_panel_with(
         .clipboard = memory,
     });
     errdefer window.deinit();
+    try open_last(window);
+}
+
+fn open_last(window: *platform.Window) !void {
     fake_wayland.compositor.configures = true;
     try window.open(last_window, .{
         .title = "panel",

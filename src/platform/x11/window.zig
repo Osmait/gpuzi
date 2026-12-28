@@ -161,7 +161,7 @@ pub const X11Window = struct {
     pub fn close_window(window: *X11Window, which: WindowIndex) void {
         assert(which != .main);
         window.popups[which.index()].deinit(&window.server);
-        if (window.clipboard) |*clipboard| clipboard.drag.said.forget(which);
+        if (window.clipboard) |*clipboard| clipboard.drag.forget_window(which);
         const had_focus = window.leave(which);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
