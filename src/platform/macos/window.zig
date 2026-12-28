@@ -170,7 +170,13 @@ pub const MacWindow = struct {
     pub fn deinit(window: *MacWindow) void {
         const pool: objc.Pool = .start();
         defer pool.end();
-        for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.deinit();
+        // The first one last: its dialogs are children of it.
+        var index: usize = windows_max;
+        while (index > 0) {
+            index -= 1;
+            if (window.surfaces[index]) |*surface| surface.deinit();
+            window.surfaces[index] = null;
+        }
         if (window.has_watcher) window.watcher.deinit();
         if (window.drag) |*drag| drag.deinit();
         window.around.deinit();

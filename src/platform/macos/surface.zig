@@ -70,6 +70,7 @@ const button_zoom: usize = 2;
 const backing_buffered: usize = 2;
 const no_animation: isize = 2;
 const no_tabs: isize = 2;
+const in_front: isize = 1;
 
 /// Entering, moving and the shape of the pointer, while the app is the one in use, in all of the
 /// view, also with a button held.
@@ -82,6 +83,8 @@ pub const Surface = struct {
     view: Id = null,
     layer: Id = null,
     link: Id = null,
+    /// It asks something of the first window, and stays over it.
+    is_dialog: bool = false,
     /// Who draws the title bar. The three buttons are always of the system.
     title_bar: stdx.TitleBarBy = .desktop,
     /// What the app knows about its size.
@@ -122,7 +125,12 @@ pub const Surface = struct {
         options: MacWindow.WindowOptions,
     ) error{WindowRefused}!void {
         require_size(options.size, null);
-        surface.* = .{ .owner = owner, .index = index, .title_bar = options.title_bar };
+        surface.* = .{
+            .owner = owner,
+            .index = index,
+            .is_dialog = options.dialog and index != .main,
+            .title_bar = options.title_bar,
+        };
         errdefer surface.deinit();
         const area: objc.Rect = .{ .origin = .{ .x = 0, .y = 0 }, .size = size_of(options.size) };
         var style: usize = style_titled | style_closable;
@@ -135,7 +143,7 @@ pub const Surface = struct {
         }) orelse return error.WindowRefused;
         send(void, surface.object, "setReleasedWhenClosed:", .{objc.bool_of(false)});
         send(void, surface.object, "setAnimationBehavior:", .{no_animation});
-        if (owner.options.tabs) {
+        if (owner.options.tabs and !surface.is_dialog) {
             // Windows with the same name may be together.
             const group = text_of(std.mem.span(options.app_id));
             send(void, surface.object, "setTabbingIdentifier:", .{group});
@@ -212,6 +220,7 @@ pub const Surface = struct {
         surface.owner.input_method.leave(surface.view);
         surface.stay_awake(false);
         surface.forget_press();
+        surface.leave_first();
         surface.popups.deinit(surface.object);
         surface.native_views.deinit();
         if (send(Id, surface.object, "attachedSheet", .{})) |sheet| {
@@ -309,9 +318,30 @@ pub const Surface = struct {
             send(void, surface.object, "deminiaturize:", .{nobody});
         }
         send(void, surface.object, "makeKeyAndOrderFront:", .{nobody});
+        for (&surface.owner.surfaces) |*slot| if (slot.*) |*other| {
+            if (other == surface or surface.index == .main) other.stay_over_first();
+        };
         if (surface.comes_whole) send(void, surface.object, "toggleFullScreen:", .{nobody});
         surface.comes_whole = false;
         _ = surface.tell_geometry();
+    }
+
+    /// A child of the first window, as its popups are: the system keeps it in front, and moves and
+    /// minimizes both together. Only once both are on the screen, because the system may bring one
+    /// with the other.
+    fn stay_over_first(surface: *const Surface) void {
+        if (!surface.is_dialog or !surface.is_shown or surface.is_away) return;
+        const first = &(surface.owner.surfaces[0] orelse return);
+        if (!first.is_shown or first.is_away) return;
+        surface.leave_first();
+        send(void, first.object, "addChildWindow:ordered:", .{ surface.object, in_front });
+    }
+
+    /// Before it goes away, or the system would go on with it.
+    fn leave_first(surface: *const Surface) void {
+        if (!surface.is_dialog or !surface.is_shown) return;
+        const first = &(surface.owner.surfaces[0] orelse return);
+        send(void, first.object, "removeChildWindow:", .{surface.object});
     }
 
     /// Off the screen and out of the Dock, and still open. Before its first frame, that one does
@@ -326,6 +356,7 @@ pub const Surface = struct {
             // Otherwise its space would stay, black and empty. `left_full_screen` does the rest.
             return send(void, surface.object, "toggleFullScreen:", .{nobody});
         }
+        surface.leave_first();
         send(void, surface.object, "orderOut:", .{nobody});
     }
 

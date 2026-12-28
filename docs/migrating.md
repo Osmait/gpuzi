@@ -28,6 +28,7 @@ What an app may notice:
   Before, it heard nothing. `on_push` and `on_key` hear their end then too.
 - In X11, on Windows and in full screen on a Mac, a `.size` that the app asks for while its window is as large as the
   screen is no longer lost: the window has it when it goes back.
+- On a Mac, a window with `is_dialog` moves with the first one, and is not one of its tabs.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

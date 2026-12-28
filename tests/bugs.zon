@@ -2221,6 +2221,16 @@
             .elsewhere = "A size asked for in full screen was lost on a Mac too, and is kept now: it compiles, and was read and not seen. Wayland kept it already. Windows was seen in wine and not on a real one, and only with one screen",
             .general = .{ .none = "which window is minimized or maximized is of each system, and the desktop of the tests has no window that the person minimizes" },
         },
+        .{
+            .issue = 485,
+            .what = "On a Mac a window that is a dialog of the first one went behind it as soon as that one was pressed",
+            .class = .platform,
+            .checks = .{
+                "mac_test.mac only: a dialog is over the first window while both are on the screen",
+            },
+            .elsewhere = "The first window owns it on Windows, and X11 and Wayland tell the desktop. On a Mac it was read and not seen: the code and its test compile, and no Mac ran them. Two dialogs at once, and one over a window in full screen, are left to be seen there",
+            .general = .{ .none = "the order of the windows is of the system, and no desktop of the tests has it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

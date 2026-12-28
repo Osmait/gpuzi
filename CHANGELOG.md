@@ -62,6 +62,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On Windows, an app may close a window while it changes to a screen with another scale, or while its menu is open. It ended with a memory fault.
 - On Windows, what an app asks of a window that is minimized is as it says when the window comes back: its size, its screen, maximized or full screen. The end of a film does not bring the window back.
 - In X11, on Windows and in full screen on a Mac, a size that the app asks for while its window is as large as the screen is kept for when it goes back.
+- On a Mac, a window with `is_dialog` stays over the first one, and moves with it. It went behind as soon as that one was pressed.
 
 ## 0.9.0, 2026-12-27
 

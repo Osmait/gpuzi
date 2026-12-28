@@ -543,3 +543,38 @@ test "mac only: opening the app again brings back the window that it put away" {
     try expect(!objc.is_yes(send(objc.Bool, delegate, reopen, .{ application, no })));
     try Screen.expect_notes(&.{ .front, .active });
 }
+
+test "mac only: a dialog is over the first window while both are on the screen" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const dialog: stdx.WindowIndex = .of(1);
+    const other: stdx.WindowIndex = .of(2);
+    for ([_]stdx.WindowIndex{ dialog, other }) |which| try case.window.open(which, .{
+        .title = "another",
+        .app_id = "org.example.test",
+        .size = .{ .width = 100, .height = 50 },
+        .dialog = which == dialog,
+    });
+    defer case.window.close_window(other);
+    var screen: Screen = .{};
+    screen.start();
+    defer screen.stop();
+    const first = case.surface().object;
+    const asked = &case.window.surfaces[1].?;
+    // Whichever of both comes first.
+    asked.expect_frame();
+    try expect_equal(null, send(Id, asked.object, "parentWindow", .{}));
+    case.surface().expect_frame();
+    case.window.surfaces[2].?.expect_frame();
+    try expect_equal(first, send(Id, asked.object, "parentWindow", .{}));
+    const others = case.window.surfaces[2].?.object;
+    try expect_equal(null, send(Id, others, "parentWindow", .{}));
+    case.window.hide_window(dialog);
+    try expect_equal(null, send(Id, asked.object, "parentWindow", .{}));
+    case.window.raise(dialog, "");
+    try expect_equal(first, send(Id, asked.object, "parentWindow", .{}));
+    case.window.close_window(dialog);
+    const children = send(Id, first, "childWindows", .{});
+    try expect_equal(0, send(usize, children, "count", .{}));
+}
