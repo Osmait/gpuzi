@@ -8,6 +8,7 @@ const pretended = @import("pretended.zig");
 const Connection = @import("library.zig").Connection;
 const EventQueue = @import("../event.zig").EventQueue;
 const Fixture = @import("window_test.zig").Fixture;
+const Geometry = @import("../event.zig").Geometry;
 const KeyboardLibrary = @import("library.zig").KeyboardLibrary;
 const Surroundings = @import("../surroundings.zig").Surroundings;
 const X11Keyboard = @import("keyboard.zig").X11Keyboard;
@@ -762,4 +763,34 @@ test "x11: a finger makes a window no smaller than it may be, and does not move 
     window.control(.main, .move);
     try fixture.point(19, 8, 60, 60);
     for (pretended.heard_since(start)) |*request| try expect(request.major() != send_event);
+}
+
+test "x11: a window that the desktop minimized takes no frames until it is back" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    try say_states(&fixture, &.{fixture.atom(._NET_WM_STATE_HIDDEN)});
+    try expect(last_geometry(&fixture).?.state.is_hidden);
+    try expect(!window.takes_frames(.main));
+    // The app may hide it too, and bring it back while it is minimized.
+    window.hide_window(.main);
+    window.raise(.main, "");
+    try expect(window.takes_frames(.main));
+    try expect(!last_geometry(&fixture).?.state.is_hidden);
+    try say_states(&fixture, &.{fixture.atom(._NET_WM_STATE_HIDDEN)});
+    try expect(!window.takes_frames(.main));
+    fixture.forget();
+    // The news asks the loop for a frame, so it is drawn at once.
+    try say_states(&fixture, &.{});
+    try expect(window.takes_frames(.main));
+    try expect(!last_geometry(&fixture).?.state.is_hidden);
+}
+
+fn last_geometry(fixture: *Fixture) ?Geometry {
+    var found: ?Geometry = null;
+    while (fixture.queue.pop()) |entry| {
+        if (entry.event == .geometry) found = entry.event.geometry;
+    }
+    return found;
 }

@@ -2440,6 +2440,16 @@
             .elsewhere = "Nothing more: on Wayland the compositor has the keyboard while something is dragged",
             .general = .{ .none = "the simulator drags nothing out to another program with a keyboard of its own" },
         },
+        .{
+            .issue = 504,
+            .what = "In X11 a window that the desktop had minimized went on being drawn at full speed, if something in it moved",
+            .class = .speed,
+            .checks = .{
+                "test.platform.x11: a window that the desktop minimized takes no frames until it is back",
+            },
+            .elsewhere = "Nothing more: a minimized window takes no frames on Windows since #293, a Wayland compositor asks for none, and a Mac was only read",
+            .general = .{ .none = "the simulator has no desktop that minimizes, and `takes_frames` is of each system" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -78,6 +78,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - What was let go in a window that closes before it arrives is not dropped in the next window that opens.
 - In X11, when a program ends while something of it is dragged over the app, the place under it stops being lit.
 - In X11, Escape gives up what is dragged out of the app, and the app does not hear the key.
+- In X11 a window that is minimized is not drawn, also when something in it moves.
 
 ## 0.9.0, 2026-12-27
 

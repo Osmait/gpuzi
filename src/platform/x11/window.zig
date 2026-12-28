@@ -655,9 +655,10 @@ pub const X11Window = struct {
         window.server.flush();
     }
 
+    /// Not one that the app hid, or that the desktop minimized: nobody sees it.
     pub fn takes_frames(window: *const X11Window, which: WindowIndex) bool {
         const surface = if (window.surfaces[which.index()]) |*some| some else return false;
-        return !surface.is_away;
+        return !surface.is_away and !surface.state.is_hidden;
     }
 
     pub fn raise(window: *X11Window, which: WindowIndex, word: [:0]const u8) void {
