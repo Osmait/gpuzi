@@ -15,7 +15,7 @@ const events_max = 32;
 const request_bytes_max = 512;
 /// Room for an event of the pointer with its wheels, and what libxcb puts in the middle.
 const event_bytes = 160;
-const answer_bytes = 32 + 64;
+const answer_bytes = 32 + 96;
 
 pub const Request = struct {
     bytes: [request_bytes_max]u8,
@@ -61,6 +61,8 @@ pub var owner: ?u32 = null;
 pub var under: u32 = 0;
 /// What the windows have written on them. The first one with that window and that name counts.
 pub var properties: [4]?Property = @splat(null);
+/// Its pointers and their wheels, as it lists them.
+pub var devices: []const u8 = "";
 /// What the server says while it answers this request, so many times.
 pub var meanwhile: ?struct { major: u8, event: [32]u8, times: u8 = 1 } = null;
 var owner_asked: u32 = 0;
@@ -80,6 +82,7 @@ pub fn start() Library {
     owner_asked = 0;
     under = 0;
     properties = @splat(null);
+    devices = "";
     meanwhile = null;
     setup = @splat(0);
     std.mem.writeInt(u16, setup[6..8], (setup.len - 8) / 4, .native);
@@ -114,6 +117,8 @@ pub fn say(bytes: []const u8) void {
     var event: [event_bytes]u8 = @splat(0);
     const head = @min(bytes.len, 32);
     @memcpy(event[0..head], bytes[0..head]);
+    // How much it had heard by then.
+    event[2..4].* = @bitCast(@as(u16, @truncate(request_count)));
     if (bytes.len > 32) @memcpy(event[36..][0 .. bytes.len - 32], bytes[32..]);
     events[event_count] = event;
     event_count += 1;
@@ -245,6 +250,7 @@ fn wait_for_reply(
     const memory: *align(4) [answer_bytes]u8 = @ptrCast(@alignCast(std.c.malloc(answer_bytes).?));
     memory.* = @splat(0);
     memory[0] = 1;
+    memory[2..4].* = @bitCast(@as(u16, @truncate(sequence)));
     const intern = 16;
     const get_property = 20;
     const get_owner = 23;
@@ -290,6 +296,10 @@ fn wait_for_reply(
         // The version of the pointer. For the rest it is a place or a list, where zeros do.
         first_major => if (request.bytes[1] == 47) {
             memory[8..12].* = @bitCast([2]u16{ 2, 4 });
+        } else if (request.bytes[1] == 48 and devices.len > 0) {
+            memory[4..8].* = @bitCast(@as(u32, @intCast(devices.len / 4)));
+            memory[8] = 1;
+            @memcpy(memory[32..][0..devices.len], devices);
         },
         else => {},
     }

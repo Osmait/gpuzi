@@ -235,6 +235,7 @@ test {
         _ = @import("x11/drag_test.zig");
         _ = @import("x11/paste_test.zig");
         _ = @import("x11/script_test.zig");
+        _ = @import("x11/wheel_test.zig");
         _ = @import("x11/window_more_test.zig");
         _ = @import("wayland_clipboard.zig");
         _ = @import("window_icon.zig");

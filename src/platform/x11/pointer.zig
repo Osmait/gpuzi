@@ -57,11 +57,16 @@ pub const Wheel = struct {
     /// How much a step is.
     step: f64,
     place: f64 = 0,
+    /// The place is one that it has later, so the next one says where it is, and not how far it
+    /// went.
+    is_ahead: bool = false,
 
     /// How far it went, in units of the app.
     fn move(wheel: *Wheel, place: f64) f32 {
         const steps = (place - wheel.place) / wheel.step;
+        defer wheel.is_ahead = false;
         wheel.place = place;
+        if (wheel.is_ahead) return 0;
         if (!std.math.isFinite(steps)) return 0;
         // Nothing says whether it was a wheel. Fingers nearly never move a whole step.
         // A fine wheel tells each notch in as many as eight parts.
@@ -77,6 +82,8 @@ pub const X11Pointer = struct {
     server: *const Server,
     queue: *EventQueue,
     wheels: [wheels_max]?Wheel = @splat(null),
+    /// What the server said of them, while there may be news from before that.
+    answer: ?struct { number: u16, wheels: [wheels_max]?Wheel } = null,
     /// Tells of the fingers over a touchpad since its version 2.4.
     has_pinches: bool = false,
     pinch_scale: f32 = 1,
@@ -121,6 +128,21 @@ pub const X11Pointer = struct {
         }, "") orelse return;
         defer answer.deinit();
         pointer.wheels = wheels_of(answer.bytes()) orelse return;
+        pointer.answer = .{ .number = answer.read(u16, 2), .wheels = pointer.wheels };
+    }
+
+    fn is_before_answer(pointer: *const X11Pointer, event: View) bool {
+        const answer = pointer.answer orelse return false;
+        const since: i16 = @bitCast(event.read(u16, 2) -% answer.number);
+        return since < 0;
+    }
+
+    /// From here on the wheels are where the server said, also when they moved over other programs
+    /// since the last thing that was heard.
+    pub fn catch_up(pointer: *X11Pointer) void {
+        const answer = pointer.answer orelse return;
+        pointer.wheels = answer.wheels;
+        pointer.answer = null;
     }
 
     /// The kind and the window of the app are already known. `scale` is how many pixels a unit
@@ -133,6 +155,7 @@ pub const X11Pointer = struct {
         offset: Point,
     ) void {
         const kind: Kind = @fromBackingInt(event.read(u16, 8));
+        if (!pointer.is_before_answer(event)) pointer.catch_up();
         // An answer of the server would already have what comes after this event.
         if (kind == .device_changed) return pointer.hear_device(event);
         const at: Point = .{
@@ -143,7 +166,11 @@ pub const X11Pointer = struct {
         pointer.at_root = .{ event.fixed(32), event.fixed(36) };
         switch (kind) {
             .enter => {
-                pointer.learn_wheels();
+                // When it entered twice before the answer, that one is good for both.
+                if (pointer.answer == null) pointer.learn_wheels();
+                for (&pointer.wheels) |*slot| if (slot.*) |*wheel| {
+                    wheel.is_ahead = true;
+                };
                 if (pointer.held != null and !has_buttons(event)) {
                     // It went up while its window was hidden, and nobody said it.
                     pointer.let_go();

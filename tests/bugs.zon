@@ -2020,6 +2020,17 @@
             .elsewhere = "Rectangles, borders, shadows, patterns, images and videos, which all keep their corners in the same four bytes",
             .general = .{ .none = "the simulation of the frame has the same numbers as the scene, and what they look like is only worked out in the shader, so the check at random is a test of the scene that does the same as it" },
         },
+        .{
+            .issue = 464,
+            .what = "In X11, a wheel that turned while the pointer entered a window scrolled the other way and back, and its steps were lost",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: a wheel that turns while the pointer enters never scrolls the other way",
+                "test.platform.x11: every step of a wheel is heard as it was, but one that came with the pointer",
+            },
+            .elsewhere = "The news that another device took the place of the last one, which bring their own places, and the windows and the keyboard, which are asked again after the last of their news",
+            .general = .{ .none = "the simulated computer says how far a wheel went, and only the protocol of X11 has places that are asked for while others are on their way, so the check at random is a test of the platform" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -298,13 +298,18 @@ pub const X11Window = struct {
         if (!try window.hear_events()) return;
         // Asking where a window is may read what comes after, and nothing else would tell of it.
         // It is asked again in the next turn: while a window moves there is always more.
+        try window.hear_waiting();
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| {
+            if (surface.is_shown and !surface.origin_is_old) window.tell_geometry(surface);
+        };
+    }
+
+    fn hear_waiting(window: *X11Window) !void {
         while (window.server.next_event()) |raw| {
             defer std.c.free(raw);
             try window.hear_one(.{ .raw = raw });
         }
-        for (&window.surfaces) |*slot| if (slot.*) |*surface| {
-            if (surface.is_shown and !surface.origin_is_old) window.tell_geometry(surface);
-        };
+        window.pointer.catch_up();
     }
 
     /// Whether the server has to be asked again.
@@ -319,10 +324,7 @@ pub const X11Window = struct {
     /// Whether the server was asked something after the last one.
     fn hear_events(window: *X11Window) !bool {
         var has_asked = false;
-        while (window.server.next_event()) |raw| {
-            defer std.c.free(raw);
-            try window.hear_one(.{ .raw = raw });
-        }
+        try window.hear_waiting();
         if (window.server.is_lost()) return error.ConnectionLost;
         if (window.keyboard) |*keyboard| has_asked = try keyboard.refresh();
         // What the driver was told and nobody wants.
