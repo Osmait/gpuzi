@@ -416,10 +416,10 @@ test "x11: the wheel of another device goes on from where it was" {
 }
 
 /// The keyboard of a server that has one layout, and counts how many times it is read.
-const Layout = struct {
+pub const Layout = struct {
     var reads: u32 = 0;
 
-    const library: KeyboardLibrary = .{
+    pub const library: KeyboardLibrary = .{
         .xkb_x11_setup_xkb_extension = &set_up,
         .xkb_x11_get_core_keyboard_device_id = &device,
         .xkb_x11_keymap_new_from_device = &read,

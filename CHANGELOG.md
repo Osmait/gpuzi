@@ -77,6 +77,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In X11 a size that an app asks for right after `.maximize` or `.full_screen` is kept for when the window goes back. It was lost until the desktop had answered.
 - What was let go in a window that closes before it arrives is not dropped in the next window that opens.
 - In X11, when a program ends while something of it is dragged over the app, the place under it stops being lit.
+- In X11, Escape gives up what is dragged out of the app, and the app does not hear the key.
 
 ## 0.9.0, 2026-12-27
 

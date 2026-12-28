@@ -2430,6 +2430,16 @@
             .elsewhere = "Nothing more: a Wayland compositor says itself that the thing left",
             .general = .{ .none = "the simulator has no other program that ends, and the test is the server that says it" },
         },
+        .{
+            .issue = 499,
+            .what = "X11: Escape did not give up what was dragged out of the app, and the app heard the key, which may close a dialog under it",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: Escape gives up what is dragged out, and the app does not hear the key",
+            },
+            .elsewhere = "Nothing more: on Wayland the compositor has the keyboard while something is dragged",
+            .general = .{ .none = "the simulator drags nothing out to another program with a keyboard of its own" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

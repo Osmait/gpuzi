@@ -157,6 +157,12 @@ pub const X11Keyboard = struct {
         }
     }
 
+    pub fn is_escape(keyboard: *X11Keyboard, code: u8) bool {
+        const key = key_of(code) orelse return false;
+        const stroke = keyboard.keymap.repeat(key).stroke orelse return false;
+        return stroke.symbol == .escape;
+    }
+
     pub fn press(keyboard: *X11Keyboard, code: u8) void {
         const key = key_of(code) orelse return;
         const state = &keyboard.queue.state;

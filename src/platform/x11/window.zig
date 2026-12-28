@@ -419,6 +419,10 @@ pub const X11Window = struct {
         const key_press = 2;
         window.pointer.time = event.read(u32, 4);
         if (event.kind() == key_press) {
+            if (window.clipboard) |*clipboard| if (clipboard.drag.has_pointer()) {
+                // The app hears nothing of the key that ends it.
+                if (keyboard.is_escape(event.detail())) return clipboard.drag.give_up();
+            };
             keyboard.press(event.detail());
         } else keyboard.release(event.detail());
     }

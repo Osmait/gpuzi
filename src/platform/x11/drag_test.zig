@@ -259,3 +259,52 @@ test "x11: when the program that drags something over a window ends, nothing is 
     } else false;
     try expect(is_told);
 }
+
+const only_escape =
+    \\xkb_keymap {
+    \\xkb_keycodes { minimum = 8; maximum = 255; <ESC> = 9; };
+    \\xkb_types { type "ONE_LEVEL" { modifiers = none; level_name[1] = "Any"; }; };
+    \\xkb_compat { };
+    \\xkb_symbols { key <ESC> { type = "ONE_LEVEL", [ Escape ] }; };
+    \\};
+;
+
+test "x11: Escape gives up what is dragged out, and the app does not hear the key" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    const Layout = @import("window_more_test.zig").Layout;
+    window.keyboard = try .init(&window.server, Layout.library, &fixture.queue, &window.around);
+    try window.keyboard.?.keymap.load(only_escape);
+    pretended.say_numbers(9, &.{.{ 4, fixture.id() }});
+    pretended.under = 9500;
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try window.clipboard_access().drag(.main, .{ .text = "a card" });
+    try fixture.answer_drag(.XdndStatus);
+    fixture.forget();
+    const start = pretended.heard_count();
+    for ([_]u8{ 2, 3 }) |kind| {
+        const escape = 9;
+        var key: [32]u8 = @splat(0);
+        key[0..2].* = .{ kind, escape };
+        pretended.say(&key);
+    }
+    try fixture.hear();
+    try expect_equal(null, window.clipboard.?.drag.going);
+    while (fixture.queue.pop()) |entry| switch (entry.event) {
+        .input => |input| try expect(input != .key_pressed and input != .key_released),
+        else => {},
+    };
+    // The other program hears that it left, and nothing is given when the button goes up.
+    try fixture.point(released, 1, 500, 500);
+    var told: [2]u32 = @splat(0);
+    for (pretended.heard_since(start)) |*request| {
+        if (request.major() != 25) continue;
+        const kind = request.read(u32, 20);
+        told[0] += @intFromBool(kind == fixture.atom(.XdndLeave));
+        told[1] += @intFromBool(kind == fixture.atom(.XdndDrop));
+    }
+    try expect_equal([2]u32{ 1, 0 }, told);
+}
