@@ -482,3 +482,74 @@ test "windows window: the first one waits for what the app wants, which may be t
         try expect(win32.IsWindowVisible(handle) != 0);
     }
 }
+
+/// An app that closes its second window in the turn that a message gives it.
+const Closes = struct {
+    fixture: Fixture,
+
+    const which: stdx.WindowIndex = .of(1);
+
+    fn init(closes: *Closes) !void {
+        try closes.fixture.init();
+        errdefer closes.fixture.deinit();
+        const window = &closes.fixture.window;
+        try window.open(which, .{
+            .title = "another",
+            .app_id = "gpuzi.test",
+            .size = .{ .width = 200, .height = 100 },
+        });
+        window.while_busy(window, &turn);
+        window.is_waiting = true;
+    }
+
+    fn deinit(closes: *Closes) void {
+        closes.fixture.window.is_waiting = false;
+        closes.fixture.deinit();
+    }
+
+    fn turn(context: *anyopaque) anyerror!void {
+        const window: *WinWindow = @ptrCast(@alignCast(context));
+        if (window.surfaces[which.index()] != null) window.close_window(which);
+    }
+
+    fn handle(closes: *const Closes) win32.Window {
+        return closes.fixture.window.surfaces[which.index()].?.handle;
+    }
+};
+
+test "windows window: closed by the app while it goes to a screen with another scale" {
+    var closes: Closes = undefined;
+    try closes.init();
+    defer closes.deinit();
+    // What the system proposes for the new scale.
+    const box: win32.Rect = .{ .right = 300, .bottom = 250 };
+    const scale = 120 << 16 | 120;
+    const long: isize = @bitCast(@intFromPtr(&box));
+    _ = win32.SendMessageW(closes.handle(), message.dpi_changed, scale, long);
+    try expect_equal(null, closes.fixture.window.surfaces[1]);
+}
+
+test "windows window: another program that changes its size while a key is heard gives no turn" {
+    var closes: Closes = undefined;
+    try closes.init();
+    defer closes.deinit();
+    const handle = closes.handle();
+    const other = struct {
+        /// It waits until the window hears it, which is when the key asks for its letters.
+        fn resize(of: win32.Window) void {
+            _ = win32.SendMessageW(of, message.size, 0, 0);
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, other.resize, .{handle});
+    const from_others = 0x40;
+    while (GetQueueStatus(from_others) >> 16 == 0) {
+        // Then it only asks again sooner.
+        std.Thread.yield() catch {};
+    }
+    _ = win32.SendMessageW(handle, message.key_down, 'A', 0x001e0001);
+    // The turn is the one after the wait, as for any other key.
+    try expect(closes.fixture.window.surfaces[1] != null);
+    thread.join();
+}
+
+extern "user32" fn GetQueueStatus(u32) callconv(.winapi) u32;

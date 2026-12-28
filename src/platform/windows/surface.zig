@@ -402,9 +402,11 @@ pub const Surface = struct {
 
     /// At this point of what the app draws, in pixels.
     fn show_menu(surface: *Surface, at: win32.Point) void {
-        const menu = win32.GetSystemMenu(surface.handle, 0) orelse return;
+        // The app goes on meanwhile, and may close the window.
+        const window = surface.handle;
+        const menu = win32.GetSystemMenu(window, 0) orelse return;
         var place_now = at;
-        _ = win32.ClientToScreen(surface.handle, &place_now);
+        _ = win32.ClientToScreen(window, &place_now);
         const says_what = 0x0100;
         const chosen = win32.TrackPopupMenu(
             menu,
@@ -412,13 +414,11 @@ pub const Surface = struct {
             place_now.x,
             place_now.y,
             0,
-            surface.handle,
+            window,
             null,
         );
         const of_system = 0x0112;
-        if (chosen > 0) {
-            _ = win32.PostMessageW(surface.handle, of_system, @intCast(chosen), 0);
-        }
+        if (chosen > 0) _ = win32.PostMessageW(window, of_system, @intCast(chosen), 0);
     }
 
     fn pixels_of(surface: *const Surface, at: [2]i32) win32.Point {
@@ -527,8 +527,10 @@ pub const Surface = struct {
                     wanted.left,                wanted.top,
                     wanted.right - wanted.left, wanted.bottom - wanted.top,
                 };
+                // With another size the app has its turn here, and may close the window in it.
+                const slot = &surface.owner.surfaces[surface.index.index()];
                 surface.place(box, 0);
-                surface.tell_geometry();
+                if (slot.*) |*still| still.tell_geometry();
             },
             menu_asked => surface.show_menu(point_in(long_)),
             message.enter_size_move, message.enter_menu => {
@@ -655,6 +657,12 @@ pub const Surface = struct {
         // A program that writes for the person gives a far letter as two keys, with half in each.
         var letters: keys.Letters = .{ .first_half = surface.written.first_half };
         defer surface.written.first_half = letters.first_half;
+        // It also hears what other programs do to the window. The turn of that is the one after the
+        // wait: in one here the app could close the window, whose key is still being heard.
+        const owner = surface.owner;
+        const is_waiting = owner.is_waiting;
+        owner.is_waiting = false;
+        defer owner.is_waiting = is_waiting;
         var said: win32.Message = undefined;
         const take = 1;
         while (win32.PeekMessageW(&said, surface.handle, first, first + 1, take) != 0) {

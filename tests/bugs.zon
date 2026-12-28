@@ -2194,6 +2194,17 @@
             .elsewhere = "All that asks an element for its handler with its number: the drag, `on_pinch`, `on_push` and `on_key`, which all had it. The hover and what is dragged over keep the handler already. `on_point` has no end to be told",
             .general = .{ .none = "no simulation has an app that hears these and takes the element away. It is of the tests of the module, which know what the app was told" },
         },
+        .{
+            .issue = 484,
+            .what = "Windows: an app that closed a window while it changed to a screen with another scale went on using what was left of it, and ended with a memory fault",
+            .class = .combination,
+            .checks = .{
+                "windows_test.windows window: closed by the app while it goes to a screen with another scale",
+                "windows_test.windows window: another program that changes its size while a key is heard gives no turn",
+            },
+            .elsewhere = "Every message of Windows that gives the app a turn. Two more used the window afterwards: a key, when another program changed the size of the window at that moment, and the menu of the window, which was only read. On a Mac each one gives its turn as the last thing, or looks at the window again, which was read. X11 and Wayland give no turn inside of a message",
+            .general = .{ .none = "only a system that calls the app from inside of its own functions can do it, and no simulation has one" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

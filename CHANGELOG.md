@@ -59,6 +59,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A box with an `aspect` becomes narrower when its `min_width` is said and what is inside does not count any more, also when it is the number that `aspect` had worked out.
 - An app may paint an image again with the same `Ui` after the GPU failed in the one before. It ended with an assertion.
 - Who hears a drag, two fingers, a press of the trackpad or a key begin hears its end too when its element is gone by then, as when the wheel takes the row that is held out of its list. A drag and two fingers end with `cancel`.
+- On Windows, an app may close a window while it changes to a screen with another scale, or while its menu is open. It ended with a memory fault.
 
 ## 0.9.0, 2026-12-27
 
