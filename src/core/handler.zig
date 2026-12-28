@@ -31,6 +31,19 @@ fn Named(comptime T: type) type {
     return HandlerOf(T);
 }
 
+/// Who hears something that goes on, and what it was told last. Whoever hears it begin hears it
+/// end, also when its element is gone by then and cannot be asked for its handler (issue 481).
+pub fn Heard(comptime T: type) type {
+    return struct {
+        handler: HandlerOf(T),
+        given: T,
+
+        pub fn ready(heard: *const @This()) Handler {
+            return heard.handler.with(heard.given);
+        }
+    };
+}
+
 /// Names a function that is given a `T` when it runs, such as what was written. Each field says
 /// what it gives, so a function that takes something else does not compile there.
 pub fn HandlerOf(comptime T: type) type {

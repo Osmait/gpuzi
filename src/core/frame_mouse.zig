@@ -6,6 +6,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const ElementId = @import("keys.zig").ElementId;
 const Handler = @import("handler.zig").Handler;
+const Heard = @import("handler.zig").Heard;
 const none = @import("tree.zig").none;
 const scrolling = @import("frame_scrolling.zig");
 const ScrollRef = @import("scroll.zig").Ref;
@@ -78,11 +79,16 @@ pub fn outwards(frame: *const Frame, x: f32, y: f32) Outwards {
 
 /// Who wants to hear where the pointer is, with where it is in the element now. The element
 /// may be one frame ahead of what is seen, or gone.
-pub fn drag(frame: *const Frame, id: ElementId, x: f32, y: f32, what: Dragged.What) ?Handler {
+pub fn drag(
+    frame: *const Frame,
+    id: ElementId,
+    x: f32,
+    y: f32,
+    what: Dragged.What,
+) ?Heard(Dragged) {
     const node = frame.node_of(id) orelse return null;
-    const keys = frame.tree.keyed_of(node).keys;
-    const handler = keys.on_drag orelse return null;
-    return handler.with(.of(frame.bounds_of(node), x, y, what));
+    const handler = frame.tree.keyed_of(node).keys.on_drag orelse return null;
+    return .{ .handler = handler, .given = .of(frame.bounds_of(node), x, y, what) };
 }
 
 /// The closest element, from the one under the point outwards, that takes one of these.
@@ -132,13 +138,32 @@ pub fn press(frame: *const Frame, x: f32, y: f32, button: Pressed.Button) ?Handl
 /// when they begin. It hears the rest too, because what it does may take it away from the
 /// pointer.
 pub fn pinch(frame: *Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
-    if (what == .begin) frame.pinching = pinched_at(frame, x, y);
+    if (what == .begin) {
+        frame.pinching = pinched_at(frame, x, y);
+        frame.pinched = null;
+    }
     const id = frame.pinching orelse return null;
-    if (what == .end or what == .cancel) frame.pinching = null;
-    // It may be gone, or not hear them any more.
-    const node = frame.node_of(id) orelse return null;
-    const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return null;
-    return handler.with(.of(frame.bounds_of(node), x, y, what, scale));
+    const is_over = what == .end or what == .cancel;
+    if (is_over) frame.pinching = null;
+    // It may be gone, or not hear them any more. It may also come back before they are over.
+    const node = frame.node_of(id) orelse return if (is_over) pinch_gone(frame) else null;
+    const handler = frame.tree.keyed_of(node).keys.on_pinch orelse {
+        return if (is_over) pinch_gone(frame) else null;
+    };
+    const heard: Heard(Pinched) = .{
+        .handler = handler,
+        .given = .of(frame.bounds_of(node), x, y, what, scale),
+    };
+    frame.pinched = heard;
+    return heard.ready();
+}
+
+/// Who heard two fingers begin and is gone hears that it is over, where it was told last.
+fn pinch_gone(frame: *const Frame) ?Handler {
+    var heard = frame.pinched orelse return null;
+    heard.given.what = .cancel;
+    heard.given.scale = 1;
+    return heard.ready();
 }
 
 /// Who heard two fingers begin, when nobody will say how they went on. It is told in the middle of
@@ -146,8 +171,8 @@ pub fn pinch(frame: *Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Han
 pub fn cancel_pinch(frame: *Frame) ?Handler {
     const id = frame.pinching orelse return null;
     frame.pinching = null;
-    const node = frame.node_of(id) orelse return null;
-    const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return null;
+    const node = frame.node_of(id) orelse return pinch_gone(frame);
+    const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return pinch_gone(frame);
     const box = frame.bounds_of(node);
     const x = box.x + box.width / 2;
     return handler.with(.of(box, x, box.y + box.height / 2, .cancel, 1));
@@ -174,10 +199,11 @@ pub fn push(
     at: [2]f32,
     depth: Pushed.Depth,
     amount: f32,
-) ?Handler {
+) ?Heard(Pushed) {
     const node = frame.node_of(id) orelse return null;
     const handler = frame.tree.keyed_of(node).keys.on_push orelse return null;
-    return handler.with(.of(frame.bounds_of(node), at[0], at[1], depth, amount));
+    const given: Pushed = .of(frame.bounds_of(node), at[0], at[1], depth, amount);
+    return .{ .handler = handler, .given = given };
 }
 
 /// Who hears that the pointer moves here: the closest element that asks.
@@ -200,10 +226,10 @@ pub fn struck_at(frame: *const Frame) ?ElementId {
 }
 
 /// Null when the element is gone, or does not hear the keys any more.
-pub fn strike(frame: *const Frame, id: ElementId, struck: Struck) ?Handler {
+pub fn strike(frame: *const Frame, id: ElementId, struck: Struck) ?Heard(Struck) {
     const node = frame.node_of(id) orelse return null;
     const handler = frame.tree.keyed_of(node).keys.on_key orelse return null;
-    return handler.with(struck);
+    return .{ .handler = handler, .given = struck };
 }
 
 /// Which place of its text is closest to a point, which may be outside of it, and who wants to

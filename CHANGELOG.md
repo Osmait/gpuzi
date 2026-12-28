@@ -58,6 +58,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - What the desktop shows of something that is dragged over an app is of the window under it. A window that opened after another one closed took anything, anywhere, and lost it.
 - A box with an `aspect` becomes narrower when its `min_width` is said and what is inside does not count any more, also when it is the number that `aspect` had worked out.
 - An app may paint an image again with the same `Ui` after the GPU failed in the one before. It ended with an assertion.
+- Who hears a drag, two fingers, a press of the trackpad or a key begin hears its end too when its element is gone by then, as when the wheel takes the row that is held out of its list. A drag and two fingers end with `cancel`.
 
 ## 0.9.0, 2026-12-27
 

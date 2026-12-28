@@ -101,6 +101,8 @@ pub const Ui = struct {
     /// Who hears how hard the trackpad is pressed, until it is not.
     is_running: bool = false,
     pushed: ?core.ElementId = null,
+    /// What that one was told last, to say that it is over also when it is gone.
+    push_heard: ?core.Heard(core.Pushed) = null,
     pushed_window: WindowIndex = .main,
     /// That window closed, and who hears it has not heard that it is over.
     is_push_lost: bool = false,

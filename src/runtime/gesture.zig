@@ -26,6 +26,9 @@ pub const Gesture = struct {
     turning: ?Turning = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
+    /// What that one was told last. It may go away while it is held, as the row of a list that
+    /// scrolls does.
+    dragged: ?core.Heard(core.Dragged) = null,
     dragged_from: platform.Point = .{ .x = 0, .y = 0 },
     /// Where it was told last that the pointer is.
     dragged_to: platform.Point = .{ .x = 0, .y = 0 },
@@ -83,6 +86,7 @@ pub const Gesture = struct {
         gesture.press_text(ui, point, event);
         // Text that is pointed at is not dragged as well.
         gesture.dragging = null;
+        gesture.dragged = null;
         if (gesture.pointing == null) gesture.dragging = ui.here().dragged_at(point.x, point.y);
         gesture.dragged_from = point;
         gesture.drag(ui, point, .press);
@@ -222,9 +226,10 @@ pub const Gesture = struct {
         gesture.* = .{ .last_press = held.last_press };
         const to = held.dragged_to;
         const window = held.window orelse ui.at;
-        const frame = ui.frame_of(window);
-        const handler = frame.drag(held.dragging orelse return, to.x, to.y, .cancel) orelse return;
-        answering.run_in(ui, window, handler, "");
+        const id = held.dragging orelse return;
+        const heard = ui.frame_of(window).drag(id, to.x, to.y, .cancel) orelse
+            held.cancelled() orelse return;
+        answering.run_in(ui, window, heard.ready(), "");
     }
 
     /// Its window closed. Who holds something there hears it when no handler runs.
@@ -284,8 +289,21 @@ pub const Gesture = struct {
     fn drag(gesture: *Gesture, ui: *Ui, point: platform.Point, what: core.Dragged.What) void {
         const id = gesture.dragging orelse return;
         gesture.dragged_to = point;
-        const handler = ui.here().drag(id, point.x, point.y, what) orelse return;
-        _ = ui.store.dispatch(handler);
+        const heard = ui.here().drag(id, point.x, point.y, what) orelse gone: {
+            // It may come back while the button is down.
+            if (what != .release) return;
+            break :gone gesture.cancelled() orelse return;
+        };
+        gesture.dragged = heard;
+        _ = ui.store.dispatch(heard.ready());
+    }
+
+    /// For who was dragged and is gone, where it was told last. Without its box nobody knows where
+    /// the pointer is in it.
+    fn cancelled(gesture: *const Gesture) ?core.Heard(core.Dragged) {
+        var heard = gesture.dragged orelse return null;
+        heard.given.what = .cancel;
+        return heard;
     }
 
     fn release(gesture: *Gesture, ui: *Ui, state: *const platform.InputState) void {

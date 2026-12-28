@@ -22,6 +22,8 @@ pub const HeldKeys = struct {
         symbol: stdx.Symbol,
         id: core.ElementId,
         window: WindowIndex,
+        /// What it was told last. Its element may go away before the key goes up.
+        heard: ?core.Heard(core.Struck) = null,
     };
 
     pub fn hear(keys: *HeldKeys, ui: *Ui, event: InputEvent) void {
@@ -55,7 +57,7 @@ pub const HeldKeys = struct {
 
     /// Nobody will say when they go up. None is held any more when the first one is told.
     pub fn let_all_go(keys: *HeldKeys, ui: *Ui) void {
-        const entries = keys.entries;
+        var entries = keys.entries;
         keys.entries = @splat(null);
         for (&entries) |*entry| if (entry.*) |*held| tell(ui, held, .{}, .release);
     }
@@ -67,7 +69,7 @@ pub const HeldKeys = struct {
 
     fn let_go(keys: *HeldKeys, ui: *Ui, place: u16, modifiers: stdx.Modifiers) void {
         const entry = keys.find(place) orelse return;
-        const held = entry.*.?;
+        var held = entry.*.?;
         entry.* = null;
         tell(ui, &held, modifiers, .release);
     }
@@ -81,18 +83,25 @@ pub const HeldKeys = struct {
 
     fn tell(
         ui: *Ui,
-        held: *const Held,
+        held: *Held,
         modifiers: stdx.Modifiers,
         what: core.Struck.What,
     ) void {
-        // What a window that closed had is still in its frame.
-        const handler = ui.frame_of(held.window).strike(held.id, .{
+        const struck: core.Struck = .{
             .symbol = held.symbol,
             .place = held.place,
             .modifiers = modifiers,
             .what = what,
-        }) orelse return;
-        answering.run_in(ui, held.window, handler, "");
+        };
+        // What a window that closed had is still in its frame.
+        const heard = ui.frame_of(held.window).strike(held.id, struck) orelse gone: {
+            if (what != .release) return;
+            var last = held.heard orelse return;
+            last.given = struck;
+            break :gone last;
+        };
+        held.heard = heard;
+        answering.run_in(ui, held.window, heard.ready(), "");
     }
 
     /// The queue only lets through the numbers that a keyboard has.

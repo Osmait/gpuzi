@@ -24,6 +24,8 @@ What an app may notice:
 - A screen reader says every `.alert` and `.status` of a window that changes, and not only the last one of each.
 - With a layout without Latin letters, a shortcut of an app now has the Latin letter also on Windows and on a Mac, as
   on Linux. One that was bound to a letter of Russian or of Greek is not heard there any more.
+- What hears `on_drag` or `on_pinch` hears `.cancel` when the button or the fingers go up after its element went away.
+  Before, it heard nothing. `on_push` and `on_key` hear their end then too.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0

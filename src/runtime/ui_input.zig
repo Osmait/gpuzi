@@ -259,13 +259,15 @@ fn push(ui: *Ui, point: platform.Point, pushed: platform.Push) void {
     // It goes on with who heard it start, and only there.
     const id = ui.pushed orelse under;
     if (!std.meta.eql(id, under)) return;
+    if (ui.pushed == null) ui.push_heard = null;
     ui.pushed = id;
     ui.pushed_window = ui.at;
     const at: [2]f32 = .{ point.x, point.y };
-    const handler = ui.here().push(id, at, depth, pushed.amount) orelse return;
+    const heard = ui.here().push(id, at, depth, pushed.amount) orelse return;
+    ui.push_heard = heard;
     // It was the second click that somebody heard, so letting go is not also the first one.
     if (depth == .deep) ui.gesture.pressed = null;
-    _ = ui.store.dispatch(handler);
+    _ = ui.store.dispatch(heard.ready());
 }
 
 /// Who heard that it is pressed hears that it is not, wherever the pointer is now.
@@ -275,8 +277,14 @@ pub fn push_nothing(ui: *Ui, pointer: ?platform.Point) void {
     ui.pushed = null;
     const point: platform.Point = pointer orelse .{ .x = 0, .y = 0 };
     const at: [2]f32 = .{ point.x, point.y };
-    const handler = ui.frame_of(ui.pushed_window).push(id, at, .none, 0) orelse return;
-    answering.run_in(ui, ui.pushed_window, handler, "");
+    const heard = ui.frame_of(ui.pushed_window).push(id, at, .none, 0) orelse gone: {
+        // Where it was told last.
+        var last = ui.push_heard orelse return;
+        last.given.depth = .none;
+        last.given.amount = 0;
+        break :gone last;
+    };
+    answering.run_in(ui, ui.pushed_window, heard.ready(), "");
 }
 
 fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {

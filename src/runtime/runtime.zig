@@ -608,6 +608,7 @@ test {
     _ = @import("text_test.zig");
     _ = @import("touch_test.zig");
     _ = @import("finger_nested_test.zig");
+    _ = @import("gone_test.zig");
     _ = @import("letter_in_place_test.zig");
     _ = @import("low_window_test.zig");
     _ = @import("aspect_test.zig");

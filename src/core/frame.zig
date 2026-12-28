@@ -19,6 +19,8 @@ const insides_max = @import("keys.zig").insides_max;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
 const Handler = @import("handler.zig").Handler;
+const Heard = @import("handler.zig").Heard;
+const Pinched = @import("keys.zig").Pinched;
 const HandlerOf = @import("handler.zig").HandlerOf;
 const Pointed = @import("keys.zig").Pointed;
 const Fingerprint = @import("texts.zig").Fingerprint;
@@ -370,6 +372,8 @@ pub const Frame = struct {
     hover_told: ?HoverTold = null,
     /// Who heard two fingers begin, until they end.
     pinching: ?ElementId = null,
+    /// What that one was told last, to cancel it when it is gone before the fingers are.
+    pinched: ?Heard(Pinched) = null,
     /// Who has to be told that what it floats is not reached any more, after the last `present`.
     cut_off: Outside = .{},
     /// Who knows that the pointer is inside, from the inside out.

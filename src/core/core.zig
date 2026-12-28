@@ -24,6 +24,7 @@ pub const FrameState = @import("frame.zig").State;
 pub const Function = @import("handler.zig").Function;
 pub const Handler = @import("handler.zig").Handler;
 pub const HandlerOf = @import("handler.zig").HandlerOf;
+pub const Heard = @import("handler.zig").Heard;
 pub const HitArea = @import("tree_paint.zig").HitArea;
 pub const Image = @import("element.zig").Image;
 pub const ImagesAccess = @import("entity.zig").ImagesAccess;
