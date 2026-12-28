@@ -775,6 +775,8 @@ const templates = [_]layout.Grid{
     .from(.{ .rows = &.{ .auto, .{ .share = 0.5 } }, .other_rows = .{ .points = 20 } }),
     .from(.{ .columns = &.{ .{ .points = 0 }, .{ .share = 3 }, .auto, .auto } }),
     .from(.{ .columns = &.{.auto}, .other_rows = .{ .share = 1 } }),
+    // Nothing in there says how wide the columns are.
+    .from(.{ .columns = &.{ .{ .points = 20 }, .{ .points = 7.5 }, .{ .points = 40 } } }),
 };
 
 fn is_at_start(mode: layout.Align, has_auto_margin: bool) bool {

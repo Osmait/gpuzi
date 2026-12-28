@@ -6,6 +6,7 @@ const Rect = @import("style.zig").Rect;
 const Sample = @import("sample.zig").Sample;
 const Size = @import("style.zig").Size;
 const Style = @import("style.zig").Style;
+const Track = @import("grid.zig").Track;
 const extent_max = @import("style.zig").extent_max;
 const none = @import("tree.zig").none;
 
@@ -686,4 +687,82 @@ test "layout: an absolute child with a taller text is no work for the others, in
         }
         try expectEqual(visited[0], visited[1]);
     }
+}
+
+test "layout: a text in a cell of a grid that gets wider is no work for the other cells" {
+    var visited: [2][2]u32 = undefined;
+    for ([_]bool{ false, true }, &visited) |is_grid, *each| {
+        for ([_]u32{ 40, 400 }, each) |count, *looked| {
+            var sample: Sample(802) = .{};
+            const root = sample.add(none, .{});
+            const box = sample.add(root, .{ .shrink = 0 });
+            // Nothing in a cell can change these columns.
+            const columns: [4]Track = @splat(.{ .points = 90 });
+            if (is_grid) sample.set_grid(box, .{ .columns = &columns });
+            for (0..count) |_| {
+                const cell = sample.add(box, .{ .shrink = 0 });
+                _ = sample.add(cell, leaf(30, 14));
+            }
+            var engine: Engine = try .init(allocator, sample.parent.len);
+            defer engine.deinit(allocator);
+            const window: Size = .{ .width = 800, .height = 600 };
+            engine.compute(sample.tree(), root, window);
+            restyle(&engine, &sample, 3 + 2 * (count / 2), leaf(35, 14));
+            engine.compute(sample.tree(), root, window);
+            try expectEqual(0, engine.changed_count);
+            looked.* = engine.visited_count;
+        }
+    }
+    try expectEqual([2]u32{ 20, 20 }, visited[0]);
+    try expectEqual(visited[1][0], visited[1][1]);
+}
+
+const Widened = struct { looks: u32, changed: u32 };
+
+/// A text in the middle of a grid of `count` cells gets wider.
+fn widen_in_grid(comptime count: u32, columns: []const Track, style: Style) !Widened {
+    const sample = try allocator.create(Sample(2 * count + 2));
+    defer allocator.destroy(sample);
+    sample.* = .{};
+    const root = sample.add(none, .{});
+    const box = sample.add(root, style);
+    sample.set_grid(box, .{ .columns = columns });
+    for (0..count) |index| {
+        const cell = sample.add(box, .{ .shrink = 0 });
+        // Those of the first row say how wide the columns are that ask what is in them.
+        _ = sample.add(cell, leaf(if (index < columns.len) 60 else 30, 14));
+    }
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    const window: Size = .{ .width = 800, .height = 600 };
+    engine.compute(sample.tree(), root, window);
+    restyle(&engine, sample, 3 + 2 * (count / 2), leaf(35, 14));
+    engine.compute(sample.tree(), root, window);
+    return .{ .looks = engine.visited_count, .changed = engine.changed_count };
+}
+
+test "layout: a cell as wide as its text changes only its own place in columns of points" {
+    const columns: [4]Track = @splat(.{ .points = 90 });
+    for ([_]@FieldType(Style, "justify_items"){ .start, .center, .end }) |mode| {
+        const style: Style = .{ .shrink = 0, .justify_items = mode };
+        const few = try widen_in_grid(40, &columns, style);
+        const many = try widen_in_grid(400, &columns, style);
+        try expectEqual(2, few.changed);
+        try expectEqual(few, many);
+    }
+}
+
+test "layout: columns that come out as they were are no work for the cells" {
+    const kinds = [_][4]Track{
+        @splat(.auto),
+        @splat(.{ .share = 1 }),
+        .{ .auto, .{ .points = 90 }, .{ .share = 1 }, .auto },
+    };
+    for (&kinds) |*columns| for ([_]@FieldType(Style, "justify_items"){ .stretch, .start }) |mode| {
+        const style: Style = .{ .shrink = 0, .justify_items = mode };
+        const many = try widen_in_grid(400, columns, style);
+        try expectEqual(@as(u32, if (mode == .stretch) 0 else 2), many.changed);
+        // Each cell twice, to ask what is in it and how wide it is, and the way down to the text.
+        try std.testing.expect(many.looks <= 2 * 400 + 30);
+    };
 }

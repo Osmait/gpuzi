@@ -2525,6 +2525,23 @@
             .elsewhere = "Nothing more: what has the focus and is no text does not follow either, as ADR 0120 says",
             .general = .{ .none = "the simulator of the scrolls has no caret, and that of the texts nothing that scrolls" },
         },
+        .{
+            .issue = 502,
+            .what = "A text in a cell of a grid that got wider made the layout go through all of the cells, also when the columns could not change",
+            .class = .speed,
+            .checks = .{
+                "test.layout.layout: a text in a cell of a grid that gets wider is no work for the other cells",
+                "test.layout.layout: a cell as wide as its text changes only its own place in columns of points",
+                "test.layout.layout: columns that come out as they were are no work for the cells",
+                "simulation.layout.incremental_equals_rebuild",
+                "fault.wider_item_not_told_to_its_grid",
+                "fault.columns_that_ask_their_items_are_taken_as_said",
+                "fault.cell_that_moves_with_its_columns_stays",
+                "fault.column_not_filled_is_taken_as_filled",
+            },
+            .elsewhere = "Cells that are not stretched, columns that ask what is in them, shares and items over several columns. A cell that gets taller goes through the rows as before, because the ones after it move",
+            .general = .{ .none = "the simulator asks for little work only of a change that nobody around notices, and the text of a cell may make its row taller. That the boxes are right is asked of every seed" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
