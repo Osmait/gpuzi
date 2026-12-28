@@ -11,6 +11,7 @@ const expect_equal = std.testing.expectEqual;
 
 const page_key = 1;
 const list_key = 2;
+const box_key = 3;
 const window_height = 200;
 const list_top = 100;
 const list_height = 60;
@@ -18,11 +19,11 @@ const inside_height = 400;
 const page_last = list_top + list_height + inside_height - window_height;
 const list_last = inside_height - list_height;
 
-/// A page with a list 100 below its start.
+/// A page with a list 100 below its start, in a box of the same size that could scroll too.
 const Nested = struct {
     state: struct { has_list: bool = true } = .{},
 
-    /// While shift is held there is no list.
+    /// While shift is held neither the list nor its box scrolls.
     pub fn hold(nested: *Nested, context: *core.Context(Nested), held: stdx.Modifiers) void {
         nested.state.has_list = !held.shift;
         context.notify();
@@ -40,12 +41,18 @@ const Nested = struct {
         });
         try b.leaf(.{ .style = .{ .height = .{ .points = list_top }, .shrink = 0 } });
         try b.open(.{
+            .key = box_key,
+            .style = .{ .height = .{ .points = list_height }, .shrink = 0 },
+            .scroll = if (nested.state.has_list) &.{} else null,
+        });
+        try b.open(.{
             .key = list_key,
             .style = .{ .height = .{ .points = list_height }, .shrink = 0 },
             .scroll = if (nested.state.has_list) &.{} else null,
         });
         const height: f32 = if (nested.state.has_list) inside_height else list_height;
         try b.leaf(.{ .style = .{ .height = .{ .points = height }, .shrink = 0 } });
+        b.close();
         b.close();
         try b.leaf(.{ .style = .{ .height = .{ .points = inside_height }, .shrink = 0 } });
         b.close();
@@ -122,6 +129,20 @@ test "touch: a finger goes on with the page when the list under it goes away" {
     });
     // The 20 before went to the list.
     try case.expect_at(30, 0);
+}
+
+test "touch: a finger goes on with the page when the list goes away before it moves" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.person.does(&.{
+        .{ .finger_pressed = .{ .x = 50, .y = 120 } },
+        .{ .modifiers_changed = .{ .shift = true } },
+        .{ .finger_moved = .{ .x = 50, .y = 100 } },
+        .{ .finger_moved = .{ .x = 50, .y = 70 } },
+        .finger_released,
+    });
+    try case.expect_at(50, 0);
 }
 
 test "touch: only what was under a finger when it came down scrolls with it" {

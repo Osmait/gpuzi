@@ -205,23 +205,32 @@ pub fn scroll(frame: *Frame, x: f32, y: f32, distance: Distance) void {
 
 /// What scrolls with a finger from where it came down until it goes up, whatever is there later.
 pub const Held = struct {
-    innermost: ScrollRef = .nobody,
-    /// Around it, as it was last seen. It goes on with the finger when the other one goes away.
-    around: ScrollRef = .nobody,
+    /// From the inside out, as they were last seen. When some go away, the finger goes on with the
+    /// first one that is still there. Of those around more than fit, only the first ones are known.
+    around: [8]ScrollRef = @splat(.nobody),
+
+    fn keep(held: *Held, frame: *Frame, innermost: ScrollRef) void {
+        var ref = innermost;
+        for (&held.around) |*place| {
+            place.* = ref;
+            ref = if (frame.tree.scrolls.get(ref)) |entry| entry.outer else .nobody;
+        }
+    }
 };
 
 pub fn hold_scroll(frame: *Frame, x: f32, y: f32) Held {
-    const area = frame.area_at(x, y) orelse return .{};
-    return .{ .innermost = area.scroll };
+    var held: Held = .{};
+    const area = frame.area_at(x, y) orelse return held;
+    held.keep(frame, area.scroll);
+    return held;
 }
 
 /// As a wheel does, over what was held.
 pub fn scroll_held(frame: *Frame, held: *Held, distance: Distance) void {
-    const scrolls = &frame.tree.scrolls;
-    if (scrolls.get(held.innermost) == null) held.* = .{ .innermost = held.around };
-    const entry = scrolls.get(held.innermost) orelse return;
-    held.around = entry.outer;
-    const from = held.innermost;
+    const from = for (held.around) |ref| {
+        if (frame.tree.scrolls.get(ref) != null) break ref;
+    } else return;
+    held.keep(frame, from);
     _ = scroll_until(frame, from, scroll_end(frame, from), distance);
 }
 

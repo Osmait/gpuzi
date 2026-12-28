@@ -2065,6 +2065,17 @@
             .elsewhere = "Where the pointer and the clicks look, which did not cut what floats, and a popup out of another one",
             .general = .{ .check = "fault.popup_cut_by_its_window" },
         },
+        .{
+            .issue = 470,
+            .what = "A finger scrolled nothing until it went up when the list under it went away before it had moved, or together with what was around it",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.touch: a finger goes on with the page when the list goes away before it moves",
+                "test.runtime.touch: a finger goes on with the page when the list under it goes away",
+            },
+            .elsewhere = "The bar that is dragged, which ends with what it scrolls, and the wheel, which looks for what is under it at each step",
+            .general = .{ .none = "a finger that goes on after what it held needs an app that changes in the middle of a gesture and somebody who knows where the page has to be, which only the test of the runtime does" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
