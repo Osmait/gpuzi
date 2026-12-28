@@ -11,6 +11,10 @@ The programs of this page are [form.zig](../../examples/guide/form.zig),
 keep its `Entity` and show it with `.view`. `ProgressBar` and `Line` are not entities: `(gpuzi.ProgressBar{ .done
 = 0.5 }).add(builder)` puts one where you are.
 
+A `TitleBar` is a strip over the window, for where the desktop draws none. For the design of most apps of a Mac, with
+the three buttons inside of the side bar, see
+[a window without a strip for its title](outside.md#a-window-without-a-strip-for-its-title).
+
 Each type goes in the list of entities. Some of them open something that is an entity too, and it has to be
 in the list as well:
 

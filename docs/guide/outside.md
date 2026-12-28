@@ -470,7 +470,7 @@ All of these do nothing on Linux, so an app calls them without asking where it i
 | The recent files of the Dock | `context.add_recent_file(path)` |
 | A file seen without opening it | `context.preview_file(path)` |
 | Windows that are tabs of one | `App.Options.mac.tabs`, and `.tab` |
-| The three buttons at another place | `.system_buttons`, in a title bar of the app |
+| The three buttons at another place | `.system_buttons`, in [a window without a strip](#a-window-without-a-strip-for-its-title) |
 | A window that is always light or dark | `.system_scheme` |
 | Emoji and symbols | `.show_symbols` |
 | An app without an icon in the Dock | `App.Options.mac.in_dock = false` |
@@ -481,6 +481,92 @@ What a person looks for goes from app to app there: `context.keep_search(bytes)`
 `context.ask_search(handler)` when the app comes to the front. On Linux only the app itself hears it.
 
 An app that wants to start again, after an update, starts its own program in `main` when `App.run` returns.
+
+## A window without a strip for its title
+
+Many apps have no strip over the window. Their side bar goes up to the top edge, the three buttons of a Mac are
+inside of it, and the buttons of the app are in the same line. The whole program is
+[inside.zig](../../examples/guide/inside.zig).
+
+`.title_bar = .app` in `App.Options`, or in the options of `context.open_window`, takes the strip away. A Mac leaves
+its three buttons over what the app draws, and `context.window_state().system_buttons` says how much of the
+corner they take. **Leave that room free in whatever is in the corner**, which is another thing when the side bar
+is hidden or when the window is narrow. The room is zero in full screen, and always out of a Mac, so nothing is
+left free there:
+
+<!-- from examples/guide/inside.zig -->
+```zig
+/// A line at the top edge of the window. It moves the window when it is pulled, and what is
+/// pressed inside of it goes first. The one in the corner starts after the three buttons.
+fn open_line(
+    context: *const Context,
+    builder: *gpuzi.Builder,
+    key: u64,
+    is_in_corner: bool,
+) !void {
+    // Nothing where there are none: in full screen, and out of a Mac.
+    const taken = context.window_state().system_buttons;
+    const width: f32 = if (is_in_corner) @floatFromInt(taken.width) else 0;
+    try builder.open(.{
+        .key = key,
+        .style = .{
+            .direction = .row,
+            .align_items = .center,
+            .gap = 12,
+            .shrink = 0,
+            .height = .{ .points = @max(line_height, @as(f32, @floatFromInt(taken.height))) },
+            .padding = .{ .left = @max(width, 18), .right = 18 },
+        },
+        .keys = &.{ .moves_window = true },
+    });
+}
+```
+
+With `.moves_window` the line does what a title bar does: pulling it moves the window, and a double press does what
+the person chose for every window. What is pressed inside of it goes first.
+
+The buttons may be somewhere else. Say where the first pixel of the first one goes, from the corner of the window,
+and the room that they take grows with it, as much after them as before them:
+
+<!-- from examples/guide/inside.zig -->
+```zig
+fn start(ui: *gpuzi.Ui) !void {
+    const bar = try ui.create(gpuzi.TitleBar, .{ .data = .{ .title = "Notes" } });
+    const page = try ui.create(Page, .{ .state = .{ .bar = bar } });
+    ui.show(page);
+    var lease = ui.lease(page).?;
+    defer lease.release();
+    // Only a Mac has them. Then `system_buttons` says how much room they take there.
+    lease.context.ask_window(.{ .system_buttons = buttons_at });
+}
+```
+
+**On Linux and on Windows nobody draws the buttons** of such a window, and a person needs a way to close it. The
+shortest one is a `gpuzi.TitleBar` over the rest. It is empty where the desktop draws a title bar, and in full
+screen:
+
+<!-- from examples/guide/inside.zig -->
+```zig
+pub fn describe(page: *const Page, context: *const Context, builder: *gpuzi.Builder) !void {
+    const window = context.window_state();
+    const has_side = !page.state.hides_side and window.size[0] >= narrow;
+    try builder.open(.{ .style = .{ .grow = 1 } });
+    // The buttons of the app, where the system draws none. In full screen it is empty.
+    if (window.system_buttons.width == 0) try builder.leaf(.{ .view = page.state.bar.view() });
+    try builder.open(.{ .style = .{ .direction = .row, .grow = 1 } });
+    if (has_side) try add_side(context, builder);
+    try add_note(context, builder, has_side);
+    builder.close();
+    builder.close();
+}
+```
+
+To have them in the line of the app, draw your own: `context.title_buttons()` says which ones the person has and at
+which side, and `context.ask_window` does what they do, with `.minimize`, `.maximize` and `.close`. An app that
+wants this only on a Mac gives `.title_bar = .app` there and `.desktop` elsewhere.
+
+In a test, `person.app.geometry.state` is what the desktop says of the window. Put the room of the buttons there
+to see that nothing is under them, as the tests of that program do. How the buttons look is only seen on a Mac.
 
 ## Only one process
 

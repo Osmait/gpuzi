@@ -9,6 +9,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Added**
 
+- The guide has a whole window without a strip for its title, with the three buttons of a Mac inside of its side bar.
 - `reserve`, `reserve_aligned` and `release`: what an app reserves for its own limits takes memory only when it is
   used, also in a `safe` build.
 

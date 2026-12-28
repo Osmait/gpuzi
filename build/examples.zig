@@ -127,6 +127,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open the notes with the menus of a Mac, of the guide",
     },
     .{
+        .name = "inside",
+        .file = "inside.zig",
+        .help = "Open the notes whose side bar goes up to the top edge, of the guide",
+    },
+    .{
         .name = "once",
         .file = "once.zig",
         .help = "Open an app that runs only once, of the guide",
