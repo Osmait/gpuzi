@@ -310,6 +310,30 @@ test "x11: what is dragged is let go by the button that began it, and by no whee
     try std.testing.expect(!fixture.window.clipboard.?.drag.has_pointer());
 }
 
+test "x11: what is dragged over a program that hangs still goes to the next one" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    pretended.under = 9000;
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try fixture.window.clipboard_access().drag(.main, .{ .text = "a card" });
+    // That one never answers, and the pointer goes on to another window.
+    const start = pretended.heard_count();
+    pretended.under = 9500;
+    for (0..20) |step| try fixture.point(moved, 0, 500 + @as(u32, @intCast(step)), 500);
+    const send_event = 25;
+    var told: [2]u32 = @splat(0);
+    for (pretended.heard_since(start)) |request| {
+        if (request.major() != send_event) continue;
+        const kind = request.read(u32, 20);
+        told[0] += @intFromBool(kind == fixture.atom(.XdndEnter));
+        told[1] += @intFromBool(kind == fixture.atom(.XdndPosition));
+    }
+    // It enters, and hears of one place until it answers.
+    try std.testing.expectEqual([2]u32{ 1, 1 }, told);
+}
+
 test "x11: what is let go over a slow program is given once, and the app hears the mouse" {
     var fixture: Fixture = undefined;
     try fixture.init();

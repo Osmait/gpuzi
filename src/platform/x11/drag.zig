@@ -302,10 +302,10 @@ pub const X11Drag = struct {
         assert(going.due_ns == null);
         going.at = .{ whole(at[0]), whole(at[1]) };
         going.time = time;
-        // It answers first, so a slow program is told of the last place alone.
-        if (!going.is_waiting) drag.go_over();
+        drag.go_over();
     }
 
+    /// Tells who is under the pointer where it is.
     fn go_over(drag: *X11Drag) void {
         const going = &drag.going.?;
         const server = drag.server_of();
@@ -325,6 +325,9 @@ pub const X11Drag = struct {
             const flags: u32 = version << 24 | has_list;
             server.tell(found, found, .XdndEnter, .{ going.from, flags } ++ names);
         } else if (found == 0 or std.meta.eql(going.told, going.at)) return;
+        // It answers first, so a slow program is told of the last place alone. Another one does not
+        // wait for it: it may never answer.
+        if (going.is_waiting) return;
         going.told = going.at;
         going.is_waiting = true;
         const x: u16 = @bitCast(going.at[0]);
@@ -359,8 +362,9 @@ pub const X11Drag = struct {
         if (going.is_dropped or event.read(u32, 12) != going.over) return;
         going.is_accepted = event.read(u32, 16) & 1 != 0;
         going.is_waiting = false;
-        if (going.due_ns != null) return drag.drop();
-        drag.go_over();
+        if (going.due_ns == null or !std.meta.eql(going.told, going.at)) drag.go_over();
+        // What it says of the last place decides.
+        if (going.due_ns != null and !going.is_waiting) drag.drop();
     }
 
     /// The button went up.
@@ -369,7 +373,6 @@ pub const X11Drag = struct {
         assert(going.due_ns == null);
         going.time = time;
         going.due_ns = now_ns() + answer_ns_max;
-        // What it says of the last place decides.
         if (!going.is_waiting) drag.drop();
     }
 

@@ -1875,6 +1875,19 @@
                 .check = "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
             },
         },
+        .{
+            .issue = 452,
+            .what = "In X11 what was dragged over a program that hung could not be let go in any other",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: what is dragged over a program that hangs still goes to the next one",
+                "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
+            },
+            .elsewhere = "Letting go before a slow program answered, which gave it the place where it was before",
+            .general = .{
+                .check = "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
+            },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

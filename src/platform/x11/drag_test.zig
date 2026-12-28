@@ -1,4 +1,4 @@
-//! What is dragged out of a window of X11, over programs that answer at once. Whatever
+//! What is dragged out of a window of X11, over programs that answer when they like. Whatever
 //! happens on the way, it goes to the one where the button that began it goes up, or to nobody.
 
 const std = @import("std");
@@ -17,6 +17,8 @@ const entered = 7;
 /// Another program that is on the screen, as the protocol lets it be.
 const Other = struct {
     id: u32,
+    /// It never answers.
+    is_hung: bool = false,
     is_entered: bool = false,
     /// It was told of a place and has not answered.
     is_asked: bool = false,
@@ -29,7 +31,7 @@ const Other = struct {
         const kind = request.read(u32, 20);
         if (kind == fixture.atom(.XdndEnter)) {
             try expect(!other.is_entered);
-            other.* = .{ .id = other.id, .is_entered = true };
+            other.* = .{ .id = other.id, .is_hung = other.is_hung, .is_entered = true };
         } else if (kind == fixture.atom(.XdndPosition)) {
             try expect(other.is_entered);
             // It answers each place before it hears of the next one.
@@ -77,16 +79,11 @@ const Desktop = struct {
         const x = 500 + desktop.prng.below(4);
         desktop.at = x << 16 | 500;
         try desktop.fixture.point(moved, 0, x, 500);
-        try desktop.answer_all();
-    }
-
-    fn answer_all(desktop: *Desktop) !void {
         try desktop.hear();
-        for (&desktop.others) |*other| try desktop.answer(other);
     }
 
     fn answer(desktop: *Desktop, other: *Other) !void {
-        if (!other.is_asked) return;
+        if (!other.is_asked or other.is_hung) return;
         const fixture = desktop.fixture;
         other.is_asked = false;
         other.takes = desktop.prng.chance(70);
@@ -116,20 +113,34 @@ fn drag(prng: *stdx.Prng) !void {
     defer fixture.deinit();
     pretended.forget();
     var desktop: Desktop = .{ .fixture = &fixture, .prng = prng };
+    for (&desktop.others) |*other| other.is_hung = prng.chance(20);
     try fixture.point(entered, 0, 10, 10);
     try fixture.point(pressed, 1, 10, 10);
     try fixture.window.clipboard_access().drag(.main, .{ .text = "a card" });
-    try desktop.answer_all();
+    try desktop.hear();
     for (0..30) |_| {
-        if (prng.chance(60)) try desktop.move() else try desktop.press_another();
+        switch (prng.below(4)) {
+            0, 1 => try desktop.move(),
+            2 => try desktop.press_another(),
+            else => for (&desktop.others) |*other| try desktop.answer(other),
+        }
         try expect(fixture.window.clipboard.?.drag.has_pointer());
-        for (desktop.others) |other| try expect_equal(0, other.drops);
+        // The one under the pointer hears of it, whatever the ones before do.
+        for (desktop.others) |other| {
+            try expect_equal(0, other.drops);
+            try expect_equal(other.id == pretended.under, other.is_entered);
+        }
     }
     const last = pretended.under;
     try fixture.point(released, 1, desktop.at >> 16, 500);
-    try desktop.answer_all();
+    try desktop.hear();
+    for (0..4) |_| for (&desktop.others) |*other| try desktop.answer(other);
+    // Who does not answer is not waited for all the time.
+    const drag_out = &fixture.window.clipboard.?.drag;
+    if (drag_out.going) |going| if (!going.is_dropped) drag_out.after_wait(going.due_ns.?);
+    try desktop.hear();
     for (desktop.others) |other| {
-        const is_taken = other.id == last and other.takes;
+        const is_taken = other.id == last and other.takes and !other.is_asked;
         try expect_equal(@intFromBool(is_taken), other.drops);
         try expect_equal(is_taken, other.is_entered);
         if (is_taken) try expect_equal(desktop.at, other.at);
