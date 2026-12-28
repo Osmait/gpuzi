@@ -87,6 +87,8 @@ const Desktop = struct {
     maximized: ?WindowIndex = null,
     titles_pressed: u32 = 0,
     menus: ?stdx.AppMenusAsked = null,
+    /// What is taken of what is dragged, as of the last time that it was said.
+    taken: struct { window: WindowIndex = .main, kind: ?stdx.DropKind = null } = .{},
 
     fn opener(desktop: *Desktop) loop_zig.Opener {
         return .{
@@ -112,6 +114,7 @@ const Desktop = struct {
     fn control(context: *anyopaque, window: WindowIndex, command: stdx.WindowCommand) void {
         const desktop: *Desktop = @ptrCast(@alignCast(context));
         if (command == .maximize) desktop.maximized = window;
+        if (command == .take_drop) desktop.taken = .{ .window = window, .kind = command.take_drop };
     }
 
     fn raise(context: *anyopaque, window: WindowIndex, _: [:0]const u8) void {
@@ -764,4 +767,23 @@ test "windows: what is asked of the desktop right before the app closes is sent"
     var size: usize = 0;
     while (ends[1].receive(room[size..])) |part| size += part.len;
     try std.testing.expect(std.mem.find(u8, room[0..size], "https://example.org/") != null);
+}
+
+test "windows: what goes to the same place of another window is taken there too" {
+    const here: platform.DropNews = .{ .over = .{ .at = middle, .kinds = .{ .files = true } } };
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    case.close();
+    case.ui.show_in(.of(1), case.spots[0]);
+    try case.show(.of(1));
+    case.drag(here);
+    try expect_equal(WindowIndex.of(1), case.desktop.taken.window);
+    // In one turn the app only hears where it came to.
+    const view = case.ui.view();
+    _ = view.drop.?(view.context, .main, here);
+    try expect_equal(WindowIndex.main, case.desktop.taken.window);
+    try expect_equal(.files, case.desktop.taken.kind.?);
+    _ = view.drop.?(view.context, .main, .left);
+    try expect_equal(null, case.desktop.taken.kind);
 }

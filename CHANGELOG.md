@@ -55,6 +55,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A screen reader says each `.alert` and each `.status` of a window when its text changes, up to 32. It only said the last one, so what was wrong with the first field of a form was not heard.
 - On Windows and on a Mac, shortcuts with letters work with the layouts of Russian, Greek and others without Latin letters. On Linux, `ctrl+q` of Greek and `ctrl+w` of Hebrew do too.
 - Bringing into sight a row that is seen already paints nothing, and leaves the wheel to the page around its list.
+- What the desktop shows of something that is dragged over an app is of the window under it. A window that opened after another one closed took anything, anywhere, and lost it.
 
 ## 0.9.0, 2026-12-27
 

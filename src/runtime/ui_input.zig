@@ -43,11 +43,12 @@ pub fn hear_drop(context: *anyopaque, window: WindowIndex, news: platform.DropNe
 /// Who would take what is being dragged. The other program is told only when that changes.
 pub fn aim(ui: *Ui, target: ?core.DropTarget) void {
     const before = ui.aimed;
-    const is_same = if (before) |old|
-        if (target) |new| std.meta.eql(old.id, new.id) and old.kind == new.kind else false
-    else
-        target == null;
     const window_before = ui.aimed_window;
+    // Two windows may show the same view.
+    const is_same = if (before) |old| if (target) |new|
+        std.meta.eql(old.id, new.id) and old.kind == new.kind and window_before == ui.at
+    else
+        false else target == null;
     ui.aimed = target;
     ui.aimed_window = ui.at;
     if (is_same) return;

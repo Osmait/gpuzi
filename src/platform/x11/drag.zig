@@ -12,6 +12,7 @@ const Places = @import("places.zig").Places;
 const Point = @import("../input.zig").Point;
 const Reading = @import("clipboard.zig").Reading;
 const Turns = @import("clipboard.zig").Turns;
+const Said = @import("../drop.zig").Said;
 const Server = @import("server.zig").Server;
 const View = wire.View;
 const X11Clipboard = @import("clipboard.zig").X11Clipboard;
@@ -35,8 +36,7 @@ pub const X11Drag = struct {
     /// Written by the window, and read here.
     places: *const Places = undefined,
     coming: ?Coming = null,
-    /// What the app said last, and of which window. It says it again only when it changes.
-    said: struct { window: WindowIndex, kind: ?stdx.DropKind } = .{ .window = .main, .kind = null },
+    said: Said = .{},
     /// It was let go, and the other program is giving it.
     reading: ?Arriving = null,
     turns: Turns = .{},
@@ -130,8 +130,7 @@ pub const X11Drag = struct {
         const coming = &drag.coming.?;
         coming.text = drag.clipboard.best_text(names);
         coming.files = drag.clipboard.is_among(.@"text/uri-list", names);
-        // When it left and came back in one turn, the app hears nothing of it.
-        if (coming.window == drag.said.window) coming.accepted = drag.said.kind;
+        coming.accepted = drag.said.of(coming.window);
     }
 
     fn move(drag: *X11Drag, event: View) void {

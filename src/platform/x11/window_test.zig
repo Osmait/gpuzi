@@ -284,6 +284,37 @@ test "x11: a popup that would pass the end of its screen is moved into it" {
     }
 }
 
+test "x11: what a window took before it closed is not taken by the next one" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    const which: stdx.WindowIndex = .of(1);
+    const options: X11Window.WindowOptions = .{
+        .title = "files",
+        .app_id = "gpuzi.test",
+        .size = .{ .width = 90, .height = 30 },
+    };
+    const drag = &window.clipboard.?.drag;
+    for ([_]bool{ true, false }) |is_first| {
+        try window.open(which, options);
+        // It left and came back before the app heard of it, or it is of another window.
+        if (is_first) drag.accept(which, .files);
+        for (0..2) |_| {
+            const list = fixture.atom(.@"text/uri-list");
+            pretended.say_numbers(message, &.{
+                .{ 4, window.surfaces[1].?.id }, .{ 8, fixture.atom(.XdndEnter) },
+                .{ 12, 9000 },                   .{ 16, 5 << 24 },
+                .{ 20, list },
+            });
+            try fixture.hear();
+            const wanted: ?stdx.DropKind = if (is_first) .files else null;
+            try std.testing.expectEqual(wanted, drag.coming.?.accepted);
+        }
+        window.close_window(which);
+    }
+}
+
 test "x11: after something is dragged and let go in its window, the mouse goes on" {
     var fixture: Fixture = undefined;
     try fixture.init();

@@ -6,6 +6,7 @@ const stdx = @import("stdx");
 const wayland = @import("wayland");
 const Clipboard = @import("clipboard.zig").Clipboard;
 const DropNews = @import("drop.zig").DropNews;
+const Said = @import("drop.zig").Said;
 const Point = @import("input.zig").Point;
 const PollList = @import("poll_list.zig").PollList;
 const Over = @import("popups.zig").Over;
@@ -30,8 +31,7 @@ pub const WaylandDrag = struct {
     clipboard: *WaylandClipboard,
     /// Over a window of the app.
     coming: ?Coming = null,
-    /// What the app said last, and of which window. It says it again only when it changes.
-    said: struct { window: WindowIndex, kind: ?stdx.DropKind } = .{ .window = .main, .kind = null },
+    said: Said = .{},
     /// It was let go, and the other program is giving it.
     reading: ?Arriving = null,
     /// What others may take of the last thing that was dragged out of here.

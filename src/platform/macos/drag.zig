@@ -9,6 +9,7 @@ const stdx = @import("stdx");
 const Clipboard = @import("../clipboard.zig").Clipboard;
 const ClipboardMemory = @import("../clipboard.zig").ClipboardMemory;
 const DropNews = @import("../drop.zig").DropNews;
+const Said = @import("../drop.zig").Said;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const Point = @import("../input.zig").Point;
@@ -44,8 +45,7 @@ pub const MacDrag = struct {
     memory: *ClipboardMemory,
     /// Over a window of the app.
     coming: ?Coming = null,
-    /// What the app said last, and of which window. It says it again only when it changes.
-    said: struct { window: WindowIndex, kind: ?stdx.DropKind } = .{ .window = .main, .kind = null },
+    said: Said = .{},
     /// Who tells the system that others get a copy. Made with the first drag.
     source: Id = null,
     /// A test looks at what the system would get instead.
@@ -88,8 +88,7 @@ pub const MacDrag = struct {
                 .files = has(pasteboard, NSPasteboardTypeFileURL),
                 .text = has(pasteboard, NSPasteboardTypeString),
             },
-            // When it left and came back in one turn, the app hears nothing of it.
-            .accepted = if (drag.said.window == window) drag.said.kind else null,
+            .accepted = drag.said.of(window),
             .may_copy = operations & operation_copy != 0,
         };
         drag.tell_over();

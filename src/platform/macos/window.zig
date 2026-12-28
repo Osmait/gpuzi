@@ -161,6 +161,7 @@ pub const MacWindow = struct {
         assert(which != .main);
         const pool: objc.Pool = .start();
         defer pool.end();
+        if (window.drag) |*drag| drag.said.forget(which);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
     }

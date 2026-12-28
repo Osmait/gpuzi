@@ -2152,6 +2152,17 @@
             .elsewhere = "What brings an element, the focus or the caret into sight goes through the same function, on both axes. A place that an app asks for by its number waits for the next frame, and is left as it was",
             .general = .{ .check = "fault.a_row_that_is_seen_moves_its_list" },
         },
+        .{
+            .issue = 473,
+            .what = "The desktop was told of something dragged that the app takes it where nobody did, after a window closed under it, and that it does not where it did, when it went to the same place of another window in one turn",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.windows: what goes to the same place of another window is taken there too",
+                "test.platform.x11: what a window took before it closed is not taken by the next one",
+            },
+            .elsewhere = "The three systems that keep what was said last, which do it in one type now. In Wayland and on a Mac it was read and not seen. What is held, pushed and pinched is of its window already",
+            .general = .{ .none = "what is said to the desktop has no place in a simulation, whose apps have one window for what is dragged. It is of the modules, with a server that is pretended" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

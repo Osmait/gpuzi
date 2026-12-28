@@ -7,6 +7,7 @@ const system = @import("system.zig");
 const Point = @import("input.zig").Point;
 const bounded = @import("input.zig").bounded;
 const path_of = @import("desktop.zig").path_of;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// The name of a list of links to files.
@@ -37,6 +38,22 @@ pub const DropNews = union(enum) {
             .dropped => |*dropped| dropped.at = bounded(dropped.at) orelse return null,
         }
         return result;
+    }
+};
+
+/// What the app said last of what is dragged over it, and of which window. It says it again only
+/// when it changes, so it counts too for what left and came back in one turn.
+pub const Said = struct {
+    window: WindowIndex = .main,
+    kind: ?stdx.DropKind = null,
+
+    pub fn of(said: Said, window: WindowIndex) ?stdx.DropKind {
+        return if (said.window == window) said.kind else null;
+    }
+
+    /// It closed, and the next one with its number is another one.
+    pub fn forget(said: *Said, window: WindowIndex) void {
+        if (said.window == window) said.* = .{};
     }
 };
 
