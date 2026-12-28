@@ -85,6 +85,9 @@ pub const Text = struct {
         /// that whoever writes it sees it. Without this it sticks out, as in a text that is only
         /// read.
         breaks_words: bool = false,
+        /// Also without any letter it is as tall as a line, as what a person writes in, so that
+        /// nothing moves with the first letter.
+        keeps_line: bool = false,
         /// Only the first lines are seen, and there is only room for them. Zero for all of them, as
         /// it is always in a text with a caret.
         lines_max: u32 = 0,
@@ -553,6 +556,7 @@ pub const Texts = struct {
         const broke_words = entry.marks.breaks_words;
         const was_cut = entry.is_cut();
         const lines_before = entry.lines_max();
+        const kept_line = entry.marks.keeps_line;
         const style = written.style;
         entry.style = style;
         entry.marks = marks_of(written);
@@ -564,6 +568,7 @@ pub const Texts = struct {
             return true;
         }
         if (was_cut != entry.is_cut() or lines_before != entry.lines_max()) return true;
+        if (kept_line != entry.marks.keeps_line) return true;
         if (before.size != style.size or before.line_height != style.line_height) return true;
         return before.wraps != style.wraps;
     }
@@ -581,6 +586,9 @@ pub const Texts = struct {
 
     pub fn height(texts: *const Texts, slot: u32, width: f32) f32 {
         const entry = &texts.entries[slot];
+        if (entry.fingerprint.size == 0) {
+            return if (entry.marks.keeps_line) entry.line_height() else 0;
+        }
         // Almost every text of an app has all the room that it wants.
         if (!entry.has_scales and entry.widths.have_room(entry.limit(width))) {
             const lines = @min(entry.widths.lines, entry.lines_max());

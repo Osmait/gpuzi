@@ -100,6 +100,7 @@ pub fn random(prng: *stdx.Prng) core.Text {
     if (red % 16 == 8) random_text.marks = &.{ .breaks_words = true, .lines_max = 1 };
     if (red % 16 == 3) random_text.marks = &.{ .cuts_middle = true };
     if (red % 16 == 5) random_text.marks = &.{ .cuts_middle = true, .lines_max = 1 };
+    if (red % 16 == 9) random_text.marks = &.{ .keeps_line = true };
     if (red % 16 == 1) random_text.marks = &.{ .cuts_start = true };
     if (red % 16 == 2) random_text.marks = &.{ .cuts_start = true, .lines_max = 1 };
     return random_text;
@@ -265,7 +266,9 @@ fn widest_of(text: core.Text, lines: Lines) f32 {
 
 pub fn height(text: core.Text, width: f32) f32 {
     const lines = lines_of(text, width);
-    return scales_of(text, lines.slice()) * (text.style.line_height * text.style.size);
+    const keeps_line = if (text.marks) |marks| marks.keeps_line else false;
+    const scales = if (text.bytes.len == 0 and keeps_line) 1 else scales_of(text, lines.slice());
+    return scales * (text.style.line_height * text.style.size);
 }
 
 /// From the top of the text to where the letters of its first line stand.

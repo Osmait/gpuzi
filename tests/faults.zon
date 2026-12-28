@@ -3349,4 +3349,13 @@
         .system = "tight.gallery",
         .failure = "error: ShowsSomethingElseWithoutRefusing",
     },
+    .{
+        .name = "empty_text_loses_its_line",
+        .layer = "core",
+        .file = "texts.zig",
+        .find = "return if (entry.marks.keeps_line) entry.line_height() else 0;",
+        .replace = "return 0;",
+        .system = "frame",
+        .failure = "error: WrongAreaCount",
+    },
 }

@@ -574,7 +574,8 @@ pub const Select = struct {
         style.has_ellipsis = true;
         try builder.leaf(.{
             .style = .{ .grow = 1 },
-            .text = .{ .bytes = shown, .style = style },
+            // Without an option it is as tall as with one.
+            .text = .{ .bytes = shown, .style = style, .marks = &.{ .keeps_line = true } },
         });
         // A small arrow that points down.
         const side = theme.text.size * 0.6;

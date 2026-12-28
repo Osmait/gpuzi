@@ -578,6 +578,7 @@ test {
     _ = @import("narrow_controls_test.zig");
     _ = @import("dialog_test.zig");
     _ = @import("drawings_test.zig");
+    _ = @import("empty_field_test.zig");
     _ = @import("kept_shapes.zig");
     _ = @import("drop_test.zig");
     _ = @import("everywhere_test.zig");

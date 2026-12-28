@@ -535,7 +535,7 @@ fn Writable(comptime has_lines: bool) type {
             const editor = &field.data.editor;
             const options = &field.data.options;
             // Whoever writes a long word has to see it, and the caret.
-            var result: core.Text.Marks = .{ .breaks_words = true };
+            var result: core.Text.Marks = .{ .breaks_words = true, .keeps_line = true };
             if (is_focused) result.caret = .{
                 // Before the placeholder, which is not there for whoever writes.
                 .offset = if (editor.size == 0) 0 else editor.cursor,

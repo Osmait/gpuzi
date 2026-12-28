@@ -1930,6 +1930,18 @@
             .elsewhere = "The circle of a group of choices, the sliders and bars, which have the width that the app says, and the marks of menus and of the bar of a window",
             .general = .{ .none = "the test that tries any label and width is of the module, as only there each letter is 5 wide" },
         },
+        .{
+            .issue = 459,
+            .what = "An empty `TextField` without a placeholder was only as tall as its padding, and jumped with the first letter",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.fields: an empty field is as tall as one with a letter",
+                "test.runtime.fields: a select with nothing chosen is as tall as one that shows an option",
+                "test.runtime.fields: nothing below moves with the first letter, whatever the box is like",
+            },
+            .elsewhere = "A `TextArea`, a `Select` with nothing chosen, which jumped too, and the row after the last line break of an area, which had its room",
+            .general = .{ .check = "fault.empty_text_loses_its_line" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

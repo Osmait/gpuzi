@@ -2254,6 +2254,7 @@ gpuzi.Text.Marks: struct
   selection: ?Text.Selection
   underline: ?Text.Selection
   breaks_words: bool
+  keeps_line: bool
   lines_max: u32
   cuts_start: bool
   cuts_middle: bool
