@@ -321,6 +321,43 @@ test "faults: every call of an image without a window may fail" {
     try fail_each_call(&draw_offscreen, 30);
 }
 
+fn paint_image(allocator: std.mem.Allocator, ui: *gpuzi.Ui, width: u32) !void {
+    var app: gpuzi.ImageApp = undefined;
+    try app.init(allocator, .{
+        .size = .{ .width = width, .height = 4 },
+        .loader = &fake_driver.loader,
+    }, ui.view());
+    defer app.deinit(allocator);
+    _ = try app.draw(ui.view());
+}
+
+test "faults: a view is painted again after any call of its image failed" {
+    const allocator = std.testing.allocator;
+    var count: u32 = 1;
+    var call: u32 = 0;
+    var failed_count: u32 = 0;
+    while (call < count) : (call += 1) {
+        start_again();
+        var ui: gpuzi.Ui = try .init(allocator, .{
+            .entities = &.{.of(Blank, 1)},
+            .fonts = null,
+            .limits = .{ .primitives = 64 },
+        });
+        defer ui.deinit(allocator);
+        ui.show(try ui.create(Blank, .{}));
+        // The first turn counts them.
+        if (call > 0) calls.fails_at = call - 1;
+        failed_count += if (paint_image(allocator, &ui, 8)) |_| 0 else |_| 1;
+        if (call == 0) count = calls.count + 1;
+        try expect_clean();
+        start_again();
+        // Of another size, so the view has something new to show.
+        try paint_image(allocator, &ui, 4);
+        try expect_clean();
+    }
+    try std.testing.expect(failed_count > 30);
+}
+
 test "faults: the driver is not asked how long a frame took when nobody wants to know" {
     defer times_offscreen = true;
     for ([_]bool{ true, false }) |is_wanted| {

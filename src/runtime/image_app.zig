@@ -117,7 +117,8 @@ pub const ImageApp = struct {
 
     /// Paints until the view rests, as a window would after a while. One that never rests is
     /// painted as it is after two seconds of its own clock. While an app runs with the same `Ui`
-    /// it is `error.InWindow`.
+    /// it is `error.InWindow`. After another error only `deinit` is left to do here, and the `Ui`
+    /// may be painted by a new one of these.
     pub fn draw(app: *ImageApp, view: View) !Image {
         if (view.is_in_window) |is_in_window| if (is_in_window(view.context)) return error.InWindow;
         // It may have been in a window, or painted by another one of these.
@@ -126,6 +127,11 @@ pub const ImageApp = struct {
         };
         for (0..frames_max) |index| {
             const slot = app.target.start();
+            // The view waits to hear what became of its frame. It may be painted again, by another
+            // one of these or in a window.
+            errdefer if (view.outcome) |tell| {
+                _ = tell(view.context, .main, .lost);
+            };
             app.content.clear();
             if (view.timers) |timers| _ = timers.pass(view.context, app.now_ns);
             const wish = try view.draw(view.context, .{
@@ -172,6 +178,28 @@ test "image app: an image as a PNG has the same colors, but for what is nearly c
     try std.testing.expectEqual([2]u8{ 200, 126 }, .{ back[18 * 4 + 2], back[18 * 4 + 3] });
     scene.png.premultiply(&back);
     try std.testing.expectEqualSlices(u8, &pixels, &back);
+}
+
+test "image app: a PNG says which numbers its colors have" {
+    const allocator = std.testing.allocator;
+    const red = [4]u8{ 234, 51, 35, 255 };
+    for ([_]stdx.Colors{ .srgb, .display_p3 }) |colors| {
+        const image: ImageApp.Image = .{
+            .width = 1,
+            .height = 1,
+            .pixels = &red,
+            .colors = colors,
+        };
+        const file = try image.to_png(allocator);
+        defer allocator.free(file);
+        const room_size = scene.png.room_size(try scene.png.read_header(file), file.len);
+        const room = try allocator.alloc(u8, room_size);
+        defer allocator.free(room);
+        var back: [4]u8 = undefined;
+        // On a screen that shows as many colors, only those of Display P3 are the same numbers.
+        _ = try scene.png.decode_for(file, room, &back, .display_p3);
+        try std.testing.expectEqual(colors == .display_p3, std.mem.eql(u8, &red, &back));
+    }
 }
 
 test "image app: what cannot be made smaller has room for its file too" {

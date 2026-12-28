@@ -303,7 +303,8 @@ runs.
 - A window that is not seen has no frames. It is painted when it is seen again.
 - There is one picture of each window at a time. Who asks again before the frame is heard instead.
 - What is behind a window that lets the desktop through is not in the picture: there it is clear.
-- With `is_display_p3` the numbers of its colors are those of Display P3. A PNG of `to_png` does not say so.
+- With `is_display_p3` the numbers of its colors are those of Display P3. A PNG of `to_png`
+  says so when `.colors` of the image does, as above.
 - It stops the app until the GPU has finished, so it is for what a person asks for, and not for each frame.
 - In a test without a window, `testing.HeadlessApp` gives a picture of the right size where all is clear.
 

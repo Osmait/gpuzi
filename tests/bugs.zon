@@ -2171,6 +2171,14 @@
             .elsewhere = "What `may_widen` and `may_heighten` read, which is all that an unpacked style does not say: `cuts` and who wrote `min_width`. `mark_style` compares their answers now. `has_inside` is compared in `update_range`",
             .general = .{ .check = "fault.box_that_counts_what_is_inside_looks_the_same" },
         },
+        .{
+            .issue = 487,
+            .what = "After the GPU failed while `ImageApp` painted, the next image of the same `Ui` that had something new ended the app with an assertion",
+            .class = .missing,
+            .checks = .{"test.faults.faults: a view is painted again after any call of its image failed"},
+            .elsewhere = "The loop of a window, which says `lost` where a frame does not get there, and `HeadlessApp`, which runs that same loop",
+            .general = .{ .none = "the check fails each call of the driver in turn, and no simulation has a driver. It is a test of the module `faults`" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
