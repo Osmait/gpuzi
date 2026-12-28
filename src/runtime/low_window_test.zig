@@ -59,15 +59,14 @@ test "alerts: what is said in a popup out of a low window is heard, and is found
     try person.waits(50);
     try expect_equal(1, person.app.popups_opened);
     var alerts: Alerts = .{};
-    var rooms: [2][Alerts.text_max]u8 = undefined;
-    var found: [2]Alerts.Alert = undefined;
+    var found: [Alerts.things_max]Alerts.Alert = undefined;
     const before = ui.reading(.main).?;
-    _ = alerts.news(&before, .main, &rooms, &found);
+    _ = alerts.news(&before, .main, &found);
     _ = ui.inner.store.dispatch(search.on(.find));
     try person.waits(50);
     const after = ui.reading(.main).?;
     const status = after.thing_named("Three found").?;
-    const news = alerts.news(&after, .main, &rooms, &found);
+    const news = alerts.news(&after, .main, &found);
     try expect_equal(1, news.len);
     try std.testing.expect(after.access(status).states.is_seen);
     try expect_equal(status, after.thing_at(20, 48).?);

@@ -98,13 +98,13 @@ pub const News = struct {
     ) void {
         const polite = 1;
         const assertive = 2;
-        var rooms: [2][Alerts.text_max]u8 = undefined;
-        var found: [2]Alerts.Alert = undefined;
-        for (news.alerts.news(reading, window, &rooms, &found)) |*alert| {
+        var room: [Alerts.text_max]u8 = undefined;
+        var found: [Alerts.things_max]Alerts.Alert = undefined;
+        for (news.alerts.news(reading, window, &found)) |*alert| {
             const object: names.Object = .{ .thing = .{ .window = window, .thing = alert.thing } };
             send(answers, object, .Object, "Announcement", .{
                 .first = if (alert.is_urgent) assertive else polite,
-                .about = .{ .text = alert.text },
+                .about = .{ .text = alert.text(reading, &room) },
             });
         }
     }

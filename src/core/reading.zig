@@ -592,15 +592,42 @@ pub const Reading = struct {
 
     /// The last one that says to be this, among what is seen.
     pub fn last_of(reading: *const Reading, role: Role) ?Thing {
-        var found: ?u32 = null;
-        var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
-        while (walk.next()) |node| {
-            const told_of = reading.told(node) orelse continue;
-            if (reading.is_behind(node)) continue;
-            if (told_of.role == role and reading.is_seen(node)) found = node;
-        }
-        return if (found) |node| reading.thing(node) else null;
+        var found: ?Thing = null;
+        var all = reading.with_roles(&.{role});
+        while (all.next()) |one| if (one.is_seen) {
+            found = one.thing;
+        };
+        return found;
     }
+
+    /// All that has one of these roles, in the order of the tree, also what nobody sees now.
+    pub fn with_roles(reading: *const Reading, roles: []const Role) WithRoles {
+        const walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
+        return .{ .reading = reading, .roles = roles, .walk = walk };
+    }
+
+    pub const WithRoles = struct {
+        reading: *const Reading,
+        roles: []const Role,
+        walk: Walk,
+
+        /// `is_seen` is false for what is cut, scrolled away, leaving or behind what is modal.
+        pub const One = struct { thing: Thing, role: Role, is_seen: bool };
+
+        pub fn next(all: *WithRoles) ?One {
+            const reading = all.reading;
+            while (all.walk.next()) |node| {
+                const role = (reading.told(node) orelse continue).role;
+                if (std.mem.findScalar(Role, all.roles, role) == null) continue;
+                return .{
+                    .thing = reading.thing(node),
+                    .role = role,
+                    .is_seen = !reading.is_behind(node) and reading.is_seen(node),
+                };
+            }
+            return null;
+        }
+    };
 
     /// Whether what is written in it is a secret.
     pub fn is_private(reading: *const Reading, named: Thing) bool {

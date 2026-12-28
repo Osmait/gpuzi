@@ -235,9 +235,9 @@ pub const VoiceOver = struct {
     fn tell_alerts(over: *VoiceOver, window: WindowIndex, seen: *const Seen) void {
         // Without its view nobody can be told yet, so what is new there stays new.
         if (over.views[window.index()] == null and over.alerts.knows(window)) return;
-        var rooms: [2][Alerts.text_max]u8 = undefined;
-        var found: [2]Alerts.Alert = undefined;
-        for (over.alerts.news(&seen.reading, window, &rooms, &found)) |*alert| {
+        var room: [Alerts.text_max]u8 = undefined;
+        var found: [Alerts.things_max]Alerts.Alert = undefined;
+        for (over.alerts.news(&seen.reading, window, &found)) |*alert| {
             over.told.alerts += 1;
             const medium: isize = 50;
             const high: isize = 90;
@@ -246,7 +246,7 @@ pub const VoiceOver = struct {
             const number = send(Id, objc.class("NSNumber"), "numberWithInteger:", .{
                 if (alert.is_urgent) high else medium,
             });
-            const said = text_of(alert.text);
+            const said = text_of(alert.text(&seen.reading, &room));
             send(void, about, "setObject:forKey:", .{ said, name_of("AXAnnouncementKey") });
             send(void, about, "setObject:forKey:", .{ number, name_of("AXPriorityKey") });
             // It is said by the window, because what says it may be gone at once.

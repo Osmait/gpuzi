@@ -1555,6 +1555,7 @@ gpuzi.Reading: struct, used through its functions
   fn is_seen_at(*const Reading, u32, f32, f32) bool
   fn is_floating(*const Reading, u32) bool
   fn last_of(*const Reading, Role) ?testing.Thing
+  fn with_roles(*const Reading, []const Role) Reading.WithRoles
   fn is_private(*const Reading, testing.Thing) bool
   fn hint(*const Reading, testing.Thing) []const u8
   fn pointed(*const Reading, testing.Thing) ?HandlerOf(Pointed)
@@ -2665,6 +2666,12 @@ gpuzi.Reading.Known: struct
   is_whole: bool
   clear_count: u64
 
+gpuzi.Reading.WithRoles: struct
+  reading: *const Reading
+  roles: []const Role
+  walk: UNNAMED tree.Walk
+  fn next(*Reading.WithRoles) ?Reading.WithRoles.One
+
 gpuzi.FrameRefusal.cause: union
   full: FrameFull
   wrong_number: void
@@ -2843,6 +2850,11 @@ gpuzi.TextSelection.Hold.by: enum
 gpuzi.TitleBar.Data.buttons: enum
   .all
   .of_desktop
+
+gpuzi.Reading.WithRoles.One: struct
+  thing: testing.Thing
+  role: Role
+  is_seen: bool
 
 gpuzi.linux.Layer.Edge: enum
   .top

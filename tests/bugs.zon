@@ -2116,6 +2116,18 @@
             .elsewhere = "The threads that watch a file, whose channel is closed before they are waited for as `FileWatch.deinit` asks, and the examples and the documents: only `work.zig` has a thread of its own",
             .general = .{ .none = "the order is in the code of each app, and what waits for ever is a test that does not end, which only the one of the example can show" },
         },
+        .{
+            .issue = 478,
+            .what = "A screen reader did not say what was wrong with the first field of a form while the second one had a place for its error, and said again one that did not change",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.alerts: each field of a form says what is wrong with it, once, whatever the others do",
+                "test.runtime.alerts: the same words are said for each field that is wrong",
+                "test.runtime.alerts: what changes out of sight is said when it is seen, and what did not change is not",
+            },
+            .elsewhere = "The two that say them, for Linux and for a Mac, take them from the same place. On a Mac it was read and not heard, and there two urgent ones at once may cut each other. The focus, the value and the window are one in each window",
+            .general = .{ .none = "what has to be said is in the order in which an app changes its form, which the random forms of the first test have. It is of the module, because no simulation has somebody who listens" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

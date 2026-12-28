@@ -641,4 +641,5 @@ Of what is in a table or a tree, say which place it has, because only what is se
 | `id` | A name that never changes, for programs that test an app from outside |
 
 An `.alert` is said at once when its text changes, and a `.status` when the reader has nothing else to say. So a
-status is for "Saved", and not for a clock.
+status is for "Saved", and not for a clock. Each field of a form may have its own alert, up to 32 in a window, and
+one that did not change is not said again when another one comes or goes.
