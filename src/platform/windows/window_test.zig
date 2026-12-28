@@ -2,9 +2,12 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const DesktopNews = @import("../desktop.zig").DesktopNews;
 const Event = @import("../event.zig").Event;
 const EventQueue = @import("../event.zig").EventQueue;
+const Sources = @import("../sources.zig").Sources;
 const WinWindow = @import("window.zig").WinWindow;
+const saves_energy = @import("window.zig").saves_energy;
 const win32 = @import("win32.zig");
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -675,4 +678,64 @@ test "windows window: a size asked for while it is as large as the screen is for
         window.control(.main, .{ .maximize = false });
         try expect_equal([2]i32{ 600, 500 }, size_of(&fixture));
     };
+}
+
+/// All that the desktop says until there is nothing left, in order. An app takes one in each turn.
+fn hear_desktop(fixture: *Fixture, sources: *Sources, room: []DesktopNews) ![]const DesktopNews {
+    var count: usize = 0;
+    for (0..8) |_| {
+        try fixture.window.wait(.{ .timeout_ms = 0, .sources = sources });
+        while (fixture.queue.pop()) |entry| {
+            if (entry.event != .desktop) continue;
+            if (!sources.desktop.?.hears(entry.event.desktop)) continue;
+            // What the person of this computer prefers is something else.
+            switch (entry.event.desktop) {
+                .sleeps, .saves_power => {},
+                else => continue,
+            }
+            room[count] = entry.event.desktop;
+            count += 1;
+        }
+    }
+    return room[0..count];
+}
+
+test "windows window: an app hears that the computer sleeps, wakes and saves energy" {
+    for ([_]bool{ true, false }) |hears_power| {
+        var fixture: Fixture = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const allocator = std.testing.allocator;
+        var sources: Sources = try .init(allocator, .{
+            .desktop = .{ .name = "test", .hears_power = hears_power },
+        });
+        defer sources.deinit(allocator);
+        fixture.queue.want(sources.wanted());
+        var room: [8]DesktopNews = undefined;
+        try expect_equal(0, (try hear_desktop(&fixture, &sources, &room)).len);
+        const sleeps = 0x04;
+        const woke = 0x12;
+        const woke_by_person = 0x07;
+        const changed = 0x8013;
+        for ([_]usize{ sleeps, woke, woke_by_person }) |what| {
+            try expect_equal(1, fixture.say(message.power, what, 0));
+        }
+        const other: win32.PowerSaid = .{ .what = std.mem.zeroes(win32.Guid), .value = 1 };
+        _ = fixture.say(message.power, changed, @bitCast(@intFromPtr(&other)));
+        const slept = try hear_desktop(&fixture, &sources, &room);
+        if (!hears_power) {
+            try expect_equal(0, slept.len);
+            continue;
+        }
+        try std.testing.expectEqualDeep(&[_]DesktopNews{
+            .{ .sleeps = true }, .{ .sleeps = false },
+        }, slept);
+        for ([_]u32{ 1, 1, 0 }, [_]usize{ 1, 0, 1 }) |value, count| {
+            const said: win32.PowerSaid = .{ .what = saves_energy, .value = value };
+            _ = fixture.say(message.power, changed, @bitCast(@intFromPtr(&said)));
+            const heard = try hear_desktop(&fixture, &sources, &room);
+            try expect_equal(count, heard.len);
+            if (count > 0) try expect_equal(value != 0, heard[0].saves_power);
+        }
+    }
 }

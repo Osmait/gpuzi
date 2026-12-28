@@ -2231,6 +2231,18 @@
             .elsewhere = "The first window owns it on Windows, and X11 and Wayland tell the desktop. On a Mac it was read and not seen: the code and its test compile, and no Mac ran them. Two dialogs at once, and one over a window in full screen, are left to be seen there",
             .general = .{ .none = "the order of the windows is of the system, and no desktop of the tests has it" },
         },
+        .{
+            .issue = 486,
+            .what = "Windows: an app never heard that the person wants less motion or larger texts, that the computer sleeps and wakes up, nor that it saves energy, and no document said so",
+            .class = .platform,
+            .checks = .{
+                "windows_test.windows window: an app hears that the computer sleeps, wakes and saves energy",
+                "windows_test.windows desktop: that the person wants less motion is said once, each time that it changes",
+                "windows_test.windows desktop: the size of the texts goes from the percents of the system to a factor",
+            },
+            .elsewhere = "The list of what is missing on Windows, which did not have fingers and pinching either, and has them now. A Mac says all of it except the size of the texts, which it does not have. Wine gave the messages, which the test sent itself. That a real Windows sends them, and how its settings change, was read in its documents and not seen",
+            .general = .{ .none = "what each system says is of that system, and nothing asks Windows for it but its own code" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

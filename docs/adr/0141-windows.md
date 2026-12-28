@@ -17,6 +17,8 @@ macOS and X11 are: 1.0 does not promise it (ADR 0081).
    layers above do not know which system they are on.
 4. **Threads wake the loop through a pair of sockets of this computer**, where Unix has `socketpair`.
 5. **The first frame of a window is drawn twice.** Wine paints the window white after it and tells nobody.
+6. **What the person asked of the system is said as on the others** (#486): less motion, larger texts, and, for an app
+   with `hears_power`, that the computer sleeps, wakes up and saves energy.
 
 What is missing, and an app is told so in the same way as on a desktop without it:
 
@@ -26,6 +28,9 @@ What is missing, and an app is told so in the same way as on a desktop without i
   being one process, the screen of others and the screen reader.
 - Menus stay inside their window. Nothing is dragged to or from another program, nothing is seen through a
   window, and the input method is the basic one.
+- A finger is a mouse with one button, as Windows makes of it, and no pinch is told.
+- An app that was open when the person moved the size of the texts for the first time ever hears it the next time that
+  it starts: until then there is no place in the registry to listen to.
 
 ## Why
 

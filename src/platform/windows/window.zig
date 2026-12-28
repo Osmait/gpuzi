@@ -16,6 +16,7 @@ const PollList = @import("../poll_list.zig").PollList;
 const PopupBox = @import("../popups.zig").Box;
 const PopupShown = @import("../popups.zig").Shown;
 const PopupState = @import("../popups.zig").State(*anyopaque);
+const PowerNews = @import("../power.zig").PowerNews;
 const Size = stdx.Size;
 const Surface = @import("surface.zig").Surface;
 const Surroundings = @import("../surroundings.zig").Surroundings;
@@ -34,6 +35,13 @@ const assert = stdx.assert;
 const messages_per_wait_max = 256;
 /// Of a screen that does not say how often it is drawn.
 const rate_unknown = 60;
+/// `GUID_POWER_SAVING_STATUS`: whether the computer saves energy.
+pub const saves_energy: win32.Guid = .{
+    .first = 0xe00958c0,
+    .second = 0xc213,
+    .third = 0x4ace,
+    .rest = .{ 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5 },
+};
 /// How the system names each screen of the computer.
 const per_monitor_aware = -4;
 
@@ -73,6 +81,9 @@ pub const WinWindow = struct {
     layout_has_latin: bool = true,
     /// Whoever wrote last, for the input method.
     writing: ?Writing = null,
+    /// Of the sleep and the energy, for the desktop. Null while no app wants to hear it.
+    power: ?PowerNews = null,
+    power_notice: win32.Handle = null,
     /// Of a turn inside of a callback, which cannot return an error. A turn draws and hears, so
     /// what may go wrong in it is of `gpu` and `runtime`, which are not known here. `wait` only
     /// passes it on.
@@ -139,6 +150,7 @@ pub const WinWindow = struct {
     }
 
     pub fn deinit(window: *WinWindow) void {
+        if (window.power_notice) |notice| _ = win32.UnregisterPowerSettingNotification(notice);
         // The dialogs of the first one would go away with it.
         var index: usize = windows_max;
         while (index > 0) {
@@ -241,6 +253,7 @@ pub const WinWindow = struct {
         for (window.surfaces) |slot| if (slot) |surface| {
             if (surface.frames.due_ns) |due_ns| list.wake_by(due_ns);
         };
+        window.tell_power(patience);
         const asked = patience.prepare_wait(&list, window.queue);
         window.is_waiting = true;
         window.sleep(&list, if (window.queue.count > 0) 0 else asked);
@@ -255,6 +268,39 @@ pub const WinWindow = struct {
         // Only to ask who is ready.
         list.wait(0);
         try patience.after_wait(&list, window.queue);
+    }
+
+    /// The system says it to the windows, and the app hears it of the desktop.
+    fn tell_power(window: *WinWindow, patience: Patience) void {
+        const sources = patience.sources orelse return;
+        if (!sources.hears_power()) return;
+        const desktop = if (sources.desktop) |*some| some else return;
+        if (window.power == null) {
+            var now: win32.PowerStatus = .{};
+            _ = win32.GetSystemPowerStatus(&now);
+            window.power = .{ .is_saving = now.saves != 0 };
+            const handle = window.surfaces[0].?.handle;
+            const notice = win32.RegisterPowerSettingNotification(handle, &saves_energy, 0);
+            window.power_notice = notice;
+        }
+        desktop.hear_power(&window.power.?);
+    }
+
+    pub fn hear_power(window: *WinWindow, what: usize, long: isize) void {
+        const news = if (window.power) |*some| some else return;
+        const falls_asleep = 0x04;
+        // Each time that it wakes up. There is another one when it was the person who did it.
+        const woke = 0x12;
+        const setting_changed = 0x8013;
+        switch (what) {
+            falls_asleep => news.sleep(true),
+            woke => news.sleep(false),
+            setting_changed => {
+                const said: *const win32.PowerSaid = @ptrFromInt(@as(usize, @bitCast(long)));
+                if (std.meta.eql(said.what, saves_energy)) news.is_saving = said.value != 0;
+            },
+            else => {},
+        }
     }
 
     /// Until a message of the system, a channel or the moment that is closest.

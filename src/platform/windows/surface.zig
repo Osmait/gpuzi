@@ -628,6 +628,11 @@ pub const Surface = struct {
                 _ = win32.KillTimer(surface.handle, timer_of_turns);
             },
             message.timer => surface.owner.turn_now(),
+            message.power => {
+                // Each window hears it, and the first one is always there.
+                if (surface.index == .main) surface.owner.hear_power(wide, long_);
+                return 1;
+            },
             message.display_change => {
                 surface.owner.learn_screens();
                 return null;

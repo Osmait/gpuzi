@@ -103,6 +103,21 @@ pub const Monitor = extern struct {
     }
 };
 
+pub const PowerStatus = extern struct {
+    line: u8 = 0,
+    battery: u8 = 0,
+    battery_percent: u8 = 0,
+    /// Not zero while the computer saves energy.
+    saves: u8 = 0,
+    battery_seconds: u32 = 0,
+    battery_seconds_full: u32 = 0,
+};
+
+/// Something of the energy that changed, in the message that says so.
+pub const PowerSaid = extern struct { what: Guid, size: u32 = 4, value: u32 };
+
+pub const Guid = extern struct { first: u32, second: u16, third: u16, rest: [8]u8 };
+
 pub const Placement = extern struct {
     size: u32 = @sizeOf(Placement),
     flags: u32 = 0,
@@ -152,6 +167,7 @@ pub const message = struct {
     pub const capture_changed = 0x0215;
     pub const enter_menu = 0x0211;
     pub const exit_menu = 0x0212;
+    pub const power = 0x0218;
     pub const enter_size_move = 0x0231;
     pub const exit_size_move = 0x0232;
     pub const mouse_leave = 0x02a3;
@@ -215,6 +231,14 @@ pub extern "user32" fn SetWindowPos(
     height: i32,
     flags: u32,
 ) callconv(.winapi) i32;
+pub extern "user32" fn SystemParametersInfoW(u32, u32, *anyopaque, u32) callconv(.winapi) i32;
+pub extern "user32" fn RegisterPowerSettingNotification(
+    Window,
+    *const Guid,
+    flags: u32,
+) callconv(.winapi) Handle;
+pub extern "user32" fn UnregisterPowerSettingNotification(Handle) callconv(.winapi) i32;
+pub extern "kernel32" fn GetSystemPowerStatus(*PowerStatus) callconv(.winapi) i32;
 pub extern "user32" fn GetWindowPlacement(Window, *Placement) callconv(.winapi) i32;
 pub extern "user32" fn SetWindowPlacement(Window, *const Placement) callconv(.winapi) i32;
 pub extern "user32" fn GetWindowLongPtrW(Window, i32) callconv(.winapi) isize;
@@ -453,6 +477,8 @@ test "win32: what is handed to Windows has the size that it expects" {
     try std.testing.expectEqual(48, @sizeOf(Message));
     try std.testing.expectEqual(104, @sizeOf(Monitor));
     try std.testing.expectEqual(44, @sizeOf(Placement));
+    try std.testing.expectEqual(12, @sizeOf(PowerStatus));
+    try std.testing.expectEqual(24, @sizeOf(PowerSaid));
     try std.testing.expectEqual(24, @sizeOf(TrackLeave));
     try std.testing.expectEqual(220, @sizeOf(Mode));
     try std.testing.expectEqual(32, @sizeOf(Flash));

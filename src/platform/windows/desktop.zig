@@ -1,7 +1,7 @@
-//! What the desktop does for an app on Windows: it opens links and files, says whether the person
-//! prefers light or dark, and keeps the books of the rest. As on a Mac, the books are the ones of
-//! `../desktop.zig` with no bus behind, so whatever is not here is answered as not there
-//! (ADR 0141).
+//! What the desktop does for an app on Windows: it opens links and files, says what the person
+//! prefers and when the computer sleeps, and keeps the books of the rest. As on a Mac, the books
+//! are the ones of `../desktop.zig` with no bus behind, so whatever is not here is answered as not
+//! there (ADR 0141).
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -10,8 +10,10 @@ const Books = @import("../desktop.zig").Desktop;
 const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
 const PollList = @import("../poll_list.zig").PollList;
-const SchemeWatch = @import("scheme_watch.zig").SchemeWatch;
+const PowerNews = @import("../power.zig").PowerNews;
+const RegistryWatch = registry.RegistryWatch;
 const WindowIndex = stdx.WindowIndex;
+const registry = @import("registry_watch.zig");
 const literal = std.unicode.utf8ToUtf16LeStringLiteral;
 
 extern "shell32" fn ShellExecuteW(
@@ -30,7 +32,10 @@ pub const WinDesktop = struct {
     /// False with a script, and with a bus that a test brings. Then the books do everything.
     is_own: bool,
     is_scripted: bool,
-    scheme: SchemeWatch = .{},
+    scheme: RegistryWatch = .{},
+    text_size: RegistryWatch = .{},
+    /// Another one is for a test, which leaves this computer as the person has it.
+    wants_motion: *const fn () bool = &system_moves,
 
     pub const Options = Books.Options;
 
@@ -45,12 +50,14 @@ pub const WinDesktop = struct {
             .books = try .init(allocator, asked),
             .is_own = is_own,
             .is_scripted = options.is_scripted,
-            .scheme = if (is_own) .start(SchemeWatch.of_person) else .{},
+            .scheme = if (is_own) .start(registry.scheme) else .{},
+            .text_size = if (is_own) .start(registry.text_size) else .{},
         };
     }
 
     pub fn deinit(desktop: *WinDesktop, allocator: std.mem.Allocator) void {
         desktop.scheme.deinit();
+        desktop.text_size.deinit();
         desktop.books.deinit(allocator);
         desktop.* = undefined;
     }
@@ -181,8 +188,27 @@ pub const WinDesktop = struct {
 
     /// A change of what the person prefers wakes every window up, so it is read again here.
     pub fn prepare_wait(desktop: *WinDesktop, list: *PollList) void {
-        if (desktop.scheme.news()) |scheme| desktop.books.scheme.hear(scheme);
+        if (desktop.is_own) desktop.read_person();
         desktop.books.prepare_wait(list);
+    }
+
+    fn read_person(desktop: *WinDesktop) void {
+        const books = &desktop.books;
+        if (desktop.scheme.news()) |is_light| {
+            books.scheme.hear(if (is_light != 0) .light else .dark);
+        }
+        if (desktop.text_size.news()) |percent| books.text_scale.hear(text_scale_of(percent));
+        books.reduces_motion.hear(!desktop.wants_motion());
+    }
+
+    /// What the first window heard of it, which has it no more afterwards.
+    pub fn hear_power(desktop: *WinDesktop, heard: *PowerNews) void {
+        if (!desktop.is_own) return;
+        const news = &desktop.books.power_news;
+        if (heard.fell_asleep) news.sleep(true);
+        if (heard.woke) news.sleep(false);
+        news.save(heard.is_saving);
+        heard.* = .{ .is_saving = heard.is_saving };
     }
 
     pub fn after_wait(desktop: *WinDesktop, list: *const PollList) void {
@@ -215,6 +241,19 @@ fn open(parent: []const u8, what: []const u8, arguments: ?[]const u8) void {
     const window: ?win32.Window = @ptrFromInt(number);
     const verb = literal("open");
     _ = ShellExecuteW(window, verb, win32.wide(what, &room), said, null, shown);
+}
+
+/// "Animation effects" in the settings of the system.
+fn system_moves() bool {
+    const asks_whether_it_moves = 0x1042;
+    var moves: i32 = 1;
+    _ = win32.SystemParametersInfoW(asks_whether_it_moves, 0, &moves, 0);
+    return moves != 0;
+}
+
+/// From the percents of the system, which gives no others.
+fn text_scale_of(percent: u32) f32 {
+    return @as(f32, @floatFromInt(std.math.clamp(percent, 100, 225))) / 100;
 }
 
 /// A word, two dots and something. With one letter it is a disk, and `file:` may be a program.
@@ -279,5 +318,46 @@ test "windows desktop: a path is whole, and one of a program is told from a docu
     }
     for ([_][]const u8{ "C:\\a.txt", "C:\\a", "C:\\exe" }) |path| {
         try std.testing.expect(!starts_program(path));
+    }
+}
+
+test "windows desktop: that the person wants less motion is said once, each time that it changes" {
+    const Person = struct {
+        var moves: bool = true;
+
+        fn wants_motion() bool {
+            return moves;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, 16);
+    defer queue.deinit(allocator);
+    queue.want(.{ .desktop = true });
+    var desktop: WinDesktop = try .init(allocator, .{ .name = "test" });
+    defer desktop.deinit(allocator);
+    desktop.wants_motion = &Person.wants_motion;
+    for ([_]bool{ true, false }) |reduces| {
+        Person.moves = !reduces;
+        var count: u32 = 0;
+        for (0..6) |_| {
+            var list: PollList = .{};
+            desktop.prepare_wait(&list);
+            desktop.after_wait(&list);
+            desktop.deliver(1, &queue);
+            const entry = queue.pop() orelse continue;
+            if (!desktop.hears(entry.event.desktop)) continue;
+            if (entry.event.desktop != .reduces_motion) continue;
+            try std.testing.expectEqual(reduces, entry.event.desktop.reduces_motion);
+            count += 1;
+        }
+        try std.testing.expectEqual(1, count);
+    }
+    // What this computer says has an answer, whatever it is.
+    _ = system_moves();
+}
+
+test "windows desktop: the size of the texts goes from the percents of the system to a factor" {
+    for ([_]u32{ 0, 100, 150, 225, 900 }, [_]f32{ 1, 1, 1.5, 2.25, 2.25 }) |percent, scale| {
+        try std.testing.expectEqual(scale, text_scale_of(percent));
     }
 }

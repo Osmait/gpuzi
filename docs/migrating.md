@@ -29,6 +29,8 @@ What an app may notice:
 - In X11, on Windows and in full screen on a Mac, a `.size` that the app asks for while its window is as large as the
   screen is no longer lost: the window has it when it goes back.
 - On a Mac, a window with `is_dialog` moves with the first one, and is not one of its tabs.
+- On Windows, `reduces_motion`, `text_scale` and `saves_power` of the context say what the person chose, and
+  `ui.hear_sleep` is told. The last two need `.hears_power = true`, as on the other systems.
 - `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
 
 ## From 0.8.0 to 0.9.0
