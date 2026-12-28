@@ -64,6 +64,8 @@ pub const Reading = struct {
     modal: u32,
     /// Something in the window is leaving, and is not there for who reads either.
     has_leaving: bool,
+    /// What floats is shown in popups, so the window does not cut it. Whoever shows it says so.
+    has_popups: bool = false,
 
     pub const RowRanges = Texts.RowRanges;
 
@@ -277,6 +279,11 @@ pub const Reading = struct {
         const frame = reading.frame;
         const nodes = frame.tree.nodes;
         const rects = frame.engine.rects;
+        if (reading.has_popups and frame.floats_now(node)) {
+            // It is where the view that it floats is.
+            const root = frame.tree.views[nodes.items(.mounted)[node]].root;
+            return if (root == none) null else reading.part_of_popup(root, .everywhere);
+        }
         // From the corner of the one that it is at, outwards.
         var part: scene.Clip = .{
             .left = 0,
@@ -290,6 +297,9 @@ pub const Reading = struct {
             // Only the window cuts what floats.
             if (reading.kept(at)) |what| floats = floats or what.floats;
             const outer = nodes.items(.parent)[at];
+            if (reading.has_popups and outer != none and frame.floats_now(outer)) {
+                return reading.part_of_popup(at, part);
+            }
             const shift = if (outer == none) [2]f32{ 0, 0 } else frame.shift_of(outer);
             part = part.moved(rects[at].x - shift[0], rects[at].y - shift[1]);
             const is_cut = outer == none or (!floats and nodes.items(.look)[outer].clips);
@@ -312,6 +322,25 @@ pub const Reading = struct {
             .y = part.top,
             .width = part.right - part.left,
             .height = part.bottom - part.top,
+        };
+    }
+
+    /// What is seen in the window of a part of the outer element of a popup, which only the edge of
+    /// that popup cuts.
+    fn part_of_popup(reading: *const Reading, node: u32, part: scene.Clip) ?scene.Rect {
+        const box = reading.frame.bounds_of(node);
+        const seen = part.intersect(.{
+            .left = 0,
+            .top = 0,
+            .right = box.width,
+            .bottom = box.height,
+        });
+        if (seen.is_empty()) return null;
+        return .{
+            .x = box.x + seen.left,
+            .y = box.y + seen.top,
+            .width = seen.right - seen.left,
+            .height = seen.bottom - seen.top,
         };
     }
 

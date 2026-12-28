@@ -3358,4 +3358,13 @@
         .system = "frame",
         .failure = "error: WrongAreaCount",
     },
+    .{
+        .name = "popup_cut_by_its_window",
+        .layer = "runtime",
+        .file = "app_window.zig",
+        .find = "reading.has_popups = window.now.popup_count > 0;",
+        .replace = "reading.has_popups = false;",
+        .system = "whole_app.gallery",
+        .failure = "error: ClickedAndNotSeen",
+    },
 }

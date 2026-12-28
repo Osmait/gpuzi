@@ -47,6 +47,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In X11, a wheel that turns while the pointer enters a window does not scroll the other way.
 - An SVG whose colors are `var(--name, color)` or `hwb()` has those colors. One that gives a value to a name and asks for it is refused with `error.Unsupported`.
 - A letter that is much wider than its size, as `﷽`, is painted while any part of it is inside of its field.
+- A screen reader hears and finds what is in a popup that goes past the edge of its window.
 
 ## 0.9.0, 2026-12-27
 

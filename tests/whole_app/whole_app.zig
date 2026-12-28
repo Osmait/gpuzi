@@ -443,9 +443,34 @@ fn check_reading(ui: *gpuzi.Ui, app: *const gpuzi.testing.HeadlessApp) !void {
             const name = reading.name(thing, &room);
             if (!std.unicode.utf8ValidateSlice(name)) return error.NameIsNoText;
             focused += @intFromBool(reading.access(thing).states.has_focus);
+            if (is_clicked(ui, window, reading, thing) and !reading.is_seen(thing.node)) {
+                return error.ClickedAndNotSeen;
+            }
         }
         if (focused > 1) return error.FocusIsInTwoPlaces;
     }
+}
+
+/// Whether the user can click in the middle of it, also in a popup that is out of the window.
+fn is_clicked(
+    ui: *gpuzi.Ui,
+    window: gpuzi.WindowIndex,
+    reading: gpuzi.Reading,
+    thing: core.Thing,
+) bool {
+    const frame = ui.inner.frame_of(window);
+    const box = reading.bounds(thing);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const area = frame.area_at(x, y) orelse return false;
+    if (area.answers != thing.node) return false;
+    if (ui.inner.windows[window.index()].now.popup_count == 0) {
+        return x >= 0 and y >= 0 and x < frame.window.width and y < frame.window.height;
+    }
+    const index = reading.float_of(thing) orelse return false;
+    const popup = frame.floats_in_scene()[index].box;
+    return x >= popup.x and x < popup.x + popup.width and
+        y >= popup.y and y < popup.y + popup.height;
 }
 
 /// Of what each window that is open shows.

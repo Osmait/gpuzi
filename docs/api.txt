@@ -1886,6 +1886,7 @@ gpuzi.low.View: struct
   composed: ?*const fn (*anyopaque, low.Composed) low.Reaction
   writing: ?*const fn (*anyopaque, WindowIndex) ?low.Writing
   floats: ?*const fn (*anyopaque, WindowIndex, *[4]low.Float) u32
+  popups_shown: ?*const fn (*anyopaque, WindowIndex, u32) void
   native_views: ?*const fn (*anyopaque, WindowIndex) [4]?low.NativeViewShown
   pointer_shape: ?*const fn (*anyopaque, WindowIndex) PointerShape
   start: ?*const fn (*anyopaque, low.Clipboard) void

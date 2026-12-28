@@ -459,6 +459,7 @@ pub const Ui = struct {
             .writing = &writing,
             .pointer_shape = &pointer_shape,
             .floats = &floats,
+            .popups_shown = &popups_shown,
             .native_views = &native_views_in,
             .changed = &changed,
             .closed = &closed,
@@ -783,6 +784,11 @@ pub const Ui = struct {
         const now = &ui.window_at(window).now;
         @memcpy(written[0..now.float_count], now.floats[0..now.float_count]);
         return now.float_count;
+    }
+
+    fn popups_shown(context: *anyopaque, window: WindowIndex, count: u32) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.window_at(window).now.popup_count = count;
     }
 
     fn native_views_in(context: *anyopaque, window: WindowIndex) stdx.NativeViewsShown {

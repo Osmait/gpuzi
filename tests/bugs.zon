@@ -2054,6 +2054,17 @@
             .elsewhere = "The three dots of a text that is cut, letters of a part with another size, and how a painted letter is cut, which knows its picture",
             .general = .{ .none = "every letter of the simulations is half as wide as its size, and the model of the frame knows them by that, so the check of every place is a test of the scene" },
         },
+        .{
+            .issue = 469,
+            .what = "What was in a popup past the edge of its window was not seen for a screen reader, so a status there was never said and nothing was found under the pointer",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.alerts: what is said in a popup out of a low window is heard, and is found where it is",
+                "fault.popup_cut_by_its_window",
+            },
+            .elsewhere = "Where the pointer and the clicks look, which did not cut what floats, and a popup out of another one",
+            .general = .{ .check = "fault.popup_cut_by_its_window" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

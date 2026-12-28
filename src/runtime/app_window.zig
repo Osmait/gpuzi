@@ -72,6 +72,8 @@ pub const AppWindow = struct {
         /// Where the floats of its last scene are in what it drew, for the popups (ADR 0038).
         floats: [platform.popups_max]Float = undefined,
         float_count: u32 = 0,
+        /// How many of them the last frame showed in popups, which the window does not cut.
+        popup_count: u32 = 0,
     };
 
     /// The window says its size before its first frame.
@@ -115,6 +117,7 @@ pub const AppWindow = struct {
         window.frame.end_composition();
         window.now.is_shown = false;
         window.now.float_count = 0;
+        window.now.popup_count = 0;
     }
 
     /// The frame on its way of a surface that is gone: nobody will say what became of it. The next
@@ -169,6 +172,12 @@ pub const AppWindow = struct {
     }
 
     pub fn read(window: *AppWindow, store: *core.Store) ?core.Reading {
+        var reading = window.read_frame(store) orelse return null;
+        reading.has_popups = window.now.popup_count > 0;
+        return reading;
+    }
+
+    fn read_frame(window: *AppWindow, store: *core.Store) ?core.Reading {
         const turned = window.turn(store);
         defer turned.back();
         // A screen reader asks one thing in each turn, and nothing changes between most of them.
