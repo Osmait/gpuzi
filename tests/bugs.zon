@@ -2542,6 +2542,19 @@
             .elsewhere = "Cells that are not stretched, columns that ask what is in them, shares and items over several columns. A cell that gets taller goes through the rows as before, because the ones after it move",
             .general = .{ .none = "the simulator asks for little work only of a change that nobody around notices, and the text of a cell may make its row taller. That the boxes are right is asked of every seed" },
         },
+        .{
+            .issue = 509,
+            .what = "After a button that turned itself off, and after a row that was taken away, nobody had the focus and Tab started again from the first element of the window",
+            .class = .combination,
+            .checks = .{
+                "test.core.focus: when nobody around it can have it, tab goes on from where it was",
+                "test.core.focus: in what is modal, one that goes away gives it to the next one",
+                "test.runtime.controls: after a button that turns itself off, tab goes on to what is after it",
+                "simulation.focus",
+            },
+            .elsewhere = "What is modal gave the focus to its first element again, instead of to the next one",
+            .general = .{ .check = "simulation.focus" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

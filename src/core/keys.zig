@@ -568,6 +568,9 @@ pub const Focus = struct {
     /// Those around it that can also have it, from the closest one outwards.
     trail: [trail_max]ElementId = undefined,
     trail_count: u32 = 0,
+    /// Those that can have it before and after it, as they are described. When it goes away and
+    /// nobody around it can have it, Tab goes on from there.
+    near: [2]?ElementId = @splat(null),
     /// Somebody asked for it and no frame had it yet.
     wanted: ?ElementId = null,
     /// What is modal, the last one over the others, and who had the focus before each one.
@@ -655,6 +658,7 @@ pub const Focus = struct {
         assert(stops[index].takes_focus);
         focus.current = stops[index].id;
         focus.trail_count = 0;
+        focus.near = .{ stop_before(stops, index), stop_after(stops, index) };
         var outer = stops[index].outer;
         while (outer != none and focus.trail_count < trail_max) : (outer = stops[outer].outer) {
             // Those around come before in the list, so this ends.
@@ -678,7 +682,12 @@ pub const Focus = struct {
 
     /// To the next one that Tab comes to, and from the last one to the first one.
     pub fn move(focus: *Focus, stops: []const Stop, direction: Direction) void {
-        const from = if (focus.current) |id| find(stops, id) else null;
+        // From one that went away, it goes on from the one that was on the other side of it.
+        const start_at = focus.current orelse switch (direction) {
+            .forward => focus.near[0],
+            .backward => focus.near[1],
+        };
+        const from = if (start_at) |id| find(stops, id) else null;
         // The closest one on that side, and the one that is furthest on the other side.
         var closest: ?u32 = null;
         var furthest: ?u32 = null;
@@ -781,6 +790,27 @@ fn groups_around(stops: []const Stop, index: u32) u32 {
     var group = group_of(stops, index);
     while (group != none) : (group = group_of(stops, group)) count += 1;
     return count;
+}
+
+fn stop_before(stops: []const Stop, index: u32) ?ElementId {
+    var left = index;
+    while (left > 0) {
+        left -= 1;
+        if (stops[left].takes_focus and !stops[left].is_behind) return stops[left].id;
+    }
+    return null;
+}
+
+/// Not what is inside of it, which goes away with it.
+fn stop_after(stops: []const Stop, index: u32) ?ElementId {
+    for (stops[index + 1 ..]) |*stop| {
+        if (!stop.takes_focus or stop.is_behind) continue;
+        var outer = stop.outer;
+        // Those around come before in the list, so this ends.
+        while (outer != none and outer > index) outer = stops[outer].outer;
+        if (outer != index) return stop.id;
+    }
+    return null;
 }
 
 /// Only among those that can have the focus. There are few, and nobody asks in a loop.
@@ -987,4 +1017,48 @@ test "focus: a function that was given its argument has it, whatever is written"
     var focus: Focus = .{};
     focus.move(&stops, .forward);
     try expect_equal(send, focus.write(&stops, .of("a")).?);
+}
+
+test "focus: when nobody around it can have it, tab goes on from where it was" {
+    const field: Keys = .{ .takes_focus = true };
+    const whole = [_]Stop{
+        stop_of(1, none, .{}),
+        stop_of(2, 0, field),
+        stop_of(3, 0, field),
+        // It takes what is inside with it.
+        stop_of(4, 2, field),
+        stop_of(5, 0, field),
+    };
+    const left = [_]Stop{ whole[0], whole[1], stop_of(5, 0, field) };
+    for ([_]Focus.Direction{ .forward, .backward }, [_]u64{ 5, 2 }) |direction, key| {
+        var focus: Focus = .{};
+        focus.press(&whole, 2);
+        focus.settle(&left, true);
+        try expect_equal(null, focus.current);
+        focus.move(&left, direction);
+        try expect_equal(id_of(key), focus.current.?);
+    }
+    // Another page has nothing of that, so there it starts from the edge.
+    const other = [_]Stop{ stop_of(7, none, field), stop_of(8, none, field) };
+    var focus: Focus = .{};
+    focus.press(&whole, 2);
+    focus.settle(&other, true);
+    focus.move(&other, .forward);
+    try expect_equal(id_of(7), focus.current.?);
+}
+
+test "focus: in what is modal, one that goes away gives it to the next one" {
+    const field: Keys = .{ .takes_focus = true };
+    const page = [_]Stop{
+        stop_of(1, none, .{ .is_modal = true }),
+        stop_of(2, 0, field),
+        stop_of(3, 0, field),
+        stop_of(4, 0, field),
+    };
+    const left = [_]Stop{ page[0], page[1], stop_of(4, 0, field) };
+    var focus: Focus = .{};
+    focus.settle(&page, true);
+    focus.press(&page, 2);
+    focus.settle(&left, true);
+    try expect_equal(id_of(4), focus.current.?);
 }

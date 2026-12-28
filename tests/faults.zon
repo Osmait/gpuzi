@@ -1577,6 +1577,15 @@
         .failure = "error: FocusLost",
     },
     .{
+        .name = "tab_forgets_where_it_was",
+        .layer = "core",
+        .file = "keys.zig",
+        .find = ".forward => focus.near[0],",
+        .replace = ".forward => null,",
+        .system = "focus",
+        .failure = "error: FocusElsewhere",
+    },
+    .{
         .name = "action_stays_inside",
         .layer = "core",
         .file = "keys.zig",

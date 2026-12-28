@@ -117,6 +117,21 @@ const Picture = struct {
         return index != over and !is_inside;
     }
 
+    /// The closest one before it, or after it and not inside of it, that can have the focus.
+    fn near(picture: *const Picture, index: u32, is_after: bool) ?Id {
+        var found: ?Id = null;
+        for (picture.slice(), 0..) |*shown, position| {
+            const other: u32 = @intCast(position);
+            if (!shown.part.takes_focus or picture.is_behind(other)) continue;
+            if (other == index or (other > index) != is_after) continue;
+            const around = shown.path[0..shown.path_count];
+            if (std.mem.findScalar(u32, around, index) != null) continue;
+            if (is_after) return shown.id;
+            found = shown.id;
+        }
+        return found;
+    }
+
     /// The one that is fewest places away in that direction, going around the end.
     fn next_to(picture: *const Picture, start: ?u32, is_forward: bool) ?u32 {
         var best: ?u32 = null;
@@ -219,6 +234,7 @@ pub const FocusSystem = struct {
     pub const Situation = enum {
         went_to_one_around,
         nobody_left,
+        went_on,
         followed,
         asked_before_it_exists,
         asked_for_nobody,
@@ -248,6 +264,8 @@ pub const FocusSystem = struct {
     newest: u64 = 0,
     shown: ?u64 = null,
     focused: ?Focused = null,
+    /// Before and after the last one that had the focus.
+    near: [2]?Id = @splat(null),
     wanted: ?struct { id: Id, after: u64 } = null,
     /// Who had the focus before each one that is modal, the last one over the others.
     modals: [core.modals_max]struct { id: Id, before: ?Focused } = undefined,
@@ -531,7 +549,8 @@ pub const FocusSystem = struct {
             system.note(.went_back);
             system.give(picture, index);
         } else if (picture.modal() != null) {
-            if (picture.next_to(null, true)) |index| system.give(picture, index);
+            const start = system.start_in(picture, true);
+            if (picture.next_to(start, true)) |index| system.give(picture, index);
         }
         return system.check();
     }
@@ -592,6 +611,16 @@ pub const FocusSystem = struct {
             focused.around_count += 1;
         }
         system.focused = focused;
+        system.near = .{ picture.near(index, false), picture.near(index, true) };
+    }
+
+    /// From where Tab goes: who has the focus, or the one on the other side of who had it last.
+    fn start_in(system: *FocusSystem, picture: *const Picture, is_forward: bool) ?u32 {
+        if (system.focused) |focused| return picture.find(focused.id);
+        const id = system.near[if (is_forward) 0 else 1] orelse return null;
+        const index = picture.find(id) orelse return null;
+        system.note(.went_on);
+        return index;
     }
 
     fn check(system: *FocusSystem) !void {
@@ -630,7 +659,7 @@ pub const FocusSystem = struct {
     fn tab(system: *FocusSystem, is_forward: bool) !void {
         system.frame.move_focus(if (is_forward) .forward else .backward);
         const picture = system.current() orelse return system.check();
-        const start = if (system.focused) |focused| picture.find(focused.id) else null;
+        const start = system.start_in(picture, is_forward);
         const index = picture.next_to(start, is_forward) orelse return system.check();
         if (picture.turn_of(index) != index) system.note(.out_of_order);
         if (picture.modal() != null) system.note(.kept_inside);

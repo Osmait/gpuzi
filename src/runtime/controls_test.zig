@@ -29,13 +29,20 @@ const Page = struct {
         slider: core.Entity(elements.Slider),
         select: core.Entity(elements.Select),
         pressed: u32 = 0,
+        /// The button is after the check box, and turns itself off as one that sends a form.
+        is_once: bool = false,
         changed: u32 = 0,
         /// What the last one that changed said.
         told: struct { is_on: bool = false, index: u32 = 0, value: f32 = 0 } = .{},
     },
 
-    pub fn pressed(page: *Page, _: *Context) void {
+    pub fn pressed(page: *Page, context: *Context) void {
         page.state.pressed += 1;
+        if (!page.state.is_once) return;
+        var button = context.lease(page.state.button) orelse return;
+        defer button.release();
+        button.value.state.is_enabled = false;
+        button.context.notify();
     }
 
     pub fn turned(page: *Page, _: *Context, is_on: bool) void {
@@ -54,8 +61,10 @@ const Page = struct {
 
     pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
         try builder.open(.{ .style = .{ .align_items = .start } });
-        try builder.leaf(.{ .view = page.state.button.view() });
+        const button = page.state.button.view();
+        if (!page.state.is_once) try builder.leaf(.{ .view = button });
         try builder.leaf(.{ .view = page.state.check_box.view() });
+        if (page.state.is_once) try builder.leaf(.{ .view = button });
         try builder.leaf(.{ .view = page.state.switch_.view() });
         try builder.leaf(.{ .view = page.state.radio.view() });
         try elements.ProgressBar.add(.{ .done = 0.5, .width = 40 }, builder);
@@ -1082,4 +1091,18 @@ test "controls: from the end of a slider the step before is the next one, howeve
             try expect_equal(way.max, state.value);
         }
     }
+}
+
+test "controls: after a button that turns itself off, tab goes on to what is after it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    {
+        var lease = case.ui.store.lease(case.page).?;
+        defer lease.release();
+        lease.value.state.is_once = true;
+        lease.context.notify();
+    }
+    try case.run(&.{ key("tab"), key("tab"), key("enter"), key("tab"), key("space") });
+    // The switch, and not the check box again.
+    try case.expect(.{ .pressed = 1, .switch_ = true, .changed = 1 });
 }

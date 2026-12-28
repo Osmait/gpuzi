@@ -26,7 +26,8 @@ Closes: nothing.
    An element that can have it needs a key.
 7. **It is always something that the user can see.** It is resolved against the last presented frame, as a
    click is (A3). When that element goes away, the focus goes to the closest one around it that can have it,
-   and if there is none, nobody has it.
+   and if there is none, nobody has it. Tab then goes on from where it was, as in a browser, and does not start
+   again from the first one. In what is modal somebody always has it, so there the next one gets it.
 8. **Tab follows the order in which elements are described**, and a click gives the focus to what it meets.
 9. **What an element says about keys is kept apart from its node**, in a list with its own limit, as texts
    are. Few elements need it, and nodes are near their limit of memory.
