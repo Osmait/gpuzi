@@ -2669,7 +2669,7 @@ gpuzi.Reading.Known: struct
 gpuzi.Reading.WithRoles: struct
   reading: *const Reading
   roles: []const Role
-  walk: UNNAMED tree.Walk
+  last: ?u32
   fn next(*Reading.WithRoles) ?Reading.WithRoles.One
 
 gpuzi.FrameRefusal.cause: union

@@ -602,21 +602,24 @@ pub const Reading = struct {
 
     /// All that has one of these roles, in the order of the tree, also what nobody sees now.
     pub fn with_roles(reading: *const Reading, roles: []const Role) WithRoles {
-        const walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
-        return .{ .reading = reading, .roles = roles, .walk = walk };
+        return .{ .reading = reading, .roles = roles };
     }
 
     pub const WithRoles = struct {
         reading: *const Reading,
         roles: []const Role,
-        walk: Walk,
+        /// The last node that was looked at.
+        last: ?u32 = null,
 
         /// `is_seen` is false for what is cut, scrolled away, leaving or behind what is modal.
         pub const One = struct { thing: Thing, role: Role, is_seen: bool };
 
         pub fn next(all: *WithRoles) ?One {
             const reading = all.reading;
-            while (all.walk.next()) |node| {
+            var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
+            if (all.last) |node| walk.at = node;
+            while (walk.next()) |node| {
+                all.last = node;
                 const role = (reading.told(node) orelse continue).role;
                 if (std.mem.findScalar(Role, all.roles, role) == null) continue;
                 return .{
