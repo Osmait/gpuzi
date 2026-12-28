@@ -1631,3 +1631,112 @@ test "ui: an app that ended with a frame on its way can be painted into an image
     try expect_equal(null, ui.window_at(.main).now.on_its_way);
     try std.testing.expect(ui.opener == null);
 }
+
+const Red = struct {
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Red, _: *const core.Context(Red), builder: *core.Builder) !void {
+        try builder.leaf(.{
+            .style = .{ .grow = 1, .height = .{ .points = 50 } },
+            .fill = on,
+        });
+    }
+};
+
+test "ui: the inspector appears over a window that is still, and goes away" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Red, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        .inspector = .{},
+    });
+    defer ui.deinit(allocator);
+    ui.show(try ui.store.create(Red, .{}));
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 3, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 4 },
+        .{ .time_ns = 5, .event = .{ .input = key("ctrl+shift+i") } },
+        .{ .time_ns = 6 },
+        .{ .time_ns = 7 },
+        .{ .time_ns = 8 },
+    });
+    try expect(ui.inspector.?.window != null);
+    try expect(app.target.items().len > 1);
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 13, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 14 },
+        .{ .time_ns = 15, .event = .{ .input = key("ctrl+shift+i") } },
+        .{ .time_ns = 16 },
+        .{ .time_ns = 17 },
+    });
+    try expect(ui.inspector.?.window == null);
+    try expect_equal(1, app.target.items().len);
+}
+
+/// Its second click does something else, and nothing on the screen says so.
+const Steps = struct {
+    const Context = core.Context(Steps);
+
+    state: struct { firsts: u32 = 0, seconds: u32 = 0 } = .{},
+
+    pub fn first(steps: *Steps, context: *Context) void {
+        steps.state.firsts += 1;
+        context.notify();
+    }
+
+    pub fn second(steps: *Steps, context: *Context) void {
+        steps.state.seconds += 1;
+        context.notify();
+    }
+
+    pub fn describe(steps: *const Steps, context: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
+            .fill = on,
+            .on_click = if (steps.state.firsts == 0) context.on(.first) else context.on(.second),
+        });
+    }
+};
+
+test "ui: a recording is done again as it was, also when a frame changed nothing" {
+    const allocator = std.testing.allocator;
+    const Recording = @import("recording.zig").Recording;
+    const Loaded = @import("recording.zig").Loaded;
+    var recording: Recording = try .init(allocator, 4_096);
+    defer recording.deinit(allocator);
+    var said: [2][2]u32 = undefined;
+    for (&said, 0..) |*counts, round| {
+        var app: HeadlessApp = try .init(allocator, .{});
+        defer app.deinit(allocator);
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Steps, 1)},
+            .limits = .{ .nodes = 16 },
+            .fonts = null,
+        });
+        defer ui.deinit(allocator);
+        const steps = try ui.store.create(Steps, .{});
+        ui.show(steps);
+        if (round == 0) {
+            app.recording = &recording;
+            try app.run(ui.view(), &.{
+                .{ .time_ns = 1 },
+                .{ .time_ns = 2, .event = .{
+                    .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } },
+                } },
+                .{ .time_ns = 3, .event = .{ .input = .{ .button_pressed = .left } } },
+                .{ .time_ns = 4, .event = .{ .input = .{ .button_released = .left } } },
+                .{ .time_ns = 5 },
+                .{ .time_ns = 6, .event = .{ .input = .{ .button_pressed = .left } } },
+                .{ .time_ns = 7, .event = .{ .input = .{ .button_released = .left } } },
+                .{ .time_ns = 8 },
+            });
+        } else try app.replay(ui.view(), try Loaded.load(recording.contents()));
+        const state = ui.store.read(steps).?.state;
+        counts.* = .{ state.firsts, state.seconds };
+    }
+    try expect_equal([2]u32{ 1, 1 }, said[0]);
+    try expect_equal(said[0], said[1]);
+}

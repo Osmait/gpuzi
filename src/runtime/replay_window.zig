@@ -27,6 +27,8 @@ pub const ReplayWindow = struct {
             .entry => |entry| window.queue.push_in(entry.time_ns, entry.window, entry.event),
             .turn_end => |shown| {
                 window.target.is_busy = shown == .nothing;
+                // One that has its image is sent, also when it changes nothing.
+                window.target.is_image_early = shown != .same;
                 window.target.trouble = .window_changes;
                 window.target.trouble_count = @intFromBool(shown == .lost);
                 return;

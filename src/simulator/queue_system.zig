@@ -483,6 +483,8 @@ pub const QueueSystem = struct {
         turn,
         /// As many turns as it takes to hear everything.
         settle,
+        /// What the screen had goes with it, and the app notices when it draws again.
+        lose_device,
         /// Another app, since the last one was closed.
         restart,
     };
@@ -521,6 +523,7 @@ pub const QueueSystem = struct {
         closed_with_events_left,
         frame_taken_for_nothing,
         frame_changed_nothing,
+        same_frame_of_a_new_device,
         frame_waits_after_many_alike,
         zero_scale,
         key_repeated,
@@ -581,6 +584,7 @@ pub const QueueSystem = struct {
     pending_replaced: bool = false,
     /// What the screen shows. Null when the next frame has to be shown whatever it has.
     shown_value: ?u32 = null,
+    is_device_lost: bool = false,
     /// Frames that changed nothing, since then.
     same_count: u32 = 0,
     same_since_ns: u64 = 0,
@@ -664,7 +668,8 @@ pub const QueueSystem = struct {
             },
             70...73 => .{ .flood = .{ .key_first = prng.below(800), .count = prng.below(60) } },
             74...75 => .{ .reacts = prng.chance(50) },
-            76...96 => .turn,
+            76...95 => .turn,
+            96 => .lose_device,
             else => .settle,
         };
     }
@@ -825,6 +830,11 @@ pub const QueueSystem = struct {
             .pass => |duration_ns| try system.pass(arena, duration_ns),
             .reacts => |reacts| system.app.reacts = reacts,
             .turn => try system.turn(arena),
+            // Once until it draws again: more in a row and the app gives up, as it should.
+            .lose_device => if (!system.frame_pending and !system.is_device_lost) {
+                system.app.target.schedule.device_lost();
+                system.is_device_lost = true;
+            },
             .settle => for (0..system.options.events_max) |_| {
                 if (system.waiting.items.len == 0) break;
                 try system.turn(arena);
@@ -1606,7 +1616,10 @@ pub const QueueSystem = struct {
         if (draw_count < @intFromBool(draws)) return error.FrameHeldBack;
         const gives_way = draws and system.frame_pending;
         // The app hears at once that the screen has what it shows already.
-        const is_same = draws and !gives_way and system.shown_value == system.app.drawn_value;
+        const looks_same = draws and !gives_way and system.shown_value == system.app.drawn_value;
+        // A new device shows nothing yet.
+        const is_same = looks_same and !system.is_device_lost;
+        if (looks_same and !is_same) system.note(.same_frame_of_a_new_device);
         const taken_count = system.taken_count + @intFromBool(is_same);
         if (system.app.taken_count != taken_count) return error.WrongOutcome;
         if (system.app.replaced_count != @intFromBool(gives_way)) return error.WrongOutcome;
@@ -1615,6 +1628,7 @@ pub const QueueSystem = struct {
         if (!std.meta.eql(system.app.drawn, system.geometry)) return error.DrewWithWrongGeometry;
         system.needs_frame = false;
         system.owes_answer = false;
+        system.is_device_lost = false;
         if (is_same) return system.leave_as_is(now_ns);
         system.shown_value = system.app.drawn_value;
         system.pending_replaced = gives_way;

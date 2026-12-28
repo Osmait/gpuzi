@@ -343,6 +343,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             /// Its next frame is only for what the app shows, so it may turn out to be the one that
             /// is on the screen (ADR 0150).
             may_be_same: bool = false,
+            /// Of the target when it showed the last one. A new device shows nothing yet.
+            loss_count: u32 = 0,
             /// How many turned out to be so since then.
             same_count: u32 = 0,
             same_since_ns: u64 = 0,
@@ -382,6 +384,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             fn keep(part: *@This(), is_shown: bool, count: u32, float_count: u32) void {
                 part.float_count = float_count;
                 part.may_be_same = is_shown;
+                part.loss_count = part.target.glyphs.loss_count;
                 if (!is_shown) return part.content.forget();
                 part.content.keep(count, part.background_shown(), &part.target.glyphs);
             }
@@ -774,7 +777,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         fn draw(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
-            var started = try part.target.start() orelse return .nothing;
+            var started = try start_target(part) orelse return .nothing;
             const begin_ns = loop.clock();
             if (part.pending != .none) {
                 // The one that waits stays until there is something to put in its place.
@@ -843,6 +846,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return .lost;
         }
 
+        fn start_target(part: *Part) !?Target.Started {
+            const started = try part.target.start() orelse return null;
+            // It may have found by itself that the device was lost.
+            if (part.target.glyphs.loss_count != part.loss_count) part.may_be_same = false;
+            return started;
+        }
+
         /// Late, so that a frame that changes nothing takes none. False when none is free.
         fn take_image(part: *Part, started: *Target.Started) !bool {
             if (comptime !@hasDecl(Target, "take_image")) return true;
@@ -889,7 +899,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             };
             // The last thing, because the window may close when the app hears it.
             _ = loop.tell(view, window, .taken);
-            return .nothing;
+            return .same;
         }
 
         /// Right after a frame, whose glyphs are still there. The floats are in it, also those that
@@ -1829,4 +1839,16 @@ test "loop: a script that goes back in time and repeats itself does no harm" {
     try harness.run(&script);
     try std.testing.expectEqual(9, harness.last.?.time_ns);
     try std.testing.expectEqual(0, harness.input_count);
+}
+
+test "loop: what the lost device had is shown again, also when the app is told something" {
+    for ([_]bool{ false, true }) |hears| {
+        var harness: Harness = .{ .trouble = .device_lost_later, .trouble_count = 1 };
+        var script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
+        // An answer that changes nothing of what the app shows.
+        if (hears) script[1].event = .{ .clipboard = .{ .from = .clipboard, .result = .nothing } };
+        try harness.run(&script);
+        try std.testing.expectEqual(1, harness.recovery_count);
+        try std.testing.expectEqual(1, harness.shown_count);
+    }
 }

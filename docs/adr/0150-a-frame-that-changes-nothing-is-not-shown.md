@@ -55,5 +55,7 @@ to 15 % fewer instructions to show the window.
 - Comparing costs little next to painting, and it is done also in the frames that change something.
 - The whole window is still drawn by the graphics card on Linux and Windows, which costs the processor nothing:
   its commands are kept (ADR 0076).
+- A recording says which frames were left as they were, so its version is 13 (ADR 0027).
+- A device that was lost counts as a screen that nobody knows, also when the frame itself finds it out.
 - Whoever adds something that is painted from more than its shape says it in `Ui.settles`, or it would stay as it
   was. A whole app that is used at random is compared with one whose views are all described again.

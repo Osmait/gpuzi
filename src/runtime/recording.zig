@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 12;
+pub const version = 13;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const hidden_shift = 2;
@@ -19,7 +19,13 @@ const display_shift = 3;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
-pub const Shown = enum(u8) { nothing, shown, lost };
+pub const Shown = enum(u8) {
+    nothing,
+    shown,
+    lost,
+    /// It would have changed nothing, and the app heard that it was taken (ADR 0150).
+    same,
+};
 
 /// Before each thing that is written. The numbers are part of the format.
 const Kind = enum(u8) {

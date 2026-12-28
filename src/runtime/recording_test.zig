@@ -8,6 +8,7 @@ const Desk = @import("outside_test.zig").Desk;
 const Loaded = @import("recording.zig").Loaded;
 const Reader = @import("recording.zig").Reader;
 const Recording = @import("recording.zig").Recording;
+const Shown = @import("recording.zig").Shown;
 const version = @import("recording.zig").version;
 const expect_equal = std.testing.expectEqual;
 const expect_error = std.testing.expectError;
@@ -117,7 +118,8 @@ fn record_everything(recording: *Recording) void {
     recording.start(geometry);
     for (everything, 1..) |event, time_ns| {
         recording.add(.{ .time_ns = time_ns, .event = event }, false);
-        if (time_ns % 3 == 0) recording.end_turn(.shown);
+        if (time_ns % 3 > 0) continue;
+        recording.end_turn(if (time_ns % 2 == 0) .shown else .same);
     }
     recording.end_turn(.lost);
 }
@@ -133,7 +135,9 @@ test "recording: everything that is written is read again" {
         const entry = (try turns.next()).?.entry;
         try expect_equal(time_ns, entry.time_ns);
         try std.testing.expectEqualDeep(event, entry.event);
-        if (time_ns % 3 == 0) try expect_equal(.shown, (try turns.next()).?.turn_end);
+        if (time_ns % 3 > 0) continue;
+        const shown: Shown = if (time_ns % 2 == 0) .shown else .same;
+        try expect_equal(shown, (try turns.next()).?.turn_end);
     }
     try expect_equal(.lost, (try turns.next()).?.turn_end);
     try expect_equal(null, try turns.next());
@@ -204,9 +208,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(12, version);
+    try expect_equal(13, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(11754519692376005911, digest);
+    try expect_equal(7826733416511962529, digest);
 }
 
 test "recording: the clipboard is left out" {

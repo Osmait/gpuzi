@@ -895,7 +895,9 @@ pub const Ui = struct {
     ) error{SceneFull}!Wish {
         const frame = &window.frame;
         window.kept_ink.start(drawn.glyphs, frame.scene.items(), scale);
-        if (drawn.may_be_same and ui.is_settled(window) and !ui.wants_frame(frame)) return .same;
+        if (drawn.may_be_same and ui.is_settled(drawn.window) and !ui.wants_frame(frame)) {
+            return .same;
+        }
         window.now.is_settled = false;
         defer window.now.images_due_ns = ui.images.take_due();
         defer window.now.videos_named = drawn.glyphs.videos_named;
@@ -925,7 +927,10 @@ pub const Ui = struct {
     }
 
     /// Whether painting the scene of a window again would paint what its last frame has.
-    fn is_settled(ui: *const Ui, window: *const AppWindow) bool {
+    fn is_settled(ui: *Ui, index: WindowIndex) bool {
+        const window = ui.window_at(index);
+        // It may have been opened after that frame.
+        if (ui.is_inspected(index)) return false;
         if (!window.now.is_settled or !window.kept_ink.is_all_same) return false;
         return window.now.forgotten_count == ui.images.forgotten_count;
     }

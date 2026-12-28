@@ -152,7 +152,7 @@ pub fn main(init: std.process.Init) !void {
     var first: Case = try .init(arena);
     first.app.recording = &recording;
     try first.app.run(first.ui.view(), moments);
-    try check_sleeps(first.log.slice(), first.app.frame_count);
+    try check_sleeps(first.log.slice(), first.app.frame_count + first.app.same_count);
     std.debug.print("animation: {d} frames, then asleep\n", .{first.app.frame_count});
 
     var second: Case = try .init(arena);
@@ -185,7 +185,7 @@ fn check_sleeps(log: []const Log.Seen, frame_count: u32) !void {
     if (end.opacity != 0.25 or end.place[0] != 0 or !std.meta.eql(end.fill, gray)) {
         return error.EndedElsewhere;
     }
-    // The window committed what it described, and no frame more.
+    // Each frame that it described was sent or was the same, and there is none more.
     if (frame_count != log.len) return error.FramesWithoutChange;
 }
 
@@ -197,6 +197,7 @@ fn check_replay(first: *const Case, second: *const Case) !void {
         if (!std.meta.eql(one, other)) return error.ReplayDiffers;
     }
     if (first.app.frame_count != second.app.frame_count) return error.ReplayDiffers;
+    if (first.app.same_count != second.app.same_count) return error.ReplayDiffers;
     const shown = std.mem.sliceAsBytes(first.app.shown());
     if (!std.mem.eql(u8, shown, std.mem.sliceAsBytes(second.app.shown()))) {
         return error.ReplayDiffers;

@@ -1809,6 +1809,33 @@
             .elsewhere = "The popups and the pictures, which are only drawn when somebody asks for them",
             .general = .{ .check = "fault.app_that_hears_a_lot_draws_for_each_thing" },
         },
+        .{
+            .issue = 446,
+            .what = "The inspector opened over a window that was still and nobody saw it",
+            .class = .logic,
+            .checks = .{"test.runtime.ui: the inspector appears over a window that is still, and goes away"},
+            .elsewhere = "The floats, the videos and the images that move, which come with a scene that is another",
+            .general = .{ .none = "only a debug build has the inspector, and no app that is used at random opens it" },
+        },
+        .{
+            .issue = 447,
+            .what = "After the device was lost, a window whose scene was the same stayed empty",
+            .class = .logic,
+            .checks = .{"test.runtime.loop: what the lost device had is shown again, also when the app is told something"},
+            .elsewhere = "The popups, which are always drawn again, and the images that were refused",
+            .general = .{ .check = "fault.new_device_that_never_shows_anything" },
+        },
+        .{
+            .issue = 448,
+            .what = "A recording said that a frame that changed nothing was not drawn, and a click went elsewhere",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.ui: a recording is done again as it was, also when a frame changed nothing",
+                "animation.replay",
+            },
+            .elsewhere = "The frames that had their image, which are sent also when they are the same",
+            .general = .{ .none = "the whole apps run many times and a recording is of one run" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

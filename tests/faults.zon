@@ -578,6 +578,15 @@
         .failure = "error: WrongOutcome",
     },
     .{
+        .name = "new_device_that_never_shows_anything",
+        .layer = "runtime",
+        .file = "loop.zig",
+        .find = "if (part.target.glyphs.loss_count != part.loss_count) part.may_be_same = false;",
+        .replace = "",
+        .system = "queue",
+        .failure = "error: WrongOutcome",
+    },
+    .{
         .name = "app_that_hears_a_lot_draws_for_each_thing",
         .layer = "runtime",
         .file = "loop.zig",
