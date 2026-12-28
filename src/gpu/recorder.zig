@@ -5,6 +5,7 @@ const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Bitmap = @import("glyphs.zig").Bitmap;
+const Damage = @import("damage.zig").Damage;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("glyphs.zig").Glyphs;
@@ -87,6 +88,10 @@ pub const Recorder = struct {
     busy_every: u32 = 0,
     start_count: u32 = 0,
     replaces: bool = true,
+    /// The next frames find no image when they ask for one.
+    late_count: u32 = 0,
+    /// Every frame has its image before the app draws.
+    is_image_early: bool = false,
     shows_popups: bool = true,
     /// The largest image, as if a device had said it.
     side_max: u32 = std.math.maxInt(u32),
@@ -202,8 +207,10 @@ pub const Recorder = struct {
         frame: Started,
         background: scene.Color,
         content: []const scene.Primitive,
+        change: Damage,
     ) !bool {
         assert(content.len <= recorder.primitives.len);
+        assert(recorder.knows_of(background, content, change));
         recorder.background = background;
         try recorder.glyphs.check_drawn(content);
         @memcpy(recorder.primitives[0..content.len], content);
@@ -229,6 +236,31 @@ pub const Recorder = struct {
         recorder.give_back(frame);
         recorder.frame_count += 1;
         return true;
+    }
+
+    /// What was not said to change must be as it was, or the screen would keep something old.
+    fn knows_of(
+        recorder: *const Recorder,
+        background: scene.Color,
+        content: []const scene.Primitive,
+        change: Damage,
+    ) bool {
+        const before = recorder.primitives[0..recorder.count];
+        const has_videos = recorder.glyphs.videos != null;
+        var least: Damage = .between(before, content, has_videos);
+        if (!std.meta.eql(recorder.background, background)) least = .everything;
+        return std.meta.eql(change.joined(least), change);
+    }
+
+    /// False when the compositor has all the images.
+    pub fn take_image(recorder: *Recorder, _: *Started) !bool {
+        if (recorder.late_count == 0) return true;
+        recorder.late_count -= 1;
+        return false;
+    }
+
+    pub fn has_image(recorder: *const Recorder, _: Started) bool {
+        return recorder.is_image_early;
     }
 
     fn give_back(recorder: *Recorder, frame: Frame) void {
@@ -320,7 +352,7 @@ const Page = struct {
     fn finish(page: *Page, frame: Frame) !void {
         defer page.content.clear();
         // Every frame here is taken at once.
-        if (try page.recorder.finish(frame, .transparent, page.content.items())) {
+        if (try page.recorder.finish(frame, .transparent, page.content.items(), .everything)) {
             page.recorder.taken();
         }
     }

@@ -16,6 +16,8 @@ const messages_printed_max = 5;
 const validation_layer = "VK_LAYER_KHRONOS_validation";
 /// Of a layer, or of all the drivers together.
 const listed_extensions_max = 64;
+/// The driver of NVIDIA has some 250.
+const device_extensions_max = 512;
 const yes: vk.Bool32 = .true;
 /// Also look for commands that use the same memory without waiting for each other. Without the
 /// second one, what a shader reads does not count.
@@ -74,6 +76,8 @@ pub const Device = struct {
     mixes_each_color: bool = false,
     /// The longest side of an image.
     side_max: u32,
+    /// Whether the desktop hears which part of a window changed, and leaves the rest as it was.
+    tells_changes: bool = false,
     /// The layer that validates is from before `VK_EXT_layer_settings`, as the one of Ubuntu 24.04.
     /// It only counts what a shader reads when the same commands prepared it.
     validates_by_buffer: bool = false,
@@ -250,6 +254,18 @@ pub const Device = struct {
         return false;
     }
 
+    /// With more of them than fit, one that is not seen is one that is not there.
+    fn has_device_extension(device: *const Device, wanted: [:0]const u8) !bool {
+        var list: [device_extensions_max]vk.ExtensionProperties = undefined;
+        var count: u32 = list.len;
+        const physical = device.physical;
+        _ = try device.instance.enumerateDeviceExtensionProperties(physical, null, &count, &list);
+        for (list[0..count]) |extension| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&extension.extension_name, 0), wanted)) return true;
+        }
+        return false;
+    }
+
     fn deinit_instance(device: *Device) void {
         if (device.messenger != .null) {
             device.instance.destroyDebugUtilsMessengerEXT(device.messenger, null);
@@ -382,6 +398,11 @@ pub const Device = struct {
         const mixes = known.features.dual_src_blend;
         device.mixes_each_color = mixes == .true;
         const wanted: vk.PhysicalDeviceFeatures = .{ .dual_src_blend = mixes };
+        const changes = vk.device_extensions.khr_incremental_present.name;
+        device.tells_changes = shows and try device.has_device_extension(changes);
+        const extensions = window_device_extensions ++ [_][*:0]const u8{changes};
+        const window_count: u32 = window_device_extensions.len;
+        const extension_count = if (shows) window_count + @intFromBool(device.tells_changes) else 0;
         const priority: f32 = 1;
         const handle = try device.instance.createDevice(device.physical, &.{
             .p_next = &features,
@@ -391,8 +412,8 @@ pub const Device = struct {
                 .queue_count = 1,
                 .p_queue_priorities = @ptrCast(&priority),
             }},
-            .enabled_extension_count = if (shows) window_device_extensions.len else 0,
-            .pp_enabled_extension_names = &window_device_extensions,
+            .enabled_extension_count = extension_count,
+            .pp_enabled_extension_names = &extensions,
             .p_enabled_features = &wanted,
         }, null);
         const loader = device.instance_wrapper.dispatch.vkGetDeviceProcAddr.?;

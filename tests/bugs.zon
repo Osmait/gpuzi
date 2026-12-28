@@ -1799,6 +1799,16 @@
             .elsewhere = "Vulkan, where a copy reserves nothing, and the videos, which are copied from what brings them",
             .general = .{ .none = "the driver does it by itself, and only the memory of a real Mac says it" },
         },
+        .{
+            .what = "A frame that showed what was on the screen already was painted, sent and shown again",
+            .class = .speed,
+            .checks = .{
+                "test.runtime.loop: a frame that would change nothing never reaches the screen",
+                "test.runtime.loop: an app that hears a lot does not draw for each thing when nothing changes",
+            },
+            .elsewhere = "The popups and the pictures, which are only drawn when somebody asks for them",
+            .general = .{ .check = "fault.app_that_hears_a_lot_draws_for_each_thing" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

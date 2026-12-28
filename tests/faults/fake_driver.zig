@@ -112,6 +112,11 @@ pub const Driver = struct {
     shown_in: [objects_max]?*anyopaque = @splat(null),
     /// Of a swapchain, its last image that was shown.
     shown_image: [objects_max]?u32 = @splat(null),
+    /// Of a swapchain, whether somebody has an image of it that was not presented yet.
+    is_taken: [objects_max]bool = @splat(false),
+    /// Whether it knows `VK_KHR_incremental_present`, and what the last presentation said with it.
+    knows_regions: bool = true,
+    region: ?vk.RectLayerKHR = null,
     /// Null when nothing gets lost.
     loss: ?Loss = null,
     /// Counting the calls that may report it: the ones where it happens, first and again.
@@ -328,6 +333,7 @@ const Entry = struct { []const u8, *const fn () callconv(vk.vulkan_call_conv) vo
 const table = [_]Entry{
     .{ "vkGetDeviceProcAddr", @ptrCast(&device_loader) },
     .{ "vkEnumeratePhysicalDevices", @ptrCast(&enumerate_physical_devices) },
+    .{ "vkEnumerateDeviceExtensionProperties", @ptrCast(&enumerate_extensions) },
     .{ "vkGetPhysicalDeviceProperties", @ptrCast(&get_properties) },
     .{ "vkGetPhysicalDeviceFeatures2", @ptrCast(&get_features) },
     .{ "vkGetPhysicalDeviceMemoryProperties", @ptrCast(&get_memory_properties) },
@@ -771,6 +777,22 @@ fn enumerate_physical_devices(
     return Driver.may_fail("vkEnumeratePhysicalDevices");
 }
 
+/// The others are known to be there.
+fn enumerate_extensions(
+    _: vk.PhysicalDevice,
+    _: ?[*:0]const u8,
+    count: *u32,
+    out: ?[*]vk.ExtensionProperties,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    count.* = @intFromBool(driver.knows_regions);
+    if (driver.knows_regions) {
+        const name = vk.device_extensions.khr_incremental_present.name;
+        out.?[0] = .{ .extension_name = @splat(0), .spec_version = 1 };
+        @memcpy(out.?[0].extension_name[0..name.len], name);
+    }
+    return Driver.may_fail("vkEnumerateDeviceExtensionProperties");
+}
+
 /// The first one of two, faster than the other, which cannot show windows.
 const unfit_device = to_handle(vk.PhysicalDevice, 3 * objects_max);
 
@@ -972,7 +994,12 @@ fn acquire(
     if (driver.keeps_shown and driver.shown_image[to_number(swapchain)] == out.*) {
         out.* = (out.* + 1) % swapchain_images;
     }
-    return Driver.may_be_outdated("vkAcquireNextImageKHR");
+    const result = Driver.may_be_outdated("vkAcquireNextImageKHR");
+    if (result != .success) return result;
+    // Only a presentation gives one back, and nobody would wait for the semaphore of the first.
+    if (driver.is_taken[to_number(swapchain)]) blame("vkAcquireNextImageKHR");
+    driver.is_taken[to_number(swapchain)] = true;
+    return result;
 }
 
 fn present(
@@ -983,7 +1010,23 @@ fn present(
     Driver.check_alive(queue, name);
     Driver.check_alive(info.p_swapchains[0], name);
     Driver.check_alive(info.p_wait_semaphores.?[0], name);
-    const fences: *const vk.SwapchainPresentFenceInfoEXT = @ptrCast(@alignCast(info.p_next.?));
+    driver.is_taken[to_number(info.p_swapchains[0])] = false;
+    driver.region = null;
+    var next: *const vk.BaseInStructure = @ptrCast(@alignCast(info.p_next.?));
+    if (next.s_type == .present_regions_khr) {
+        const regions: *const vk.PresentRegionsKHR = @ptrCast(next);
+        const region = &regions.p_regions.?[0];
+        const box = region.p_rectangles.?[0];
+        const whole = driver.extents[to_number(info.p_swapchains[0])];
+        const right = @as(u32, @intCast(box.offset.x)) + box.extent.width;
+        const bottom = @as(u32, @intCast(box.offset.y)) + box.extent.height;
+        if (!driver.knows_regions or right > whole.width or bottom > whole.height) {
+            blame(name);
+        }
+        driver.region = box;
+        next = next.p_next.?;
+    }
+    const fences: *const vk.SwapchainPresentFenceInfoEXT = @ptrCast(@alignCast(next));
     Driver.use_fence(fences.p_fences[0], name);
     const result = Driver.may_be_outdated(name);
     if (result != .success) return result;

@@ -361,6 +361,7 @@ fn use_with(
     }
     const frames = app.frame_count;
     if (manner.limits) |limits| limits.* = ui.inner.frame_of(.main).limits;
+    try check_painted_again(App, gpa, ui, &app, now_ns);
     try check_described_again(App, gpa, ui, &app, now_ns);
     return .{ .digest = hasher.final(), .frames = frames, .is_read_whole = is_read_whole };
 }
@@ -467,6 +468,32 @@ const Pictures = struct {
         for (pictures.windows) |some| if (some) |picture| gpa.free(picture);
     }
 };
+
+/// The first frame of a run is painted whole, whatever the screen has. So it says whether what was
+/// left there, by frames that found nothing to paint, is what there is to show (ADR 0150).
+fn check_painted_again(
+    comptime App: type,
+    gpa: std.mem.Allocator,
+    ui: *gpuzi.Ui,
+    app: *gpuzi.testing.HeadlessApp,
+    now_ns: u64,
+) !void {
+    var before: Pictures = try .take(gpa, app);
+    defer before.deinit(gpa);
+    const was_refused = is_refused(ui, app);
+    var soon: [3]gpuzi.testing.Moment = undefined;
+    for (&soon, 1..) |*moment, index| moment.* = .{ .time_ns = now_ns + index };
+    try app.run(ui.view(), &soon);
+    if (was_refused or is_refused(ui, app)) return;
+    var after: Pictures = try .take(gpa, app);
+    defer after.deinit(gpa);
+    for (before.windows, after.windows, 0..) |old, new, index| {
+        // The end of a run closes the others.
+        if (old == null or new == null) continue;
+        compare(App.guessed_thumb, old.?, new.?, index) catch
+            return error.LooksDifferentPaintedAgain;
+    }
+}
 
 /// The views that nobody marked as changed are described too, and nothing may look different.
 fn check_described_again(

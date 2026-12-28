@@ -37,7 +37,8 @@ test "metal: the picture of a window has red first, and lives longer than the wi
             .colors = colors,
         });
         const started = (try window.start()).?;
-        try std.testing.expect(try window.finish(started, background, content.items()));
+        const shapes = content.items();
+        try std.testing.expect(try window.finish(started, background, shapes, .everything));
         // The second one uses again what the first one made.
         var first = try window.paint(background, content.items());
         first.deinit();

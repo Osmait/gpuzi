@@ -64,6 +64,8 @@ pub const KeptInk = struct {
     /// `start` saw that the first ones and the last ones did not change.
     head: u32 = 0,
     tail_first: u32 = 0,
+    /// `start` saw that nothing changed at all.
+    is_all_same: bool = false,
     /// Images and drawings of this frame that became more shapes than there was room for.
     left_out_count: u32 = 0,
     /// Nothing in this frame is a letter, an image or a drawing.
@@ -110,7 +112,8 @@ pub const KeptInk = struct {
         return if (index < kept.gap) index else index + (kept.sources.len - kept.count);
     }
 
-    /// Before `paint`, which has to follow for all of `source`, in one or more pieces. When shapes
+    /// Before `paint`, which has to follow for all of `source`, in one or more pieces, unless
+    /// `is_all_same`. When shapes
     /// came or went in the middle, those after them keep what is known of them.
     pub fn start(
         kept: *KeptInk,
@@ -137,6 +140,7 @@ pub const KeptInk = struct {
         kept.head = head;
         kept.tail_first = new - tail;
         kept.left_out_count = 0;
+        kept.is_all_same = new == old and head == new and new > 0;
         if (new == old) return;
         kept.move_gap(old - tail);
         kept.gap = new - tail;
@@ -313,7 +317,10 @@ test "kept ink: exactly full, empty, and a shape that comes and goes in the midd
         );
     }
     // What follows the one that went was not worked out again.
+    kept.start(&glyphs, &without, 1);
+    try std.testing.expect(kept.is_all_same);
     kept.start(&glyphs, all, 1);
+    try std.testing.expect(!kept.is_all_same);
     try std.testing.expectEqual(1, kept.head);
     try std.testing.expectEqual(2, kept.tail_first);
     try std.testing.expectEqual(.unknown, kept.states[1]);
@@ -339,4 +346,6 @@ test "kept ink: without room for the frame nothing is known afterwards" {
     const result = kept.paint(&painter, source.items(), 0, &target);
     try std.testing.expectError(error.SceneFull, result);
     try std.testing.expectEqual(0, kept.count);
+    kept.start(&glyphs, source.items(), 1);
+    try std.testing.expect(!kept.is_all_same);
 }

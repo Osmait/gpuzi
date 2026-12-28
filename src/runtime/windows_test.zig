@@ -175,13 +175,13 @@ const Case = struct {
     /// Draws the window, and it is seen.
     fn show(case: *Case, window: WindowIndex) !void {
         const view = case.ui.view();
-        case.app.content.clear();
+        case.app.content.now().clear();
         _ = try view.draw(view.context, .{
             .time_ns = 0,
             .geometry = .{ .size = .{ .width = 100, .height = 100 }, .scale_120 = 120 },
             .glyphs = &case.app.target.glyphs,
             .window = window,
-        }, &case.app.content);
+        }, case.app.content.now());
         _ = view.outcome.?(view.context, window, .taken);
     }
 

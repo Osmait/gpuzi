@@ -8,6 +8,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Recording = @import("recording.zig").Recording;
 const Shown = @import("recording.zig").Shown;
+const ShownScene = @import("gpu").ShownScene;
 const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
@@ -17,6 +18,10 @@ const fence_interval_ms = 1;
 /// With nothing to draw they are only asked whether the last frame got there. The next frame asks
 /// them too, so while an app moves nobody wakes up for this.
 const settle_interval_ms = 100;
+/// Frames that change nothing do not wait for the screen, so nobody says when the next one is. An
+/// app that hears a lot may draw this many of them in each of these intervals, and then it waits.
+pub const same_max = 8;
+pub const same_interval_ns = 16 * std.time.ns_per_ms;
 /// More than an app gets between two frames, and few enough that handling them does not delay the
 /// next one. What is left waits in the queue, and the next turn starts with it (A5).
 pub const events_per_turn_max = 256;
@@ -29,9 +34,14 @@ pub const Frame = struct {
     glyphs: *gpu.Glyphs,
     /// Which window of the app it is for (ADR 0041).
     window: WindowIndex = .main,
+    /// The screen shows the last frame that this gave, and only what the app shows can ask for
+    /// another one. Then the answer may be `Wish.same`.
+    may_be_same: bool = false,
 };
 
 pub const Wish = enum {
+    /// It would be the last one again, so nothing was drawn. Only when the frame may be the same.
+    same,
     /// Draw again only when something changes.
     rest,
     /// Draw again as soon as the screen wants another frame.
@@ -304,6 +314,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// What the desktop said last, for the pace.
         saves_power: bool = false,
         is_hot: bool = false,
+        /// Frames that changed nothing, and that the screen never got.
+        same_count: u32 = 0,
         now_ns: u64 = 0,
         /// The same for the buttons and the keys.
         input: platform.InputState = .{},
@@ -314,7 +326,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// What a window has of its own.
         pub const Part = struct {
             target: *Target,
-            content: *scene.Scene,
+            content: *ShownScene,
             background: scene.Color,
             backdrop: stdx.Backdrop = .solid,
             /// The last one taken from the queue, which the window may already have changed again.
@@ -328,6 +340,14 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             needs_frame: bool = true,
             /// It does not wait for the pace.
             is_urgent: bool = true,
+            /// Its next frame is only for what the app shows, so it may turn out to be the one that
+            /// is on the screen (ADR 0150).
+            may_be_same: bool = false,
+            /// How many turned out to be so since then.
+            same_count: u32 = 0,
+            same_since_ns: u64 = 0,
+            /// What floated over the last frame in windows of its own.
+            float_count: u32 = 0,
             /// Somebody waits for a picture of it.
             is_picture_wanted: bool = false,
             /// When its last frame was drawn, or when it was due if it came on time.
@@ -350,6 +370,20 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             fn ask_now(part: *@This()) void {
                 part.needs_frame = true;
                 part.is_urgent = true;
+                part.may_be_same = false;
+            }
+
+            fn change_of(part: *@This(), count: u32, background: scene.Color) gpu.Damage {
+                if (!part.may_be_same) return .everything;
+                return part.content.change(count, background, &part.target.glyphs);
+            }
+
+            /// What a frame had that the target answered for.
+            fn keep(part: *@This(), is_shown: bool, count: u32, float_count: u32) void {
+                part.float_count = float_count;
+                part.may_be_same = is_shown;
+                if (!is_shown) return part.content.forget();
+                part.content.keep(count, part.background_shown(), &part.target.glyphs);
             }
 
             /// Nothing is behind a window that is solid, so what is clear there would be black.
@@ -364,7 +398,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             window: *Window,
             queue: *platform.EventQueue,
             target: *Target,
-            content: *scene.Scene,
+            content: *ShownScene,
             background: scene.Color,
             backdrop: stdx.Backdrop = .solid,
             geometry: platform.Geometry,
@@ -525,7 +559,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
 
         /// Until when the next frame of a window waits. Null when it does not.
         fn due_ns(loop: *const Self, window: WindowIndex, part: *const Part) ?u64 {
-            if (!part.needs_frame or part.is_urgent) return null;
+            if (!part.needs_frame) return null;
+            if (part.may_be_same and part.same_count == same_max) {
+                const due = part.same_since_ns +| same_interval_ns;
+                if (loop.now_ns < due) return due;
+            }
+            if (part.is_urgent) return null;
             const due = part.drawn_ns +| loop.interval_ns(window);
             return if (loop.now_ns < due) due else null;
         }
@@ -738,20 +777,28 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var started = try part.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
             if (part.pending != .none) {
+                // The one that waits stays until there is something to put in its place.
+                if (!try take_image(part, &started)) return .nothing;
                 part.pending = .replacing;
                 if (!loop.give_up_pending(view, window, part)) return .nothing;
             }
             part.owes_answer = false;
             part.drawn_ns = loop.drawn_at(window, part);
-            part.content.clear();
-            const wish = loop.ask_draw(view, window, part);
+            part.content.start();
+            const may_leave = may_be_left(part, started);
+            const wish = loop.ask_draw(view, window, part, may_leave);
+            assert(wish != .same or may_leave);
+            const background = part.background_shown();
+            if (wish == .same) return loop.leave_as_is(view, window, part);
+            const change = part.change_of(part.content.now().count, background);
+            if (wish == .rest and may_leave and is_same(view, window, part, change)) {
+                return loop.leave_as_is(view, window, part);
+            }
             // The first frame does not wait for the GPU until here (ADR 0083).
-            if (comptime @hasDecl(Target, "end_opening")) {
-                if (!try part.target.end_opening(&started)) {
-                    part.ask_now();
-                    _ = loop.tell(view, window, .lost);
-                    return .lost;
-                }
+            if (!try take_image(part, &started)) {
+                part.ask_now();
+                _ = loop.tell(view, window, .lost);
+                return .lost;
             }
             const drawn = part.target.frame_size();
             const size: platform.Size = .{ .width = drawn.width, .height = drawn.height };
@@ -760,9 +807,14 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const items = part.content.items();
             var floats: [platform.popups_max]Float = undefined;
             const float_count = try loop.place_floats(view, window, part, &floats);
-            const in_window = if (float_count > 0) floats[0].first else items.len;
-            const background = part.background_shown();
-            const shown = try part.target.finish(started, background, items[0..in_window]);
+            const in_window = if (float_count > 0) floats[0].first else part.content.now().count;
+            const change_there = if (float_count > 0)
+                part.change_of(in_window, background)
+            else
+                change;
+            const shown_items = items[0..in_window];
+            const shown = try part.target.finish(started, background, shown_items, change_there);
+            part.keep(shown, in_window, float_count);
             if (!shown) {
                 part.pending = .lost;
                 loop.window.commit(window);
@@ -791,6 +843,55 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return .lost;
         }
 
+        /// Late, so that a frame that changes nothing takes none. False when none is free.
+        fn take_image(part: *Part, started: *Target.Started) !bool {
+            if (comptime !@hasDecl(Target, "take_image")) return true;
+            return part.target.take_image(started);
+        }
+
+        /// Whether what is on the screen may stay instead of this frame, if it turns out to be the
+        /// same. One that has its image has to be shown.
+        fn may_be_left(part: *const Part, started: Target.Started) bool {
+            if (comptime @hasDecl(Target, "has_image")) {
+                if (part.target.has_image(started)) return false;
+            }
+            return part.may_be_same and part.pending == .none and part.float_count == 0;
+        }
+
+        /// Whether showing this frame would change nothing at all.
+        fn is_same(
+            view: View,
+            window: WindowIndex,
+            part: *const Part,
+            change: gpu.Damage,
+        ) bool {
+            if (!std.meta.eql(change, .nothing)) return false;
+            // Glyphs that no shape shows yet would be lost with it, and drawn again each time.
+            if (part.target.glyphs.uploads().len > 0) return false;
+            const floats_of = view.floats orelse return true;
+            var floats: [platform.popups_max]Float = undefined;
+            return floats_of(view.context, window, &floats) == 0;
+        }
+
+        /// For the app it is a frame that the screen took, because the screen shows it.
+        fn leave_as_is(loop: *Self, view: View, window: WindowIndex, part: *Part) Shown {
+            if (loop.now_ns - part.same_since_ns >= same_interval_ns) {
+                part.same_since_ns = loop.now_ns;
+                part.same_count = 0;
+            }
+            part.same_count += 1;
+            loop.same_count +%= 1;
+            part.content.leave();
+            part.needs_frame = false;
+            part.is_urgent = false;
+            if (comptime @hasDecl(Window, "place_native_views")) if (view.native_views) |ask| {
+                loop.window.place_native_views(window, &ask(view.context, window));
+            };
+            // The last thing, because the window may close when the app hears it.
+            _ = loop.tell(view, window, .taken);
+            return .nothing;
+        }
+
         /// Right after a frame, whose glyphs are still there. The floats are in it, also those that
         /// have a popup of their own.
         fn paint(
@@ -816,15 +917,22 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         /// A scene without room for everything shows what fitted, and the app goes on.
-        fn ask_draw(loop: *const Self, view: View, window: WindowIndex, part: *Part) Wish {
+        fn ask_draw(
+            loop: *const Self,
+            view: View,
+            window: WindowIndex,
+            part: *Part,
+            may_leave: bool,
+        ) Wish {
             const wish = view.draw(view.context, .{
                 .time_ns = loop.now_ns,
                 .geometry = part.geometry,
                 .glyphs = &part.target.glyphs,
                 .window = window,
-            }, part.content) catch |failure| switch (failure) {
+                .may_be_same = may_leave,
+            }, part.content.now()) catch |failure| switch (failure) {
                 error.SceneFull => {
-                    const capacity = part.content.primitives.len;
+                    const capacity = part.content.now().primitives.len;
                     const format = "window {d} shows only {d} shapes: there is no more room";
                     if (!part.is_overfull) stdx.log.warn(format, .{ window, capacity });
                     part.is_overfull = true;
@@ -833,7 +941,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 },
             };
             part.is_overfull = false;
-            part.last_wish = wish;
+            part.last_wish = if (wish == .same) .rest else wish;
             return wish;
         }
 
@@ -975,13 +1083,14 @@ const Harness = struct {
     queue: platform.EventQueue = undefined,
     window: platform.HeadlessWindow = undefined,
     target: gpu.Recorder = undefined,
-    content: scene.Scene = undefined,
+    content: ShownScene = undefined,
     wish: Wish = .rest,
     draw_count: u32 = 0,
     shown_count: u32 = 0,
     last: ?Frame = null,
     trouble: gpu.Recorder.Trouble = .window_changes,
     trouble_count: u32 = 0,
+    is_image_early: bool = false,
     recovery_count: u32 = 0,
     events_per_turn: u32 = events_per_turn_max,
     input_count: u32 = 0,
@@ -1009,6 +1118,7 @@ const Harness = struct {
         defer harness.target.deinit(allocator);
         harness.target.trouble = harness.trouble;
         harness.target.trouble_count = harness.trouble_count;
+        harness.target.is_image_early = harness.is_image_early;
         try harness.window.init(&harness.queue, .{ .geometry = start, .script = script });
         harness.window.late_ns = harness.late_ns;
         var loop: TestLoop = .init(.{
@@ -1123,6 +1233,50 @@ test "loop: a still app draws once for each change and not more" {
     try std.testing.expectEqual(9, harness.last.?.time_ns);
     try std.testing.expectEqual(2, harness.draw_count);
     try std.testing.expectEqual(2, harness.window.commit_count);
+}
+
+test "loop: a frame that would change nothing never reaches the screen" {
+    const answers: platform.Event = .{ .clipboard = .{ .from = .clipboard, .result = .nothing } };
+    var script = moments_of(12);
+    for (script[2..5]) |*moment| moment.event = answers;
+    var harness: Harness = .{};
+    try harness.run(&script);
+    try std.testing.expectEqual(4, harness.draw_count);
+    // The app hears of each one that the screen has it.
+    try std.testing.expectEqual(4, harness.taken_count);
+    try std.testing.expectEqual(1, harness.window.commit_count);
+    // What moves draws with the screen, though now and then it moves less than a pixel.
+    harness = .{ .wish = .animate };
+    try harness.run(&script);
+    try std.testing.expectEqual(harness.draw_count, harness.window.commit_count);
+    // One that has its image already is shown too, or nobody would ever have that image again.
+    harness = .{ .is_image_early = true };
+    try harness.run(&script);
+    try std.testing.expectEqual(harness.draw_count, harness.window.commit_count);
+    // A new size is shown, though the shapes are the same.
+    script[7].event = .{ .geometry = .{ .size = .{ .width = 10, .height = 9 }, .scale_120 = 120 } };
+    harness = .{};
+    try harness.run(&script);
+    try std.testing.expectEqual(2, harness.window.commit_count);
+    // And so is the frame after one that was lost.
+    harness = .{ .trouble = .window_changes, .trouble_count = 1 };
+    try harness.run(&script);
+    try std.testing.expectEqual(1, harness.lost_count);
+    try std.testing.expectEqual(3, harness.window.commit_count);
+}
+
+test "loop: an app that hears a lot does not draw for each thing when nothing changes" {
+    var script: [400]platform.Moment = undefined;
+    for (&script, 1..) |*moment, number| moment.* = .{
+        .time_ns = number * ns_per_ms / 10,
+        .event = .{ .clipboard = .{ .from = .clipboard, .result = .nothing } },
+    };
+    var harness: Harness = .{};
+    try harness.run(&script);
+    // In 40 milliseconds there are three intervals, and the first frame is of nobody.
+    try std.testing.expectEqual(1, harness.window.commit_count);
+    try std.testing.expect(harness.draw_count <= 1 + 3 * same_max);
+    try std.testing.expect(harness.draw_count > 2 * same_max);
 }
 
 test "loop: a window that nobody sees any more is not drawn for it" {
@@ -1366,7 +1520,7 @@ test "loop: the pace is the longest one of those that count now" {
     var queue: platform.EventQueue = undefined;
     var window: platform.HeadlessWindow = undefined;
     var target: gpu.Recorder = undefined;
-    var content: scene.Scene = undefined;
+    var content: ShownScene = undefined;
     var loop: Harness.TestLoop = .init(.{
         .window = &window,
         .queue = &queue,
@@ -1484,7 +1638,7 @@ test "loop: a window that closes when it hears of its last frame is not drawn" {
     defer queue.deinit(allocator);
     var window: platform.HeadlessWindow = undefined;
     try window.init(&queue, .{ .geometry = wide(10), .script = &.{} });
-    var contents: [2]scene.Scene = undefined;
+    var contents: [2]ShownScene = undefined;
     for (&contents) |*content| content.* = try .init(allocator, 4);
     defer for (&contents) |*content| content.deinit(allocator);
     var targets: [2]gpu.Recorder = undefined;

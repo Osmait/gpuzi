@@ -3,6 +3,7 @@
 const system = @import("system.zig");
 
 pub const Damage = @import("damage.zig").Damage;
+pub const ShownScene = @import("shown_scene.zig").ShownScene;
 pub const Device = system.Device;
 pub const Bitmap = @import("glyphs.zig").Bitmap;
 pub const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
@@ -41,6 +42,7 @@ test {
     _ = @import("frame_schedule.zig");
     _ = @import("glyphs.zig");
     _ = @import("image_set.zig");
+    _ = @import("shown_scene.zig");
     _ = @import("kept_commands.zig");
     _ = @import("picture_pixels.zig");
     _ = @import("popups.zig");

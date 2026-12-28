@@ -56,14 +56,15 @@ pub const Desk = struct {
         const started = try target.start() orelse return error.NotReady;
         const view = desk.ui.view();
         const begin_ns = platform.now_ns();
-        desk.app.content.clear();
+        desk.app.content.start();
         _ = try view.draw(view.context, .{
             .time_ns = 0,
             .geometry = desk.app.geometry,
             .glyphs = &target.glyphs,
-        }, &desk.app.content);
+        }, desk.app.content.now());
         const time_ns = platform.now_ns() - begin_ns;
-        if (!try target.finish(started, .transparent, desk.app.content.items())) {
+        const shapes = desk.app.content.items();
+        if (!try target.finish(started, .transparent, shapes, .everything)) {
             return error.FrameLost;
         }
         _ = view.outcome.?(view.context, .main, .taken);

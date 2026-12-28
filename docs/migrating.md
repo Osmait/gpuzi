@@ -2,6 +2,14 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## From 0.9.0 to the next one
+
+What an app may notice:
+
+- A frame that shows what is on the screen already is not sent. In a test, `HeadlessApp.frame_count` counts the ones
+  that are, and `same_count` the others.
+- `low.Wish` has `.same`, for a view of `low` whose `Frame.may_be_same` is set. A `switch` over it needs one more case.
+
 ## From 0.8.0 to 0.9.0
 
 Nothing has another name. What an app has to change:

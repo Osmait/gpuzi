@@ -883,6 +883,20 @@ pub const Ui = struct {
         }
         ui.tell_wrong_lists(frame);
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
+        return ui.paint_window(drawn, window, scale, target);
+    }
+
+    fn paint_window(
+        ui: *Ui,
+        drawn: loop_zig.Frame,
+        window: *AppWindow,
+        scale: f32,
+        target: *scene.Scene,
+    ) error{SceneFull}!Wish {
+        const frame = &window.frame;
+        window.kept_ink.start(drawn.glyphs, frame.scene.items(), scale);
+        if (drawn.may_be_same and ui.is_settled(window) and !ui.wants_frame(frame)) return .same;
+        window.now.is_settled = false;
         defer window.now.images_due_ns = ui.images.take_due();
         defer window.now.videos_named = drawn.glyphs.videos_named;
         window.now.native_places = @splat(null);
@@ -894,8 +908,10 @@ pub const Ui = struct {
         const capacity = target.primitives.len;
         var is_late = is_late: {
             defer target.primitives = room;
-            break :is_late try ui.paint_pieces(drawn, window, scale, target);
+            break :is_late try ui.paint_pieces(drawn, window, target);
         };
+        window.now.is_settled = ui.settles(drawn, window, is_late);
+        window.now.forgotten_count = ui.images.forgotten_count;
         if (ui.is_inspected(drawn.window)) {
             is_late = try ui.inspect(drawn, scale, target) or is_late;
         }
@@ -906,6 +922,22 @@ pub const Ui = struct {
         }
         // Soon, the letters that did not arrive will be there.
         return if (is_late) .incomplete else if (ui.wants_frame(frame)) .animate else .rest;
+    }
+
+    /// Whether painting the scene of a window again would paint what its last frame has.
+    fn is_settled(ui: *const Ui, window: *const AppWindow) bool {
+        if (!window.now.is_settled or !window.kept_ink.is_all_same) return false;
+        return window.now.forgotten_count == ui.images.forgotten_count;
+    }
+
+    /// Whether what was just painted depends on nothing but the scene. A video, an image that moves
+    /// and what the inspector shows change by themselves, and what did not fit may fit later.
+    fn settles(ui: *const Ui, drawn: loop_zig.Frame, window: *const AppWindow, is_late: bool) bool {
+        if (is_late or ui.images.has_moved or ui.is_inspected(drawn.window)) return false;
+        if (window.kept_ink.left_out_count > 0 or window.now.draws_too_much) return false;
+        const glyphs = drawn.glyphs;
+        if (glyphs.has_too_many_letters() or glyphs.has_too_many_pictures()) return false;
+        return window.now.float_count == 0 and glyphs.videos_named.count() == 0;
     }
 
     /// Each of them once.
@@ -1012,7 +1044,6 @@ pub const Ui = struct {
         ui: *Ui,
         drawn: loop_zig.Frame,
         window: *AppWindow,
-        scale: f32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
         const frame = &window.frame;
@@ -1022,7 +1053,6 @@ pub const Ui = struct {
         const floats_in_scene = frame.floats_in_scene();
         window.now.float_count = @intCast(floats_in_scene.len);
         const kept = &window.kept_ink;
-        kept.start(drawn.glyphs, items, scale);
         kept.has_only_boxes = ui.has_only_boxes(frame, items);
         var shown_count: u32 = 0;
         for (ui.windows) |*some| shown_count += @intFromBool(some.now.is_shown);

@@ -33,6 +33,7 @@ pub fn check(arena: std.mem.Allocator, device: *gpu.Device) !void {
         .glyphs = limits,
     });
     defer window.deinit(arena);
+    var shown: gpu.ShownScene = try .init(arena, shapes_max);
     var changing: Changing = .{ .prng = .init(11), .keys_count = 60 };
     const random = changing.prng.random();
     var background: scene.Color = .{ .red = 30, .green = 40, .blue = 50 };
@@ -52,8 +53,9 @@ pub fn check(arena: std.mem.Allocator, device: *gpu.Device) !void {
         const started = try window.start() orelse return error.NoImage;
         var shapes: [shapes_max]scene.Primitive = undefined;
         const count = try changing.build(&window.glyphs, &shapes);
-        if (!try window.finish(started, background, shapes[0..count])) return error.NotShown;
-        window.taken();
+        if (!try show(&window, &shown, started, background, shapes[0..count])) {
+            return error.NotShown;
+        }
         try compare(arena, &window, background, shapes[0..count]);
         if (random.uintLessThan(u32, 4) == 0) {
             window.images.rest();
@@ -84,6 +86,7 @@ fn check_same_place(arena: std.mem.Allocator, device: *gpu.Device, layer: objc.I
         .uploads_max = 2,
     }));
     defer second.deinit(arena);
+    var shown: gpu.ShownScene = try .init(arena, shapes_max);
     var changing: Changing = .{ .prng = .init(3), .keys_count = 1 };
     while (changing.count == 0 or changing.shapes[0].primitive.kind != .letter) {
         changing.count = 0;
@@ -103,10 +106,28 @@ fn check_same_place(arena: std.mem.Allocator, device: *gpu.Device, layer: objc.I
         if (key > 0 and !std.meta.eql(before, shapes[0])) return error.AnotherPlace;
         before = shapes[0];
         const background: scene.Color = .{ .red = 30, .green = 40, .blue = 50 };
-        if (!try second.finish(started, background, &shapes)) return error.NotShown;
-        second.taken();
+        if (!try show(&second, &shown, started, background, &shapes)) return error.NotShown;
         try compare(arena, &second, background, &shapes);
     }
+}
+
+/// As the loop of an app does it.
+fn show(
+    window: *gpu.Window,
+    shown: *gpu.ShownScene,
+    started: gpu.Window.Started,
+    background: scene.Color,
+    shapes: []const scene.Primitive,
+) !bool {
+    shown.start();
+    const count: u32 = @intCast(shapes.len);
+    @memcpy(shown.now().primitives[0..count], shapes);
+    shown.now().count = count;
+    const change = shown.change(count, background, &window.glyphs);
+    if (!try window.finish(started, background, shapes, change)) return false;
+    shown.keep(count, background, &window.glyphs);
+    window.taken();
+    return true;
 }
 
 fn finish_all(window: *gpu.Window) !void {

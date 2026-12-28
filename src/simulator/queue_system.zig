@@ -284,12 +284,16 @@ const App = struct {
     queue: platform.EventQueue,
     window: SimulatedWindow,
     target: gpu.Recorder,
-    content: scene.Scene,
+    content: gpu.ShownScene,
     loop: SimulatedLoop,
     /// Only so that the loop has a desktop to ask.
     sources: platform.Sources,
     /// What it heard in this turn. The list has room for one turn.
     heard: std.ArrayList(Waiting) = .empty,
+    /// In all the turns before this one.
+    heard_before: u32 = 0,
+    drawn_value: u32 = 0,
+    is_still: bool = false,
     draw_count: u32 = 0,
     drawn: platform.Geometry = first_geometry,
     reacts: bool = false,
@@ -420,11 +424,19 @@ const App = struct {
     fn draw(
         context: *anyopaque,
         frame: runtime.Frame,
-        _: *scene.Scene,
+        target: *scene.Scene,
     ) error{SceneFull}!runtime.Wish {
         const app: *App = @ptrCast(@alignCast(context));
         app.draw_count += 1;
         app.drawn = frame.geometry;
+        // Most of what it hears changes nothing that is seen.
+        const in_this_turn: u32 = @intCast(app.heard.items.len);
+        const heard_count = if (app.is_still) 0 else app.heard_before + in_this_turn;
+        app.drawn_value = heard_count / 3 % 16;
+        try target.add_rectangle(.{
+            .bounds = .{ .x = @floatFromInt(app.drawn_value), .y = 0, .width = 1, .height = 1 },
+            .color = .{ .red = 1, .green = 2, .blue = 3 },
+        });
         return .rest;
     }
 };
@@ -486,6 +498,8 @@ pub const QueueSystem = struct {
         windows: u8,
         /// Of what happens, how much comes from other programs. A few of them never stop talking.
         messages_percent: u8,
+        /// The app hears, says that it changed, and always shows the same.
+        is_still: bool,
     };
     pub const Situation = enum {
         move_merged,
@@ -506,6 +520,8 @@ pub const QueueSystem = struct {
         double_press,
         closed_with_events_left,
         frame_taken_for_nothing,
+        frame_changed_nothing,
+        frame_waits_after_many_alike,
         zero_scale,
         key_repeated,
         repeated_late,
@@ -563,6 +579,11 @@ pub const QueueSystem = struct {
     needs_frame: bool = true,
     frame_pending: bool = false,
     pending_replaced: bool = false,
+    /// What the screen shows. Null when the next frame has to be shown whatever it has.
+    shown_value: ?u32 = null,
+    /// Frames that changed nothing, since then.
+    same_count: u32 = 0,
+    same_since_ns: u64 = 0,
     /// The app changed because of a key or a button, and no frame was drawn since.
     owes_answer: bool = false,
     /// How many frames the screen took in this turn.
@@ -579,6 +600,7 @@ pub const QueueSystem = struct {
             // Every channel, the clock, the desktop and each window keep a room.
             .events_max = prng.between(events_min + channels + 2, 48 + 4 * windows),
             .events_per_turn = prng.between(1, 12),
+            .is_still = prng.chance(25),
             .time_of_day = prng.chance(50),
             .desktop = channels % 2 == 0,
             .channels = channels,
@@ -612,6 +634,7 @@ pub const QueueSystem = struct {
             }),
         };
         app.target.replaces = options.replaces;
+        app.is_still = options.is_still;
         app.queue.want(.{
             .time_of_day = options.time_of_day,
             .desktop = options.desktop,
@@ -1463,6 +1486,7 @@ pub const QueueSystem = struct {
         const app = system.app;
         const count_before = app.queue.count;
         const draws_before = app.draw_count;
+        app.heard_before += @intCast(app.heard.items.len);
         app.heard.clearRetainingCapacity();
         app.taken_count = 0;
         app.replaced_count = 0;
@@ -1507,6 +1531,7 @@ pub const QueueSystem = struct {
                 .geometry => |geometry| {
                     system.geometry = geometry;
                     system.needs_frame = true;
+                    system.shown_value = null;
                 },
                 .frame_taken => {
                     if (!system.frame_pending) system.note(.frame_taken_for_nothing);
@@ -1514,7 +1539,10 @@ pub const QueueSystem = struct {
                     system.frame_pending = false;
                     system.pending_replaced = false;
                 },
-                .popups => system.needs_frame = true,
+                .popups => {
+                    system.needs_frame = true;
+                    system.shown_value = null;
+                },
                 .time_passed => {},
                 .close => |wanted| {
                     system.closed = true;
@@ -1568,20 +1596,39 @@ pub const QueueSystem = struct {
         const size = system.geometry.size;
         const has_size = size.width > 0 and size.height > 0;
         const may_draw = !system.frame_pending or system.replaces();
-        const draws = has_size and system.needs_frame and may_draw and !system.closed;
+        const now_ns = system.app.loop.now_ns;
+        const waits = system.shown_value != null and system.same_count == runtime.same_max and
+            now_ns < system.same_since_ns + runtime.same_interval_ns;
+        if (waits and system.needs_frame) system.note(.frame_waits_after_many_alike);
+        const wants = has_size and system.needs_frame and may_draw and !system.closed;
+        const draws = wants and !waits;
         if (draw_count > @intFromBool(draws)) return error.DrewWithoutReason;
         if (draw_count < @intFromBool(draws)) return error.FrameHeldBack;
         const gives_way = draws and system.frame_pending;
-        if (system.app.taken_count != system.taken_count) return error.WrongOutcome;
+        // The app hears at once that the screen has what it shows already.
+        const is_same = draws and !gives_way and system.shown_value == system.app.drawn_value;
+        const taken_count = system.taken_count + @intFromBool(is_same);
+        if (system.app.taken_count != taken_count) return error.WrongOutcome;
         if (system.app.replaced_count != @intFromBool(gives_way)) return error.WrongOutcome;
         if (!draws) return;
         if (gives_way) system.note(.frame_replaced);
         if (!std.meta.eql(system.app.drawn, system.geometry)) return error.DrewWithWrongGeometry;
         system.needs_frame = false;
         system.owes_answer = false;
+        if (is_same) return system.leave_as_is(now_ns);
+        system.shown_value = system.app.drawn_value;
         system.pending_replaced = gives_way;
         system.frame_pending = true;
         if (system.waiting.items.len > 0) system.note(.frame_with_events_left);
+    }
+
+    fn leave_as_is(system: *QueueSystem, now_ns: u64) void {
+        system.note(.frame_changed_nothing);
+        if (now_ns - system.same_since_ns >= runtime.same_interval_ns) {
+            system.same_since_ns = now_ns;
+            system.same_count = 0;
+        }
+        system.same_count += 1;
     }
 
     fn check_state(system: *const QueueSystem) !void {

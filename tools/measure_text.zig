@@ -131,16 +131,17 @@ const Bench = struct {
         target.resize(.{ .width = 1_920, .height = 1_080 });
         const started = try target.start() orelse return error.NotReady;
         const begin_ns = platform.now_ns();
-        bench.app.content.clear();
+        bench.app.content.start();
         const view = bench.ui.view();
         const wish = try view.draw(view.context, .{
             .time_ns = 0,
             .geometry = bench.app.geometry,
             .glyphs = &target.glyphs,
-        }, &bench.app.content);
+        }, bench.app.content.now());
         bench.time_ns = platform.now_ns() - begin_ns;
-        bench.glyphs_count = bench.app.content.count;
-        const is_shown = try target.finish(started, .transparent, bench.app.content.items());
+        const shapes = bench.app.content.items();
+        bench.glyphs_count = @intCast(shapes.len);
+        const is_shown = try target.finish(started, .transparent, shapes, .everything);
         if (!is_shown) return error.FrameLost;
         _ = view.outcome.?(view.context, .main, .taken);
         target.taken();

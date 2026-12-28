@@ -113,7 +113,7 @@ pub const Popup = struct {
         }, .transparent, content.primitives);
         popup.busy[turn] = true;
         popup.turn = (turn + 1) % frames_in_flight;
-        const is_seen = try swapchain.present(device, image_index);
+        const is_seen = try swapchain.present(device, image_index, null);
         if (!is_seen) popup.make_again();
         return is_seen;
     }

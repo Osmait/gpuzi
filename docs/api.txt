@@ -1910,8 +1910,10 @@ gpuzi.low.Frame: struct
   geometry: testing.Geometry
   glyphs: *low.Glyphs
   window: WindowIndex
+  may_be_same: bool
 
 gpuzi.low.Wish: enum
+  .same
   .rest
   .animate
   .incomplete

@@ -135,7 +135,7 @@ const App = struct {
     queue: platform.EventQueue,
     window: Compositor,
     target: gpu.Recorder,
-    content: scene.Scene,
+    content: gpu.ShownScene,
     loop: runtime.Loop(Compositor, gpu.Recorder),
     /// What it shows now.
     window_count: u32 = 1,

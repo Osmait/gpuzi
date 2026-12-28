@@ -180,7 +180,8 @@ test "outside: a script can skip a day, and each timer still runs" {
     try desk.app.run(desk.ui.view(), &.{ at(1, null), at(24 * hour, null), at(24 * hour, null) });
     const all: [24]u8 = @splat('t');
     try desk.expect_notes(&all);
-    try expect(desk.app.frame_count >= 24);
+    // Nothing that is seen changes, so the screen gets none of them.
+    try expect(desk.app.same_count >= 24);
 }
 
 test "outside: lines arrive in order with the rest, and nothing after the end" {

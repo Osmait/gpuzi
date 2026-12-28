@@ -213,7 +213,7 @@ const App = struct {
     queue: platform.EventQueue,
     window: SimulatedWindow,
     target: gpu.Recorder,
-    content: scene.Scene,
+    content: gpu.ShownScene,
     loop: runtime.Loop(SimulatedWindow, gpu.Recorder),
     people: [entities_max]?core.Entity(Person),
 };

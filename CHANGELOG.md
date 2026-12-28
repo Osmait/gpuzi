@@ -21,6 +21,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On a Mac a window paints only what changed, and gives back the memory of the images that are not seen while
   nothing moves: RexBots at rest went from 97 to 68 MB. A late frame no longer leaves the next ones one refresh
   behind.
+- A frame that would show what is on the screen already is not painted nor sent, and the desktop hears which part of
+  a window changed. While somebody writes in a chat that is not open, RexBots takes 36 % fewer instructions.
 - On a Mac the main thread is no longer put to sleep and woken up in each turn of the loop, and new letters no
   longer make the driver reserve 64 MB.
 

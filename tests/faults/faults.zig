@@ -352,8 +352,8 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     });
     defer window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
-    _ = try window.finish(started, white, &.{});
+    if (!try window.take_image(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{}, .everything);
     // Nothing is reserved for popups before the first one.
     const popup_frames = &window.renderer.?.popup_frames;
     for (popup_frames) |*frame| try std.testing.expectEqual(0, frame.instances.bytes.len);
@@ -430,8 +430,8 @@ fn paint_window(allocator: std.mem.Allocator) anyerror!void {
     var is_open = true;
     defer if (is_open) window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
-    if (!try window.finish(started, white, &.{})) return error.DeviceLost;
+    if (!try window.take_image(&started)) return error.DeviceLost;
+    if (!try window.finish(started, white, &.{}, .everything)) return error.DeviceLost;
     // As one of its popups does, which is drawn between both.
     if (loses_before_paint) window.schedule.device_lost();
     // The first one makes what the next ones use again.
@@ -595,8 +595,8 @@ fn draw_unseen_popup(allocator: std.mem.Allocator) !void {
     });
     defer window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
-    _ = try window.finish(started, white, &.{});
+    if (!try window.take_image(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{}, .everything);
     try std.testing.expectEqual(!fake_driver.driver.has_only_fifo, window.can_show_popups());
     if (!window.can_show_popups()) return;
     const before = fake_driver.driver.present_count;
@@ -628,8 +628,8 @@ fn draw_late_popup(allocator: std.mem.Allocator) !void {
     });
     defer window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
-    try std.testing.expect(try window.finish(started, white, &.{}));
+    if (!try window.take_image(&started)) return error.DeviceLost;
+    try std.testing.expect(try window.finish(started, white, &.{}, .everything));
     const driver = &fake_driver.driver;
     driver.late_at = driver.window_calls;
     driver.late_count = 3;
@@ -666,18 +666,20 @@ fn draw_in_x11(allocator: std.mem.Allocator) !void {
     });
     defer window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
+    if (!try window.take_image(&started)) return error.DeviceLost;
     try std.testing.expect(window.can_show_popups());
-    try std.testing.expect(try window.finish(started, white, &.{}));
+    try std.testing.expect(try window.finish(started, white, &.{}, .everything));
     window.taken();
     // The server made it larger, and the app has not heard it yet.
     driver.window_size.width = 12;
     driver.outdated_at = driver.window_calls;
-    try std.testing.expectEqual(null, try window.start());
+    started = (try window.start()).?;
+    try std.testing.expect(!try window.take_image(&started));
     try std.testing.expectEqual(null, try window.start());
     window.resize(.{ .width = 12, .height = 8 });
     started = (try window.start()).?;
-    try std.testing.expect(try window.finish(started, white, &.{}));
+    try std.testing.expect(try window.take_image(&started));
+    try std.testing.expect(try window.finish(started, white, &.{}, .everything));
     // And smaller while its images are still good, so that the app asks for a size that it had.
     window.taken();
     driver.window_size.width = 10;
@@ -685,7 +687,8 @@ fn draw_in_x11(allocator: std.mem.Allocator) !void {
     try std.testing.expectEqual(null, try window.start());
     window.resize(.{ .width = 10, .height = 8 });
     started = (try window.start()).?;
-    try std.testing.expect(try window.finish(started, white, &.{}));
+    try std.testing.expect(try window.take_image(&started));
+    try std.testing.expect(try window.finish(started, white, &.{}, .everything));
     // The same of a popup, which has a size of its own.
     for ([_][2]u32{ .{ 10, 10 }, .{ 11, 10 }, .{ 12, 10 }, .{ 12, 12 } }) |case| {
         const wanted, const now = case;
@@ -721,9 +724,68 @@ fn draw_sized_late(allocator: std.mem.Allocator) !void {
     // Larger than what the device can draw, which nobody knows yet.
     window.resize(.{ .width = 8, .height = 100_000 });
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
+    if (!try window.take_image(&started)) return error.DeviceLost;
     try std.testing.expect(window.frame_size().height < 100_000);
-    try std.testing.expect(try window.finish(started, white, &.{}));
+    try std.testing.expect(try window.finish(started, white, &.{}, .everything));
+}
+
+/// Frames that change a little, one of them when the one before may never have been seen.
+fn draw_changes(allocator: std.mem.Allocator) !void {
+    const driver = &fake_driver.driver;
+    var display: u32 = 0;
+    var surface: u32 = 0;
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surface,
+        .size = .{ .width = 40, .height = 30 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    const one: gpu.Damage = .{ .left = 2, .top = 3, .right = 6, .bottom = 8 };
+    const other: gpu.Damage = .{ .left = 20, .top = 1, .right = 25, .bottom = 4 };
+    const Step = struct { gpu.Damage, u32, ?[4]u32 };
+    for ([_]Step{
+        // Nobody knows what is there, whatever the first frame says of itself.
+        .{ one, 1, null },
+        .{ one, 0, .{ 2, 3, 4, 5 } },
+        // The compositor did not say that it took the last one, so it hears of both.
+        .{ other, 1, .{ 2, 1, 23, 7 } },
+        // One of the two is still on its way.
+        .{ other, 2, .{ 2, 1, 23, 7 } },
+        .{ other, 1, .{ 20, 1, 5, 3 } },
+        .{ .everything, 1, null },
+    }) |step| {
+        const change, const taken_count, const expected = step;
+        var started = (try window.start()).?;
+        if (!try window.take_image(&started)) return error.DeviceLost;
+        try std.testing.expect(try window.finish(started, white, &.{}, change));
+        for (0..taken_count) |_| window.taken();
+        const region = driver.region orelse {
+            try std.testing.expect(expected == null or !driver.knows_regions);
+            continue;
+        };
+        const told = expected orelse return error.ToldLess;
+        const left: u32 = @intCast(region.offset.x);
+        const top: u32 = @intCast(region.offset.y);
+        const size = region.extent;
+        try std.testing.expectEqual(told, [4]u32{ left, top, size.width, size.height });
+    }
+}
+
+test "faults: the compositor hears what changed since the last frame that it surely took" {
+    for ([_]bool{ true, false }) |knows_regions| {
+        start_again();
+        fake_driver.driver.knows_regions = knows_regions;
+        try draw_changes(std.testing.allocator);
+        try expect_clean();
+    }
 }
 
 test "faults: a window that hears its size while the device opens is drawn" {
@@ -779,8 +841,8 @@ fn draw_popups(allocator: std.mem.Allocator) anyerror!void {
     });
     defer window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
-    _ = try window.finish(started, white, &.{});
+    if (!try window.take_image(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{}, .everything);
     var content: scene.Scene = try .init(allocator, 4);
     defer content.deinit(allocator);
     try content.add_rectangle(.{ .bounds = bounds, .color = white });
@@ -813,8 +875,8 @@ fn draw_changing_popup(allocator: std.mem.Allocator) anyerror!void {
     });
     defer window.deinit(allocator);
     var started = (try window.start()).?;
-    if (!try window.end_opening(&started)) return error.DeviceLost;
-    _ = try window.finish(started, white, &.{});
+    if (!try window.take_image(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{}, .everything);
     for (0..9) |step| {
         const is_drawn = try window.draw_popup(0, .{
             .surface = &surfaces[1],
@@ -878,8 +940,8 @@ fn draw_with_other_images(allocator: std.mem.Allocator) !void {
     for (0..48) |step| {
         if (step == 16 or step == 32) driver.outdated_at = driver.window_calls;
         var started = try window.start() orelse continue;
-        if (!try window.end_opening(&started)) return error.DeviceLost;
-        _ = try window.finish(started, white, &.{});
+        if (!try window.take_image(&started)) return error.DeviceLost;
+        _ = try window.finish(started, white, &.{}, .everything);
         window.taken();
         _ = try window.check();
     }

@@ -41,8 +41,8 @@ pub const Window = struct {
     durations: [frames_in_flight]?u64 = @splat(null),
     popups: [popups_max]Popup = @splat(.{}),
     images: LayerImages = .{},
-    /// What the last frame that was drawn had. Null when nothing is known of it.
-    last: ?Last = null,
+    /// When the last frame was drawn. Null when there is none.
+    drawn_ns: ?u64 = null,
 
     pub const Options = struct {
         /// A `CALayer` whose contents nobody else sets. It must outlive the window.
@@ -64,15 +64,6 @@ pub const Window = struct {
 
     /// A frame that only needs its content.
     pub const Started = struct { frame: Frame, image: Choice };
-
-    const Last = struct {
-        slot: u32,
-        shapes_count: u32,
-        background: scene.Color,
-        /// Since then another glyph may be where one of that frame was.
-        evicted_count: u64,
-        time_ns: u64,
-    };
 
     /// The first window, with a device that was only prepared.
     pub fn init(
@@ -140,7 +131,7 @@ pub const Window = struct {
         if (window.renderer) |*renderer| renderer.deinit();
         window.renderer = null;
         window.images.forget_all();
-        window.last = null;
+        window.drawn_ns = null;
         window.durations = @splat(null);
     }
 
@@ -219,12 +210,14 @@ pub const Window = struct {
         return null;
     }
 
-    /// Returns false if the frame will not be seen.
+    /// `change` is what is different from the last frame that this accepted. Returns false if the
+    /// frame will not be seen.
     pub fn finish(
         window: *Window,
         started: Started,
         background: scene.Color,
         content: []const scene.Primitive,
+        change: Damage,
     ) Renderer.Error!bool {
         const pool: objc.Pool = .start();
         defer pool.end();
@@ -238,7 +231,6 @@ pub const Window = struct {
             window.options.colors,
         );
         const to_draw = window.glyphs.to_draw(background, content);
-        const change = window.change_to(background, content, to_draw.videos != null);
         window.schedule.submitted(frame);
         const damage = window.images.set.draw(image.index, frame.slot, change);
         renderer.draw(frame.slot, .{
@@ -253,31 +245,11 @@ pub const Window = struct {
             return false;
         };
         window.glyphs.submitted(frame.slot);
-        window.last = .{
-            .slot = frame.slot,
-            .shapes_count = @intCast(content.len),
-            .background = background,
-            .evicted_count = window.glyphs.evicted_count(),
-            .time_ns = now_ns(),
-        };
+        window.drawn_ns = now_ns();
         // The screen is another program, and only waits for what the graphics card has in order.
         renderer.wait_in_order(frame.slot);
         window.images.show(window.layer_of());
         return true;
-    }
-
-    /// What is different from the last frame, whose shapes are still in the memory of its slot.
-    fn change_to(
-        window: *const Window,
-        background: scene.Color,
-        content: []const scene.Primitive,
-        has_videos: bool,
-    ) Damage {
-        const last = window.last orelse return .everything;
-        if (!std.meta.eql(last.background, background)) return .everything;
-        if (last.evicted_count != window.glyphs.evicted_count()) return .everything;
-        const before = window.renderer.?.shapes_of(last.slot)[0..last.shapes_count];
-        return .between(before, content, has_videos);
     }
 
     /// Draws a popup after a frame that `finish` accepted. Returns false when it keeps the last
@@ -344,8 +316,8 @@ pub const Window = struct {
     /// draws. Returns false if the device was lost, and with it perhaps what is on the screen.
     pub fn check(window: *Window) Renderer.Error!bool {
         if (!try window.hear_finished()) return false;
-        const last = window.last orelse return true;
-        if (now_ns() - last.time_ns >= rest_after_ns) window.images.rest();
+        const drawn_ns = window.drawn_ns orelse return true;
+        if (now_ns() - drawn_ns >= rest_after_ns) window.images.rest();
         return true;
     }
 

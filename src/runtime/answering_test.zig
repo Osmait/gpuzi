@@ -158,8 +158,15 @@ const Work = struct {
         context.notify();
     }
 
-    pub fn describe(_: *const Work, context: *const Context, builder: *core.Builder) !void {
-        try builder.leaf(.{ .key = 1, .style = .{ .grow = 1 }, .on_click = context.on(.step) });
+    pub fn describe(work: *const Work, context: *const Context, builder: *core.Builder) !void {
+        // How far it is, because a frame that shows the same is not a frame of the screen.
+        const done: u8 = @intCast(work.state.done);
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .grow = 1 },
+            .fill = .{ .red = done, .green = 0, .blue = 0 },
+            .on_click = context.on(.step),
+        });
     }
 };
 

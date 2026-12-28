@@ -7,6 +7,7 @@
 const std = @import("std");
 const vk = @import("vulkan");
 const stdx = @import("stdx");
+const Area = @import("damage.zig").Area;
 const Device = @import("device.zig").Device;
 const Size = @import("frame_schedule.zig").Size;
 const color_range = @import("device.zig").color_range;
@@ -180,9 +181,10 @@ pub const Swapchain = struct {
         return .{ .image = .{ .index = acquired.image_index, .was_held = was_held } };
     }
 
-    /// Shows an image that was drawn. From here on it is held. Returns false when the surface does
-    /// not accept this swapchain any more.
-    pub fn present(swapchain: *Swapchain, device: *const Device, index: u32) !bool {
+    /// Shows an image that was drawn. From here on it is held. `area` is what is different from
+    /// what the desktop has, or null when all of it may be. Returns false when the surface does not
+    /// accept this swapchain any more.
+    pub fn present(swapchain: *Swapchain, device: *const Device, index: u32, area: ?Area) !bool {
         const image = &swapchain.images[index];
         assert(!image.held);
         image.held = true;
@@ -190,8 +192,24 @@ pub const Swapchain = struct {
             .swapchain_count = 1,
             .p_fences = @ptrCast(&image.released),
         };
-        _ = device.handle.queuePresentKHR(device.queue, &.{
+        const changed = area orelse Area{ .x = 0, .y = 0, .width = 0, .height = 0 };
+        const box: vk.RectLayerKHR = .{
+            .offset = .{ .x = @intCast(changed.x), .y = @intCast(changed.y) },
+            .extent = .{ .width = changed.width, .height = changed.height },
+            .layer = 0,
+        };
+        const region: vk.PresentRegionKHR = .{
+            .rectangle_count = 1,
+            .p_rectangles = @ptrCast(&box),
+        };
+        const regions: vk.PresentRegionsKHR = .{
             .p_next = &present_fence,
+            .swapchain_count = 1,
+            .p_regions = @ptrCast(&region),
+        };
+        const tells = device.tells_changes and area != null;
+        _ = device.handle.queuePresentKHR(device.queue, &.{
+            .p_next = if (tells) &regions else &present_fence,
             .wait_semaphore_count = 1,
             .p_wait_semaphores = @ptrCast(&image.rendered),
             .swapchain_count = 1,

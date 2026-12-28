@@ -16,6 +16,7 @@ const Loaded = @import("recording.zig").Loaded;
 const Reaction = @import("loop.zig").Reaction;
 const Recording = @import("recording.zig").Recording;
 const ReplayWindow = @import("replay_window.zig").ReplayWindow;
+const ShownScene = @import("gpu").ShownScene;
 const View = @import("loop.zig").View;
 const Wish = @import("loop.zig").Wish;
 const to_pixels = @import("loop.zig").to_pixels;
@@ -26,7 +27,7 @@ const windows_max = platform.windows_max;
 
 pub const HeadlessApp = struct {
     queue: platform.EventQueue,
-    content: scene.Scene,
+    content: ShownScene,
     target: gpu.Recorder,
     geometry: platform.Geometry,
     /// The windows after the first one, each with what it shows (ADR 0041).
@@ -43,6 +44,8 @@ pub const HeadlessApp = struct {
     kept: platform.MemoryClipboard = .{ .queue = undefined, .memory = undefined },
     /// Frames shown in all the runs.
     frame_count: u32 = 0,
+    /// Those that changed nothing and never got there, of all the windows.
+    same_count: u32 = 0,
     /// The same for each window.
     frames_in: [windows_max]u32 = @splat(0),
     /// Gets all that the app hears in each run. The last one is forgotten.
@@ -100,7 +103,7 @@ pub const HeadlessApp = struct {
 
     /// A window after the first one.
     pub const Other = struct {
-        content: scene.Scene,
+        content: ShownScene,
         target: gpu.Recorder,
         geometry: platform.Geometry,
         /// Until the user closes it. Then it stays closed in the next runs.
@@ -112,7 +115,7 @@ pub const HeadlessApp = struct {
             primitives_max: u32,
             glyphs: gpu.Glyphs.Limits,
         ) !Other {
-            var content: scene.Scene = try .init(allocator, primitives_max);
+            var content: ShownScene = try .init(allocator, primitives_max);
             errdefer content.deinit(allocator);
             return .{
                 .content = content,
@@ -305,7 +308,7 @@ pub const HeadlessApp = struct {
         };
         var queue: platform.EventQueue = try .init(allocator, 1_024);
         errdefer queue.deinit(allocator);
-        var content: scene.Scene = try .init(allocator, options.primitives_max);
+        var content: ShownScene = try .init(allocator, options.primitives_max);
         errdefer content.deinit(allocator);
         var clipboard_memory: platform.ClipboardMemory =
             try .init(allocator, .{
@@ -459,6 +462,7 @@ pub const HeadlessApp = struct {
             if (part == null) some.is_open = false;
         };
         app.frame_count += window.commit_count;
+        app.same_count += loop.same_count;
         if (@hasField(@TypeOf(window.*), "commit_counts")) {
             for (&app.frames_in, window.commit_counts) |*total, count| total.* += count;
         } else app.frames_in[0] += window.commit_count;

@@ -398,14 +398,6 @@ pub const Renderer = struct {
         send(void, encoder, offset, .{ @as(usize, 0), @as(usize, 1) });
     }
 
-    /// What the last frame of a slot had, until the next one is drawn. Its videos may be left out.
-    pub fn shapes_of(renderer: *const Renderer, slot: u32) []const scene.Primitive {
-        const shapes: [*]const scene.Primitive = @ptrCast(@alignCast(
-            renderer.frames[slot].instances.bytes.ptr,
-        ));
-        return shapes[0..renderer.primitives_max];
-    }
-
     /// Until the graphics card has the last frame of a slot in its order, which is long before it
     /// is drawn. Another program that uses its image waits by itself from then on.
     pub fn wait_in_order(renderer: *const Renderer, slot: u32) void {

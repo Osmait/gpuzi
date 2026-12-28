@@ -103,6 +103,8 @@ pub const Images = struct {
     kept_side_max: u32,
     /// What the ones that move are doing, in the same places as `entries`.
     moving: []Moving,
+    /// What still names one of these draws nothing from then on.
+    forgotten_count: u32 = 0,
     /// One of those that move was painted since `take_due`.
     has_moved: bool = false,
 
@@ -331,6 +333,7 @@ pub const Images = struct {
         entry.* = .{ .generation = gone.generation + 1 };
         images.free_from = @min(images.free_from, images.name_of(image).index);
         images.count -= 1;
+        images.forgotten_count +%= 1;
         switch (gone.kind) {
             .none => unreachable,
             .pixels, .moving => {

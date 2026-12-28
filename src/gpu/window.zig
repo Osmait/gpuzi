@@ -8,6 +8,7 @@ const std = @import("std");
 const vk = @import("vulkan");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Damage = @import("damage.zig").Damage;
 const Device = @import("device.zig").Device;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
@@ -59,6 +60,9 @@ pub const Window = struct {
     early_staging: []u8 = &.{},
     /// The last time that an image was asked for, none came.
     is_image_late: bool = false,
+    /// What changed since the last frame that the compositor surely took. One that another took
+    /// the place of may never have reached it. Null when nothing is known of what it has.
+    untold: ?Damage = null,
 
     /// Why the device, or what a window needs of it, did not open. Most of them are what Vulkan
     /// may answer. They have names so that a thread can leave one here, and the compiler says when
@@ -119,12 +123,12 @@ pub const Window = struct {
         }
     };
 
-    /// A frame that has its image and only needs its content.
+    /// A frame that only needs its image and its content.
     pub const Started = struct {
-        /// Null while the device opens. Then `end_opening` has to give it.
-        ready: ?Ready,
-
-        const Ready = struct { frame: Frame, image: u32 };
+        /// Null while the device opens.
+        frame: ?Frame,
+        /// Null until `take_image`, because a frame that changes nothing needs none (ADR 0150).
+        image: ?u32 = null,
     };
 
     /// The first window, with a device that was only prepared. The first frame opens it, or waits
@@ -189,20 +193,51 @@ pub const Window = struct {
         window.schedule.resize(window.device.limited(window.options.size));
     }
 
-    /// For the frame that was drawn meanwhile, before anything is said to the compositor about it.
-    /// Returns false when it was lost, and then `finish` must not follow.
-    pub fn end_opening(window: *Window, started: *Started) !bool {
-        if (started.ready != null) return true;
-        started.ready = window.open_and_make_ready() catch |failure| {
+    /// For a frame that will be shown, before anything is said to the compositor about it. The
+    /// first one waits here for the device. Returns false when there is no image now, and then
+    /// `finish` must not follow.
+    pub fn take_image(window: *Window, started: *Started) !bool {
+        return window.try_take_image(started) catch |failure| {
             if (!is_lost(failure)) return failure;
             // The recovery opens it, also when it was never open.
             window.opening = null;
             window.schedule.device_lost();
             return false;
         };
-        const ready = started.ready orelse return false;
-        window.glyphs.move_staging(window.renderer.?.staging(ready.frame.slot));
-        return true;
+    }
+
+    /// Whether it has its image before `take_image`. Then `finish` must follow, because only a
+    /// frame that is shown gives the image back.
+    pub fn has_image(_: *const Window, started: Started) bool {
+        return started.image != null;
+    }
+
+    fn try_take_image(window: *Window, started: *Started) !bool {
+        if (started.frame == null) {
+            try window.need_open();
+            started.frame = try window.choose_frame() orelse return false;
+            window.glyphs.move_staging(window.renderer.?.staging(started.frame.?.slot));
+        }
+        return window.find_image(started);
+    }
+
+    /// False when the compositor has all of them, or the window goes on changing.
+    fn find_image(window: *Window, started: *Started) !bool {
+        if (started.image != null) return true;
+        for (0..attempts_max) |_| switch (try window.acquire(started.frame.?)) {
+            .image => |image| {
+                started.image = image.index;
+                return true;
+            },
+            .late => return false,
+            .outdated => {
+                window.schedule.swapchain_stale();
+                const next = try window.choose_frame() orelse return false;
+                assert(next.slot == started.frame.?.slot);
+                started.frame = next;
+            },
+        };
+        return false;
     }
 
     /// With glyphs reserved before, for a window that opens while the app runs (ADR 0041).
@@ -296,6 +331,7 @@ pub const Window = struct {
         // The other windows would keep objects of the device that is gone.
         if (window.device.windows_count > 1) return error.DeviceLost;
         window.schedule.recovery_started();
+        window.untold = null;
         window.glyphs.forget_all();
         if (window.device.is_open) window.destroy_objects();
         try window.device.reopen();
@@ -355,17 +391,13 @@ pub const Window = struct {
         window.schedule.taken();
     }
 
-    fn open_and_make_ready(window: *Window) !?Started.Ready {
-        try window.need_open();
-        return window.make_ready();
-    }
-
-    /// Null when there is nothing to do yet. Otherwise `finish` must follow, after `end_opening`.
+    /// Null when there is nothing to do yet. Otherwise `take_image` and `finish` may follow, or
+    /// another `start` when the frame turned out to change nothing.
     pub fn start(window: *Window) !?Started {
         if (window.opening != null) {
             if (window.schedule.window.is_empty()) return null;
             window.glyphs.start_frame(window.schedule.slot_next, window.early_staging);
-            return .{ .ready = null };
+            return .{ .frame = null };
         }
         return window.try_start() catch |failure| {
             if (!is_lost(failure)) return failure;
@@ -380,14 +412,17 @@ pub const Window = struct {
     }
 
     fn try_start(window: *Window) !?Started {
-        const ready = try window.make_ready() orelse return null;
-        const slot = ready.frame.slot;
+        if (!window.schedule.lost) try window.listen();
+        const frame = try window.choose_frame() orelse return null;
+        var started: Started = .{ .frame = frame };
+        // Who was late once would be again, after the app did its part for nothing.
+        if (window.is_image_late and !try window.find_image(&started)) return null;
+        const slot = frame.slot;
         window.glyphs.start_frame(slot, window.renderer.?.staging(slot));
-        return .{ .ready = ready };
+        return started;
     }
 
-    fn make_ready(window: *Window) !?Started.Ready {
-        if (!window.schedule.lost) try window.listen();
+    fn choose_frame(window: *Window) !?Frame {
         for (0..attempts_max) |_| switch (window.schedule.next()) {
             .wait => return null,
             .recover => try window.recover(),
@@ -404,31 +439,22 @@ pub const Window = struct {
                 try window.create_swapchain(request.index, size, now, old);
                 window.schedule.swapchain_created(request.index);
             },
-            .draw => |frame| {
-                const image = switch (try window.acquire(frame)) {
-                    .image => |image| image.index,
-                    .outdated => {
-                        window.schedule.swapchain_stale();
-                        continue;
-                    },
-                    .late => return null,
-                };
-                return .{ .frame = frame, .image = image };
-            },
+            .draw => |frame| return frame,
         };
         return null;
     }
 
-    /// Returns false if the frame will not be seen, because the window changed too late or the
-    /// device was lost.
+    /// `change` is what is different from the last frame that `finish` accepted. Returns false if
+    /// the frame will not be seen, because the window changed too late or the device was lost.
     pub fn finish(
         window: *Window,
         started: Started,
         background: scene.Color,
         content: []const scene.Primitive,
+        change: Damage,
     ) !bool {
         assert(!window.schedule.lost);
-        return window.try_finish(started, background, content) catch |failure| {
+        return window.try_finish(started, background, content, change) catch |failure| {
             if (!is_lost(failure)) return failure;
             window.schedule.device_lost();
             return false;
@@ -440,11 +466,17 @@ pub const Window = struct {
         started: Started,
         background: scene.Color,
         content: []const scene.Primitive,
+        change: Damage,
     ) !bool {
-        const ready = started.ready.?;
-        const frame = ready.frame;
+        const frame = started.frame.?;
         const swapchain = &window.swapchains[frame.swapchain];
-        const image = &swapchain.images[ready.image];
+        const image = &swapchain.images[started.image.?];
+        const before: Damage = if (window.untold) |untold|
+            if (window.schedule.waiting_count == 0) .nothing else untold
+        else
+            .everything;
+        const untold = before.joined(change);
+        window.untold = null;
         // Whatever happens next, the compositor was already promised a frame and will answer.
         window.schedule.submitted(frame);
         try window.renderer.?.draw(frame.slot, .{
@@ -459,8 +491,9 @@ pub const Window = struct {
         }, window.glyphs.to_draw(background, content));
         // Not before, because until the GPU has the new glyphs they can still be lost.
         window.glyphs.submitted(frame.slot);
-        const is_seen = try swapchain.present(window.device, ready.image);
-        if (!is_seen) window.schedule.swapchain_stale();
+        const area = untold.area_in(window.frame_size());
+        const is_seen = try swapchain.present(window.device, started.image.?, area);
+        if (is_seen) window.untold = untold else window.schedule.swapchain_stale();
         return is_seen;
     }
 

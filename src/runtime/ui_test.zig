@@ -14,6 +14,7 @@ const InputEvent = loop_zig.InputEvent;
 const Loop = loop_zig.Loop;
 const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
+const ShownScene = @import("gpu").ShownScene;
 const to_pixels = @import("loop.zig").to_pixels;
 const WindowIndex = stdx.WindowIndex;
 const expect = std.testing.expect;
@@ -117,7 +118,7 @@ const Desk = struct {
     panel: core.Entity(Panel),
     switches: [2]core.Entity(Switch),
     queue: platform.EventQueue,
-    content: scene.Scene,
+    content: ShownScene,
     target: gpu.Recorder,
     window: platform.HeadlessWindow = undefined,
     scale_120: u32 = 120,
@@ -143,7 +144,7 @@ const Desk = struct {
         ui.show(panel);
         var queue: platform.EventQueue = try .init(allocator, 64);
         errdefer queue.deinit(allocator);
-        var content: scene.Scene = try .init(allocator, 16);
+        var content: ShownScene = try .init(allocator, 16);
         errdefer content.deinit(allocator);
         const target: gpu.Recorder = try .init(
             allocator,
@@ -510,7 +511,7 @@ test "ui: a view knows the size of its window, and whether the person writes in 
         });
         try draw_in(&ui, &app, .main);
         _ = view.outcome.?(view.context, .main, .taken);
-        const quad = app.content.primitives[0];
+        const quad = app.content.now().primitives[0];
         try expect_equal(if (seen.is_lit) on else off, quad.color);
         try expect_equal(30, quad.bounds[2]);
     }
@@ -700,13 +701,13 @@ test "ui: a view in two windows reads how large it is in the one that is drawn" 
     for ([_]bool{ false, true }) |was_seen| {
         ui.store.notify(wide);
         for ([_]WindowIndex{ .main, .of(1) }, [_]u32{ 60, 120 }) |window, width| {
-            app.content.clear();
+            app.content.now().clear();
             _ = try view.draw(view.context, .{
                 .time_ns = 0,
                 .geometry = .{ .size = .{ .width = width, .height = 30 }, .scale_120 = 120 },
                 .glyphs = &app.target.glyphs,
                 .window = window,
-            }, &app.content);
+            }, app.content.now());
             _ = view.outcome.?(view.context, window, .taken);
             const is_lit = was_seen and width > 80;
             try expect_equal(if (is_lit) on else off, app.content.items()[0].color);
@@ -767,7 +768,7 @@ fn draw_in(ui: *Ui, app: *HeadlessApp, window: WindowIndex) !void {
 
 fn draw_as(ui: *Ui, app: *HeadlessApp, window: WindowIndex, state: stdx.WindowState) !void {
     const view = ui.view();
-    app.content.clear();
+    app.content.now().clear();
     _ = try view.draw(view.context, .{
         .time_ns = 0,
         .geometry = .{
@@ -777,17 +778,17 @@ fn draw_as(ui: *Ui, app: *HeadlessApp, window: WindowIndex, state: stdx.WindowSt
         },
         .glyphs = &app.target.glyphs,
         .window = window,
-    }, &app.content);
+    }, app.content.now());
 }
 
 fn draw_once(desk: *Desk) !void {
     const view = desk.ui.view();
-    desk.content.clear();
+    desk.content.now().clear();
     _ = try view.draw(view.context, .{
         .time_ns = 0,
         .geometry = .{ .size = .{ .width = 60, .height = 30 }, .scale_120 = 120 },
         .glyphs = &desk.target.glyphs,
-    }, &desk.content);
+    }, desk.content.now());
 }
 
 test "ui: what is under the mouse has another fill, until the mouse goes away" {

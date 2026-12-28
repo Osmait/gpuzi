@@ -57,6 +57,8 @@ pub const Layer = platform.Layer;
 pub const LoadError = @import("recording.zig").LoadError;
 pub const Loaded = @import("recording.zig").Loaded;
 pub const Loop = @import("loop.zig").Loop;
+pub const same_max = @import("loop.zig").same_max;
+pub const same_interval_ns = @import("loop.zig").same_interval_ns;
 pub const Message = platform.Message;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
@@ -187,7 +189,7 @@ pub const App = struct {
     window: platform.Window,
     device: gpu.Device,
     target: gpu.Window,
-    content: scene.Scene,
+    content: gpu.ShownScene,
     loop: Loop(platform.Window, gpu.Window),
     complaints: ?*u32,
     /// The windows after the first one, reserved in `init`.
@@ -203,7 +205,7 @@ pub const App = struct {
 
     /// A window after the first one: what it draws, and its target while it is open.
     const Other = struct {
-        content: scene.Scene,
+        content: gpu.ShownScene,
         /// While it is closed, ready for the next time.
         glyphs: ?gpu.Glyphs,
         target: ?gpu.Window = null,
@@ -308,7 +310,7 @@ pub const App = struct {
         options: *const Options,
         primitives_max: u32,
     ) !Other {
-        var content: scene.Scene = try .init(allocator, primitives_max);
+        var content: gpu.ShownScene = try .init(allocator, primitives_max);
         errdefer content.deinit(allocator);
         return .{ .content = content, .glyphs = try .init(allocator, options.other_glyphs) };
     }

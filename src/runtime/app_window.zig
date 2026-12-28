@@ -55,6 +55,10 @@ pub const AppWindow = struct {
         leaves_out: bool = false,
         /// The same, for a shape of a drawing that has more pixels or strips than are worked out.
         draws_too_much: bool = false,
+        /// Painting its last frame again would paint the same, until an image is forgotten.
+        is_settled: bool = false,
+        /// How many images were forgotten then.
+        forgotten_count: u32 = 0,
         /// Whether some frame had more shapes in its drawings than are remembered. It is told once.
         was_shapes_full: bool = false,
         /// Whether some frame had more pictures than the atlas holds. It is told once.
