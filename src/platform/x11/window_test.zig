@@ -92,7 +92,7 @@ pub const Fixture = struct {
     }
 
     /// What another program that takes what is dragged says to this one.
-    fn answer_drag(fixture: *Fixture, name: @import("server.zig").Atom) !void {
+    pub fn answer_drag(fixture: *Fixture, name: @import("server.zig").Atom) !void {
         pretended.say_numbers(message, &.{
             .{ 4, fixture.id() }, .{ 8, fixture.atom(name) }, .{ 12, pretended.under }, .{ 16, 1 },
         });
@@ -289,6 +289,25 @@ test "x11: after something is dragged and let go in its window, the mouse goes o
     // Nobody says that it entered, because for the server it was always there.
     try fixture.point(pressed, 1, 90, 90);
     try std.testing.expectEqual(1, fixture.presses());
+}
+
+test "x11: what is dragged is let go by the button that began it, and by no wheel" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    pretended.under = 9000;
+    try fixture.point(entered, 0, 10, 10);
+    try fixture.point(pressed, 1, 10, 10);
+    try fixture.window.clipboard_access().drag(.main, .{ .text = "a card" });
+    try fixture.answer_drag(.XdndStatus);
+    // The four wheels, and the button to the right.
+    for ([_]u32{ 4, 5, 6, 7, 3 }) |button| {
+        try fixture.point(pressed, button, 500, 500);
+        try fixture.point(released, button, 500, 500);
+        try std.testing.expect(fixture.window.clipboard.?.drag.has_pointer());
+    }
+    try fixture.point(released, 1, 500, 500);
+    try std.testing.expect(!fixture.window.clipboard.?.drag.has_pointer());
 }
 
 test "x11: what is let go over a slow program is given once, and the app hears the mouse" {

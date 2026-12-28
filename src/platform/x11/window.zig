@@ -548,6 +548,9 @@ pub const X11Window = struct {
             const time = event.read(u32, 12);
             if (kind == motion) clipboard.drag.pointer_moved(at, time);
             if (kind != button_release) return;
+            // Each step of a wheel is also a button that goes down and up.
+            const button = event.read(u32, 16);
+            if (pointer.held) |began| if (button != began) return;
             clipboard.drag.let_go(time);
             pointer.let_go();
             return;

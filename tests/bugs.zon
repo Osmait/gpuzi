@@ -1862,6 +1862,19 @@
             .elsewhere = "A Mac, which draws in images of its own and compares each of them",
             .general = .{ .none = "the simulated compositor has no picture that a region of less could leave old" },
         },
+        .{
+            .issue = 451,
+            .what = "In X11 a step of the wheel let go of what was dragged out of the app, where the pointer was",
+            .class = .platform,
+            .checks = .{
+                "test.platform.x11: what is dragged is let go by the button that began it, and by no wheel",
+                "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
+            },
+            .elsewhere = "The clicks, which leave the wheels out already, and Wayland, where the compositor does it",
+            .general = .{
+                .check = "test.platform.x11: what is dragged goes to where its button goes up, whatever happens on the way",
+            },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
