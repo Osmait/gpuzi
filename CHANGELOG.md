@@ -35,6 +35,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - In X11, fingers go on working after a window closes with one on it, or after one goes up while the mouse drags.
 - In X11, a copy is not lost when another program copied something just before.
 - An SVG may write the words of its styles with capital letters, as in `fill="None"`.
+- The box of a check box, a switch and the mark of a choice keep their size beside a label that does not fit, and a long option of a `Select` ends in "…" before its arrow.
 
 ## 0.9.0, 2026-12-27
 

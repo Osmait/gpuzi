@@ -184,10 +184,15 @@ pub fn Toggle(comptime look: ToggleLook) type {
 pub const CheckBox = Toggle(.check_box);
 pub const Switch = Toggle(.switch_);
 
+/// What a control draws beside its label keeps its size when the label is too long.
+fn mark_size(width: f32, height: f32) layout.Style {
+    return .{ .width = .{ .points = width }, .height = .{ .points = height }, .shrink = 0 };
+}
+
 fn add_check_box(builder: *core.Builder, theme: *const Theme, on: bool, focused: bool) !void {
     const side = theme.mark;
     try builder.open(.{
-        .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
+        .style = mark_size(side, side),
         .fill = if (on) theme.accent else theme.surface,
         .radius = theme.radius / 2,
         .border_width = if (on and !focused) 0 else 1.5,
@@ -209,14 +214,12 @@ fn add_check_box(builder: *core.Builder, theme: *const Theme, on: bool, focused:
 fn add_switch(builder: *core.Builder, theme: *const Theme, on: bool, focused: bool) !void {
     const height = theme.mark;
     const knob = height - 6;
+    var style = mark_size(height * 1.8, height);
+    style.padding = .all(3);
+    style.direction = .row;
+    style.justify_content = if (on) .end else .start;
     try builder.open(.{
-        .style = .{
-            .width = .{ .points = height * 1.8 },
-            .height = .{ .points = height },
-            .padding = .all(3),
-            .direction = .row,
-            .justify_content = if (on) .end else .start,
-        },
+        .style = style,
         .fill = if (on) theme.accent else theme.surface,
         .radius = height / 2,
         .border_width = 1,
@@ -306,12 +309,10 @@ pub const RadioGroup = struct {
                 .states = .{ .is_checked = is_chosen, .is_disabled = !enabled },
             });
             const side = theme.mark;
+            var style = mark_size(side, side);
+            style.padding = .all(side / 4);
             try builder.open(.{
-                .style = .{
-                    .width = .{ .points = side },
-                    .height = .{ .points = side },
-                    .padding = .all(side / 4),
-                },
+                .style = style,
                 .fill = theme.surface,
                 .radius = side / 2,
                 .border_width = 1.5,
@@ -568,22 +569,20 @@ pub const Select = struct {
                 .is_open = enabled and select.state.list != null,
             },
         });
+        var style = theme.text_of(enabled);
+        // It is as wide as the app said, so a long option is cut.
+        style.has_ellipsis = true;
         try builder.leaf(.{
             .style = .{ .grow = 1 },
-            .text = .{
-                .bytes = shown,
-                .style = theme.text_of(enabled),
-            },
+            .text = .{ .bytes = shown, .style = style },
         });
         // A small arrow that points down.
         const side = theme.text.size * 0.6;
-        try builder.open(.{
-            .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
-        });
+        try builder.open(.{ .style = mark_size(side, side) });
         try (Line{
             .points = &.{ .{ 0, side * 0.3 }, .{ side * 0.5, side * 0.75 }, .{ side, side * 0.3 } },
             .width = side / 6,
-            .color = theme.text_of(enabled).color,
+            .color = style.color,
         }).add(builder);
         builder.close();
         if (select.state.list) |list| try select.describe_list(context, builder, list);

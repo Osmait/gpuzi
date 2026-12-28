@@ -1918,6 +1918,18 @@
             .elsewhere = "Every word that is read, and the names of properties, transforms, tags, attributes and classes, where the letters count for at least two of the three judges, with 36 drawings more",
             .general = .{ .check = "images.drawings" },
         },
+        .{
+            .issue = 458,
+            .what = "A check box lost its box and a switch its shape beside a long label, and a long option went out of its `Select`",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.controls: a check box with a long label keeps its box",
+                "test.runtime.controls: a switch with a long label is as wide as the others",
+                "test.runtime.controls: a select keeps a long option and its arrow inside",
+            },
+            .elsewhere = "The circle of a group of choices, the sliders and bars, which have the width that the app says, and the marks of menus and of the bar of a window",
+            .general = .{ .none = "the test that tries any label and width is of the module, as only there each letter is 5 wide" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

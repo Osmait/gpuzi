@@ -575,6 +575,7 @@ test {
     _ = @import("text_keys_test.zig");
     _ = @import("chord_test.zig");
     _ = @import("controls_test.zig");
+    _ = @import("narrow_controls_test.zig");
     _ = @import("dialog_test.zig");
     _ = @import("drawings_test.zig");
     _ = @import("kept_shapes.zig");
