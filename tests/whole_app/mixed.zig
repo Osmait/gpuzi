@@ -11,6 +11,8 @@ const cards_at_start = 3;
 const windows_max = 3;
 
 pub const size: gpuzi.Size = .{ .width = 640, .height = 480 };
+/// Of each window after the first one.
+pub const side_size: gpuzi.Size = .{ .width = 240, .height = 300 };
 pub const windows = windows_max;
 pub const thumb = theme.border;
 
@@ -333,7 +335,7 @@ pub const Desk = struct {
         const which = 1 + desk.state.made % (windows_max - 1);
         context.open_window(.of(which), desk.state.parts.?.side, .{
             .title = "Side",
-            .size = .{ .width = 240, .height = 300 },
+            .size = side_size,
         });
     }
 

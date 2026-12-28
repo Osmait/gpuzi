@@ -50,7 +50,13 @@ fn say_how_to_repeat() void {
 const Primitive = gpuzi.testing.Primitive;
 const latin: gpuzi.FontFamily = .{ .name = "sans", .bytes = files.latin };
 
-const Opened = struct { ui: gpuzi.Ui, size: gpuzi.Size, windows: u8 = 1 };
+const Opened = struct {
+    ui: gpuzi.Ui,
+    size: gpuzi.Size,
+    /// Of each window after the first one.
+    other_size: gpuzi.Size = .{ .width = 320, .height = 240 },
+    windows: u8 = 1,
+};
 
 const Gallery = struct {
     const name = "gallery";
@@ -118,7 +124,12 @@ const Mixed = struct {
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
         try mixed.open(&ui, gpa);
-        return .{ .ui = ui, .size = mixed.size, .windows = mixed.windows };
+        return .{
+            .ui = ui,
+            .size = mixed.size,
+            .other_size = mixed.side_size,
+            .windows = mixed.windows,
+        };
     }
 };
 
@@ -324,6 +335,7 @@ fn use_with(
     defer ui.deinit(gpa);
     var app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
         .size = opened.size,
+        .other_size = opened.other_size,
         .windows = opened.windows,
         .open_at_start = 0,
         .has_popups = seed % 2 == 0,
@@ -343,6 +355,7 @@ fn use_with(
             .prng = source.random(),
             .targets = &targets,
             .size = opened.size,
+            .other_size = opened.other_size,
             .window_count = opened.windows,
             .now_ns = now_ns,
             .moments = moments,
@@ -350,6 +363,7 @@ fn use_with(
         const is_last = round + 1 == rounds;
         if (round % looks_until_it_leaves == 0) person.comes();
         person.acts(actions_per_look);
+        if (is_last) person.resizes_others();
         if (is_last or round % looks_until_it_leaves == looks_until_it_leaves - 1) person.leaves();
         person.waits(if (is_last) manner.rest_ms else 20);
         now_ns = person.now_ns;

@@ -1836,6 +1836,14 @@
             .elsewhere = "The frames that had their image, which are sent also when they are the same",
             .general = .{ .none = "the whole apps run many times and a recording is of one run" },
         },
+        .{
+            .issue = 449,
+            .what = "The whole apps said that an app showed something old when only the size of a window was another",
+            .class = .combination,
+            .checks = .{"whole_app.mixed"},
+            .elsewhere = "The pointer and the focus, which only left the first window, and the runs of the other checks",
+            .general = .{ .check = "whole_app.mixed" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

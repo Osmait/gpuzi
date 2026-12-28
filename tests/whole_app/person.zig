@@ -45,6 +45,8 @@ pub const Person = struct {
     prng: std.Random,
     targets: *const Targets,
     size: gpuzi.Size,
+    /// Of each window after the first one, when it opens.
+    other_size: gpuzi.Size,
     window_count: u8,
     now_ns: u64,
     moments: []Moment,
@@ -67,13 +69,21 @@ pub const Person = struct {
         person.input(.main, .finger_cancelled);
         person.add(.{ .time_ns = 0, .event = .{ .drop = .left } });
         person.input(.main, .{ .modifiers_changed = .{} });
-        person.input(.main, .pointer_left);
-        person.input(.main, .focus_lost);
-        // A wide window again, in which everything has room.
-        person.add(.{ .time_ns = 0, .event = .{ .geometry = .{
-            .size = person.size,
-            .scale_120 = 120,
-        } } });
+        // One where the pointer or the focus is not says nothing.
+        for (0..person.window_count) |index| {
+            person.input(.of(index), .pointer_left);
+            person.input(.of(index), .focus_lost);
+        }
+        // A wide window again, in which everything has room. The others too: the next run starts
+        // with the size that each one had when it opened, and what they show is compared with it.
+        for (0..person.window_count) |index| person.add(.{
+            .time_ns = 0,
+            .window = .of(index),
+            .event = .{ .geometry = .{
+                .size = if (index == 0) person.size else person.other_size,
+                .scale_120 = 120,
+            } },
+        });
     }
 
     pub fn waits(person: *Person, milliseconds: u32) void {
@@ -99,7 +109,7 @@ pub const Person = struct {
             52...67 => person.strikes(),
             68...73 => person.writes(),
             74...77 => person.touches(),
-            78...80 => person.resizes(),
+            78...80 => person.resizes(person.window()),
             81...83 => person.input(person.window(), .focus_gained),
             84...85 => person.input(.main, .focus_lost),
             86...87 => person.input(.main, .pointer_left),
@@ -220,13 +230,19 @@ pub const Person = struct {
         person.input(.main, .{ .pinched = .{ .what = .end } });
     }
 
+    /// Each window after the first one, so that no luck is needed for it to be open and of another
+    /// size when a run ends.
+    pub fn resizes_others(person: *Person) void {
+        for (1..person.window_count) |index| person.resizes(.of(index));
+    }
+
     /// Also to one where hardly anything has room, and to another scale.
-    fn resizes(person: *Person) void {
+    fn resizes(person: *Person, which: gpuzi.WindowIndex) void {
         const prng = person.prng;
         const scales = [_]u32{ 120, 150, 180, 240 };
         person.add(.{
             .time_ns = 0,
-            .window = person.window(),
+            .window = which,
             .event = .{ .geometry = .{
                 .size = .{
                     .width = 1 + prng.uintLessThan(u32, person.size.width * 2),
