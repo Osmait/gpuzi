@@ -589,8 +589,13 @@ const Painter = struct {
             .is_picture = is_picture,
             .is_striped = is_striped,
         };
-        const entry = painter.glyphs.find(kind, @bitCast(key)) orelse
-            painter.draw(kind, font, name.index, key) orelse {
+        if (painter.glyphs.find_to_keep(kind, @bitCast(key))) |kept| {
+            const entry, const use = kept;
+            if (entry.is_empty()) return .nothing;
+            place_letter(&found, entry);
+            return .{ .letter = .{ .glyph = found, .use = use } };
+        }
+        const entry = painter.draw(kind, font, name.index, key) orelse {
             if (painter.too_large != null) return .large;
             // One that only waits for its turn has its own place in the next frame.
             if (is_picture or painter.is_full) return .missing;

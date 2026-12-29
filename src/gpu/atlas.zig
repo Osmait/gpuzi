@@ -168,6 +168,16 @@ pub const Atlas = struct {
         return slot.entry;
     }
 
+    /// As `find`, and what `use_again` wants in the next frames.
+    pub fn find_to_keep(atlas: *Atlas, key: u128, frame: u64) ?struct { Entry, Use } {
+        assert(frame > atlas.finished);
+        const bucket = atlas.bucket_of(key) orelse return null;
+        const index = slot_in(atlas.buckets[bucket]);
+        const slot = &atlas.slots[index];
+        atlas.note_use(index, frame);
+        return .{ slot.entry, .{ .life = @intCast(slot.life), .index = @intCast(index) } };
+    }
+
     fn note_use(atlas: *Atlas, index: u32, frame: u64) void {
         const slot = &atlas.slots[index];
         // A text repeats its letters, so most of the time there is nothing to do.

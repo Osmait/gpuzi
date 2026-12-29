@@ -202,6 +202,14 @@ pub const Glyphs = struct {
         return glyphs.atlas_of(kind).find(key, glyphs.frame);
     }
 
+    /// As `find`, and what `use_again` wants in the next frames. It is looked for only once.
+    pub fn find_to_keep(glyphs: *Glyphs, kind: Kind, key: u128) ?struct { Entry, Use } {
+        assert(glyphs.is_building);
+        const entry, const place = glyphs.atlas_of(kind).find_to_keep(key, glyphs.frame) orelse
+            return null;
+        return .{ entry, .{ .kind = kind, .place = place } };
+    }
+
     /// Of a glyph that this frame found or added, for the next ones.
     pub fn use_of(glyphs: *Glyphs, kind: Kind, key: u128) Use {
         assert(glyphs.is_building);
