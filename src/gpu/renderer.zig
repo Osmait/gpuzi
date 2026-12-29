@@ -7,6 +7,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
+const written_memory = @import("device.zig").written_memory;
 const GlyphTextures = @import("glyph_textures.zig").GlyphTextures;
 const Glyphs = @import("glyphs.zig").Glyphs;
 const KeptCommands = @import("kept_commands.zig").KeptCommands;
@@ -30,16 +31,8 @@ const assert = stdx.assert;
 const wait_max_ns = 2 * std.time.ns_per_s;
 const timestamps_per_frame = 2;
 
-/// ADR 0004: reading instances from the memory of the CPU was the slow part.
-const instance_memory = [_]vk.MemoryPropertyFlags{
-    .{ .device_local = true, .host_visible = true, .host_coherent = true },
-    .{ .host_visible = true, .host_coherent = true },
-};
-
-/// The GPU copies from here once, so its own memory would win nothing.
-const staging_memory = [_]vk.MemoryPropertyFlags{
-    .{ .host_visible = true, .host_coherent = true },
-};
+/// Shapes that have room from the first frame. Twice as many each time that there are more.
+const shapes_first = 2_048;
 
 pub const Target = struct {
     image: vk.Image,
@@ -60,7 +53,8 @@ pub const Target = struct {
 const Count = vk.DrawIndirectCommand;
 
 const FrameResources = struct {
-    /// The shapes, and after the last one that fits, a `Count`.
+    /// The shapes, and after the last one that fits, a `Count`. As many as a frame had, because all
+    /// of it stays in memory.
     instances: Buffer = .{},
     /// The pixels of the glyphs that are new in this frame.
     staging: Buffer = .{},
@@ -155,14 +149,12 @@ pub const Renderer = struct {
     fn init_frame(renderer: *Renderer, frame: *FrameResources, upload_bytes: ?u32) !void {
         const device = renderer.device;
         errdefer renderer.deinit_frame(frame);
-        const size = renderer.primitives_max * @sizeOf(scene.Primitive) + @sizeOf(Count);
-        const usage: vk.BufferUsageFlags = .{ .vertex_buffer = true, .indirect_buffer = true };
-        frame.instances = try .init(device, size, usage, &instance_memory);
+        try renderer.make_room(frame, 1);
         if (upload_bytes) |bytes| frame.staging = try .init(
             device,
             bytes,
             .{ .transfer_src = true },
-            &staging_memory,
+            &written_memory,
         );
         frame.fence = try device.handle.createFence(&.{}, null);
         var commands: [1 + kept_max]vk.CommandBuffer = undefined;
@@ -175,6 +167,24 @@ pub const Renderer = struct {
         if (upload_bytes != null) frame.copying = commands[kept_max];
         const drawing = commands[0..@min(count, kept_max)];
         for (drawing, frame.drawing[0..drawing.len]) |command, *place| place.* = command;
+    }
+
+    /// Whoever calls knows that the GPU does not use the frame.
+    fn make_room(renderer: *Renderer, frame: *FrameResources, shapes_count: usize) !void {
+        assert(shapes_count <= renderer.primitives_max);
+        const size_of = struct {
+            fn size_of(count: u32) u32 {
+                return count * @sizeOf(scene.Primitive) + @sizeOf(Count);
+            }
+        }.size_of;
+        if (frame.instances.bytes.len >= size_of(@intCast(shapes_count))) return;
+        var count: u32 = @min(shapes_first, renderer.primitives_max);
+        while (count < shapes_count) count = @min(count * 2, renderer.primitives_max);
+        const usage: vk.BufferUsageFlags = .{ .vertex_buffer = true, .indirect_buffer = true };
+        frame.instances.deinit(renderer.device);
+        // What was recorded names the one that ended.
+        frame.kept = .{};
+        frame.instances = try .init(renderer.device, size_of(count), usage, &written_memory);
     }
 
     /// Its commands go with the pool.
@@ -278,6 +288,7 @@ pub const Renderer = struct {
         assert(!target.size.is_empty());
         assert(timed != null or content.uploads.len == 0);
         try renderer.need_pipeline();
+        try renderer.make_room(frame, content.primitives.len);
         const shapes_end = frame.instances.bytes.len - @sizeOf(Count);
         const bytes = std.mem.sliceAsBytes(content.primitives);
         assert(bytes.len <= shapes_end);
@@ -291,7 +302,7 @@ pub const Renderer = struct {
         @memcpy(frame.instances.bytes[shapes_end..], std.mem.asBytes(&count));
 
         const textures = &renderer.textures.?;
-        const has_videos = try renderer.has_new_videos(&content);
+        const has_videos = try renderer.has_new_videos(timed, &content);
         if (renderer.videos) |*videos| if (!videos.left_out.eql(.empty)) {
             const sent: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
             leave_out(content.primitives, sent, videos.left_out);
@@ -326,8 +337,8 @@ pub const Renderer = struct {
         textures.is_ready = true;
     }
 
-    /// Makes what the videos need when the window shows one for the first time.
-    fn has_new_videos(renderer: *Renderer, content: *const Content) !bool {
+    /// Makes what the videos need, of which there is nothing until the window shows one.
+    fn has_new_videos(renderer: *Renderer, timed: ?u32, content: *const Content) !bool {
         const videos = content.videos orelse return false;
         if (content.videos_named.eql(.empty)) return false;
         if (renderer.videos == null) {
@@ -339,7 +350,11 @@ pub const Renderer = struct {
             for (&renderer.frames) |*frame| frame.kept = .{};
         }
         renderer.videos.?.choose(videos, renderer.device.side_max);
-        return renderer.videos.?.needs_copies(videos, content.videos_named);
+        if (!renderer.videos.?.needs_copies(videos, content.videos_named)) return false;
+        // Only a frame of the window copies.
+        const slot = timed.?;
+        try renderer.videos.?.make_room(renderer.device, slot, videos, content.videos_named);
+        return true;
     }
 
     fn record_copies(

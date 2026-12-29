@@ -8,6 +8,7 @@ const vk = @import("vulkan");
 const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
+const written_memory = @import("device.zig").written_memory;
 const Texture = @import("glyph_textures.zig").Texture;
 const VideoSet = @import("videos.zig").VideoSet;
 const Videos = @import("videos.zig").Videos;
@@ -17,15 +18,14 @@ const init_texture = @import("glyph_textures.zig").init_texture;
 const videos_max = stdx.videos_max;
 const assert = stdx.assert;
 
-const staging_memory = [_]vk.MemoryPropertyFlags{
-    .{ .host_visible = true, .host_coherent = true },
-};
+/// What it grows by, at least.
+const staging_step = 1 << 20;
 
 pub const VideoTextures = struct {
     planes: [videos_max][2]Texture = @splat(@splat(.{})),
-    /// For each slot, with a place for each video. The GPU may still copy from the other one.
+    /// For each slot, as large as the most that it had to copy at once, and not as the rooms: the
+    /// driver keeps all of it in memory, and most videos are smaller than what they may become.
     staging: [frames_in_flight]Buffer = @splat(.{}),
-    starts: [videos_max]u32 = @splat(0),
     /// What is in the textures, as `Video.version`.
     versions: [videos_max]u32 = @splat(0),
     /// The ones whose frame of now is too large for an image. `renderer.zig` leaves them out, also
@@ -41,11 +41,10 @@ pub const VideoTextures = struct {
     pub fn init(device: *const Device, rooms: *const Videos.Rooms) !?VideoTextures {
         var textures: VideoTextures = .{};
         errdefer textures.deinit(device);
-        var size: u32 = 0;
-        for (rooms, &textures.planes, &textures.starts) |maybe, *planes, *start| {
+        var has_room = false;
+        for (rooms, &textures.planes) |maybe, *planes| {
             const room = maybe orelse continue;
-            start.* = size;
-            size += std.mem.alignForward(u32, room.bytes_max(), 4);
+            has_room = true;
             const whole: vk.Extent3D = .{
                 .width = @min(room.width_max, device.side_max),
                 .height = @min(room.height_max, device.side_max),
@@ -59,11 +58,7 @@ pub const VideoTextures = struct {
                 },
             }
         }
-        if (size == 0) return null;
-        for (&textures.staging) |*buffer| {
-            buffer.* = try .init(device, size, .{ .transfer_src = true }, &staging_memory);
-        }
-        return textures;
+        return if (has_room) textures else null;
     }
 
     /// The GPU must have finished. Its set ends with the pool of the others.
@@ -102,6 +97,27 @@ pub const VideoTextures = struct {
         return result.differenceWith(textures.left_out);
     }
 
+    /// Before `record_copies` for the same slot, which must be free: nobody reads what it had.
+    pub fn make_room(
+        textures: *VideoTextures,
+        device: *const Device,
+        slot: u32,
+        videos: *const Videos,
+        named: VideoSet,
+    ) !void {
+        const new = textures.new_ones(videos, named);
+        var size: u32 = 0;
+        for (&videos.all, 0..) |*video, index| {
+            if (new.isSet(index)) size += staged_size(videos, video, index);
+        }
+        const buffer = &textures.staging[slot];
+        if (size <= buffer.bytes.len) return;
+        // In steps, so that one that grows with its window does not ask for memory each time.
+        const whole = std.mem.alignForward(u32, size, staging_step);
+        buffer.deinit(device);
+        buffer.* = try .init(device, whole, .{ .transfer_src = true }, &written_memory);
+    }
+
     /// Before the render pass that shows them. The slot must be free.
     pub fn record_copies(
         textures: *VideoTextures,
@@ -112,6 +128,7 @@ pub const VideoTextures = struct {
     ) void {
         const new = textures.new_ones(videos, named);
         const buffer = &textures.staging[slot];
+        var start: u32 = 0;
         for (&videos.all, &textures.planes, 0..) |*video, *planes, index| {
             const is_new = new.isSet(index);
             // The shader may look at all of them, so the first frame has to prepare all.
@@ -120,7 +137,7 @@ pub const VideoTextures = struct {
                 if (plane.image == .null) continue;
                 prepare(command, plane.image, textures.is_ready);
                 if (is_new and number < video.texels.planes_count()) {
-                    const region = region_of(video, textures.starts[index], number == 1);
+                    const region = region_of(video, start, number == 1);
                     command.copyBufferToImage(
                         buffer.handle,
                         plane.image,
@@ -133,12 +150,19 @@ pub const VideoTextures = struct {
             if (!is_new) continue;
             const kind = videos.rooms[index].?.kind;
             const size = stdx.VideoRoom.bytes_of(kind, video.width, video.height);
-            @memcpy(buffer.bytes[textures.starts[index]..][0..size], video.bytes[0..size]);
+            @memcpy(buffer.bytes[start..][0..size], video.bytes[0..size]);
+            start += staged_size(videos, video, index);
             textures.versions[index] = video.version;
         }
         textures.is_ready = true;
     }
 };
+
+/// Where the next one starts after it: a copy starts at a whole texel.
+fn staged_size(videos: *const Videos, video: *const Videos.Video, index: usize) u32 {
+    const kind = videos.rooms[index].?.kind;
+    return std.mem.alignForward(u32, stdx.VideoRoom.bytes_of(kind, video.width, video.height), 4);
+}
 
 fn half(extent: vk.Extent3D) vk.Extent3D {
     return .{

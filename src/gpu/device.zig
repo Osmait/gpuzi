@@ -459,6 +459,14 @@ pub const Device = struct {
     }
 };
 
+/// Of the computer, for what the CPU writes and the GPU reads once (ADR 0152). A card that rests
+/// has a slow link, and whoever writes to its memory waits for it. With a cache it is written
+/// fastest.
+pub const written_memory = [_]vk.MemoryPropertyFlags{
+    .{ .host_visible = true, .host_coherent = true, .host_cached = true },
+    .{ .host_visible = true, .host_coherent = true },
+};
+
 /// Memory that the CPU sees too, mapped for as long as it exists.
 pub const Buffer = struct {
     handle: vk.Buffer = .null,

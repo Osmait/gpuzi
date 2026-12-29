@@ -2580,6 +2580,25 @@
             .elsewhere = "The view around it was taken out of the list of those to paint before it told how far it reaches. No other list of the frame is made shorter while somebody still has to read it",
             .general = .{ .none = "the random app gives far shadows now to what is out of sight, and in 6,000 seeds the rest of what this needs never came together" },
         },
+        .{
+            .what = "A view that asked for the size of each of its rows was gone through from its start for each one, also for the ones that are not there: 5 % of what RexBots takes while a chat scrolls",
+            .class = .speed,
+            .checks = .{
+                "test.core.frame: a view that asks for each of its rows is gone through twice at most",
+                "test.core.frame: an element is found by its key, also among more than the index holds",
+            },
+            .elsewhere = "The focus and the pointer look for one element in each event, and what scrolls has a list of its own",
+            .general = .{ .none = "a debug build compares each answer of the index with going through the view, but how often an app asks is of the app" },
+        },
+        .{
+            .what = "Each window that showed a video held twice its whole room in memory, however small what it showed was: 24 MB for a page of RexBots",
+            .class = .speed,
+            .checks = .{
+                "golden.growing_in_flight",
+            },
+            .elsewhere = "The shapes of a frame are held in the same way now. The pixels of new letters have a small limit of their own, and images are written in pieces of that size",
+            .general = .{ .none = "no check reads how much memory the driver keeps" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

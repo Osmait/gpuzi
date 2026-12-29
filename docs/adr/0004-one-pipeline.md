@@ -3,6 +3,8 @@
 Status: proposed, 2026-12-18. Evidence: `s2_pipeline` in the `phase-0` branch.
 Closes: S2, D4.
 
+ADR 0152 changes point 3: the memory is of the computer.
+
 ## Decision
 
 1. One pipeline draws every primitive. Each instance carries its `kind`, and the fragment shader

@@ -13,6 +13,7 @@ const cases = @import("cases.zig");
 const image_app_case = @import("image_app_case.zig");
 const stripes_case = @import("stripes_case.zig");
 const flight = @import("flight.zig");
+const growing = @import("growing.zig");
 const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
 const straight_lines = @import("straight_lines.zig");
@@ -66,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("golden: {s}\n", .{std.mem.sliceTo(&device.name, 0)});
     const passed = draw_all(arena, init.io, &device, arguments);
     const flown = flight.check(arena, &device);
-    const played = video_flight.check(arena, &device);
+    const played = play(arena, &device);
     const widened = wide_colors.check(arena, &device);
     const straight = straight_lines.check(arena, &device);
     const joined = posed_pieces.check(arena, &device);
@@ -112,6 +113,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.striped_letters",
             "golden.glyphs_in_flight",
             "golden.videos_in_flight",
+            "golden.growing_in_flight",
             "golden.wide_colors",
             "golden.tolerance",
             "gpu.no_leaks",
@@ -119,6 +121,11 @@ pub fn main(init: std.process.Init) !void {
         };
         try ledger.write(init.io, path, &checks);
     }
+}
+
+fn play(arena: std.mem.Allocator, device: *const gpu.Device) !void {
+    try video_flight.check(arena, device);
+    try growing.check(arena, device);
 }
 
 /// Silence proves something only if the layer speaks when an object is forgotten.
