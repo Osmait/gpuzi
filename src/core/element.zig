@@ -218,14 +218,13 @@ pub const Kept = kept: {
     break :kept @Struct(.auto, null, element.field_names, &types, &@splat(.{}));
 };
 
-fn kept_from(element: *const Element, style: *const layout.Style) Kept {
-    var kept: Kept = undefined;
+/// Written in its place: it is too large to be made somewhere else and copied.
+fn keep_in(kept: *Kept, element: *const Element, style: *const layout.Style) void {
     inline for (@typeInfo(Element).@"struct".field_names) |name| {
         const is_style = comptime std.mem.eql(u8, name, "style");
         @field(kept, name) = if (is_style) .from(style) else @field(element, name);
     }
-    kept.style = kept.style.cutting(element.clips or element.scroll != null);
-    return kept;
+    if (element.clips or element.scroll != null) kept.style = kept.style.cutting(true);
 }
 
 pub const Described = struct {
@@ -531,21 +530,23 @@ pub const Builder = struct {
             null
         else
             &builder.described[builder.stack[builder.depth - 1]].element;
-        var style = element.style;
+        var changed: layout.Style = undefined;
+        var style = &element.style;
         if (outer) |around| if (around.scroll) |scrolled| {
-            style.shrink = 0;
-            if (scrolled.rows) |rows| if (rows.own != null) keep_height(&style, rows.height);
+            changed = element.style;
+            changed.shrink = 0;
+            if (scrolled.rows) |rows| if (rows.own != null) keep_height(&changed, rows.height);
+            style = &changed;
         };
-        builder.described[builder.count] = .{
-            .element = kept_from(&element, &style),
-            .parent = if (is_root) none else builder.stack[builder.depth - 1],
-            .kind = .{ .has_wrong_style = !numbers.is_right_style(&style) },
-        };
-        builder.described[builder.count].element.text = text;
-        builder.described[builder.count].element.keys = keys;
-        builder.described[builder.count].element.scroll = scroll;
-        builder.described[builder.count].element.paint = paint;
-        const item = &builder.described[builder.count].element;
+        const described = &builder.described[builder.count];
+        described.parent = if (is_root) none else builder.stack[builder.depth - 1];
+        described.kind = .{ .has_wrong_style = !numbers.is_right_style(style) };
+        const item = &described.element;
+        keep_in(item, &element, style);
+        item.text = text;
+        item.keys = keys;
+        item.scroll = scroll;
+        item.paint = paint;
         // `clamp` would hide one that is not a number, and it has to refuse the frame.
         const is_number = std.math.isFinite(element.opacity);
         if (is_number) item.opacity = std.math.clamp(element.opacity, 0, 1);

@@ -98,9 +98,13 @@ pub const PackedStyle = struct {
     }
 
     pub fn from(asked: *const Style) PackedStyle {
-        var settled = asked.*;
-        const followed = style_zig.settle_aspect(&settled);
-        const style = &settled;
+        // Almost no box has one, and a style is large to copy.
+        var settled: Style = undefined;
+        const has_aspect = asked.aspect != 0;
+        if (has_aspect) settled = asked.*;
+        const followed: style_zig.Followed =
+            if (has_aspect) style_zig.settle_aspect(&settled) else .{};
+        const style = if (has_aspect) &settled else asked;
         const lengths = [lengths_count]Length{
             style.width,     style.height,      style.min_width,    style.min_height,
             style.max_width, style.max_height,  style.basis,        style.inset.left,

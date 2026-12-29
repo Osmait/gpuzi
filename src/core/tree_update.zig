@@ -1016,8 +1016,10 @@ pub const Update = struct {
         const slot = &tree.nodes.items(.text)[item.node];
         const maker = update.text_maker.?;
         const family = text.style.family;
+        // A text that stays has the same family, so what it is cut with is the same too.
+        const known = if (item.rest.keeps_text) tree.texts.entries[slot.*].ellipsis else null;
         const is_cut = text.style.has_ellipsis;
-        const ellipsis = if (is_cut) maker.ellipsis(maker.context, family) else null;
+        const ellipsis = if (is_cut) known orelse maker.ellipsis(maker.context, family) else null;
         if (item.rest.keeps_text) {
             if (tree.texts.restyle(slot.*, text, ellipsis)) item.rest.needs_layout = true;
             return;

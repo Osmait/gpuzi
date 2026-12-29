@@ -31,6 +31,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On Linux and Windows the main thread no longer waits for a graphics card that rests. Going to another chat in RexBots
   takes 16 % fewer cycles, and so does writing.
 - A view that asks for the size of each of its rows is gone through twice at most, and not once for each row.
+- An element is noted where it stays, instead of being copied there twice, and a text that is cut keeps its ellipsis
+  instead of asking the font for it in each frame. Sorting a table takes 5 % fewer instructions.
 - A video takes memory for what it shows and not for its whole room: a page of RexBots, 20 MB less.
 
 **Fixed**
