@@ -84,6 +84,9 @@ pub const Recorder = struct {
     /// Those that nobody has ended.
     pictures_alive: u32 = 0,
     refuses_pictures: bool = false,
+    /// Whether each letter is looked for in the atlas after it was drawn. A tool that measures does
+    /// without it: it took two of each three instructions of a frame that scrolls.
+    checks_drawn: bool = true,
     /// The same for one frame in this many. Zero for none.
     busy_every: u32 = 0,
     start_count: u32 = 0,
@@ -216,7 +219,7 @@ pub const Recorder = struct {
         assert(content.len <= recorder.primitives.len);
         assert(recorder.knows_of(background, content, change));
         recorder.background = background;
-        try recorder.glyphs.check_drawn(content);
+        if (recorder.checks_drawn) try recorder.glyphs.check_drawn(content);
         @memcpy(recorder.primitives[0..content.len], content);
         recorder.count = @intCast(content.len);
         recorder.size = recorder.frame_size();

@@ -17,6 +17,7 @@ pub const Desk = struct {
 
     pub fn init(gpa: std.mem.Allocator, ui: *runtime.Ui, size: platform.Size) !Desk {
         var desk: Desk = .{ .ui = ui, .app = try .init(gpa, .{ .size = size }) };
+        desk.app.target.checks_drawn = false;
         _ = try desk.show();
         _ = try desk.show();
         return desk;
