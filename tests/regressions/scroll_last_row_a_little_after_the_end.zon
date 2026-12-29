@@ -1,0 +1,21 @@
+.{
+    .system = "scroll",
+    .failure = "error: AskedRowUnseen",
+    .options = .{
+        .row_height = 33.3,
+        .list_height = 133,
+        .row_width = 96,
+        .count = 1,
+        .padding = 0,
+        .justify = .end,
+        .grows = true,
+    },
+    .events = .{
+        .{ .count = 4 },
+        .open_or_close,
+        .show,
+        .open_or_close,
+        .{ .reveal = 3 },
+        .show,
+    },
+}

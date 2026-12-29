@@ -110,12 +110,16 @@ const Position = struct {
 
     /// What is between two places of the content, or its start when it does not fit.
     fn reveal(position: *Position, top: f64, bottom: f64) void {
-        // Of what is all seen, the end that seems to be further is what a layout rounds.
-        const is_seen = position.offset_max() == 0 and bottom < position.content + 0.5;
-        if (bottom > position.offset + position.viewport and !is_seen) {
+        if (bottom > position.offset + position.viewport and !position.shows_all(bottom)) {
             position.offset = bottom - position.viewport;
         }
         if (top < position.offset) position.offset = top;
+    }
+
+    /// Whether nothing can move it to show what ends there. When all of it is seen, an end that
+    /// seems to be further is what a layout rounds.
+    fn shows_all(position: Position, bottom: f64) bool {
+        return position.offset_max() == 0 and bottom < position.content + 0.5;
     }
 
     fn painted(position: Position) f64 {
@@ -733,7 +737,8 @@ pub const ScrollSystem = struct {
         if (offset < -doubt or offset > position.offset_max() + doubt) return error.PlaceElsewhere;
         const top = @as(f64, system.page.row_height) * @as(f64, @floatFromInt(row));
         const bottom = top + system.page.row_height;
-        const is_seen = top > offset - doubt and bottom < offset + position.viewport + doubt;
+        const is_seen = position.shows_all(bottom) or
+            (top > offset - doubt and bottom < offset + position.viewport + doubt);
         const fits = system.page.row_height <= position.viewport;
         if (!is_seen and (fits or @abs(top - offset) > doubt)) return error.AskedRowUnseen;
         position.offset = offset;
