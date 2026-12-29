@@ -2493,7 +2493,7 @@
                 "test.runtime.app desktop: a question about a secret while another one waits is answered too",
             },
             .elsewhere = "Nothing more: `choose_files` says itself that nothing happens then, and a question outside of a turn is another case",
-            .general = .{ .none = "the simulator asks the desktop for nothing" },
+            .general = .{ .check = "portals.dialogs" },
         },
         .{
             .issue = 507,

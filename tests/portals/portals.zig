@@ -949,15 +949,12 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
             const wish = random.enumValue(Wish);
             const desktop = &case.stage.ui.inner.sources.desktop.?;
             const is_free = !desktop.is_choosing(.main);
-            const books = if (has_books) &desktop.books else desktop;
-            const has_no_question = books.secrets.state == .idle;
             try case.click(wish);
             switch (wish) {
                 .open, .save, .folder => dialogs_shown += @intFromBool(is_free),
                 .notice => notices_shown += 1,
-                .find_secret, .keep_secret, .forget_secret => {
-                    secrets_asked += @intFromBool(has_no_question);
-                },
+                // Also one that comes while another waits: it hears that it failed.
+                .find_secret, .keep_secret, .forget_secret => secrets_asked += 1,
                 .link, .take_away, .file, .place, .none => {},
             }
             continue;
