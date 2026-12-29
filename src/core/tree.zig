@@ -374,6 +374,9 @@ pub const View = struct {
     touched: u64 = 0,
     /// With all the views inside it. It is never less than what they paint, and it may be more.
     reach: Reach = .nowhere,
+    /// The last frame in which it reached further than those around it had noted. Whoever passed
+    /// over it until then may have to look now.
+    grown: u64 = 0,
     place: Place = .{},
 };
 

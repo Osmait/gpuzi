@@ -997,6 +997,8 @@ test "frame: a view may gain, lose and move what hears keys among others that no
 const Table = struct {
     order: [rows]u32,
     changed: ?u32 = null,
+    /// Its shadow falls so far down.
+    shaded: ?struct { row: u32, down: f32 } = null,
     /// A box before all of them, as tall as this.
     gap: ?f32 = null,
 
@@ -1020,7 +1022,13 @@ const Table = struct {
     ) error{DescriptionFull}!void {
         const table: *const Table = @ptrCast(@alignCast(context));
         const color = if (table.changed == view.index) blue else red;
-        if (view.index > 0) return builder.leaf(solid(100, 20, color));
+        if (view.index > 0) {
+            var row = solid(100, 20, color);
+            if (table.shaded) |shaded| if (shaded.row == view.index) {
+                row.shadow = .{ .y = shaded.down, .blur = 0, .color = blue };
+            };
+            return builder.leaf(row);
+        }
         try builder.open(.{ .style = .{ .direction = .column } });
         if (table.gap) |height| try builder.leaf(solid(100, height, blue));
         for (table.order) |row| try builder.leaf(.{ .view = view_of(row) });
@@ -1037,6 +1045,152 @@ test "frame: the rows that nobody sees are not even asked, also when they are vi
     try testing.expectEqual(5, frame.scene.items().len);
     try testing.expect(frame.unseen_count < tree_zig.shapes_per_block);
     try testing.expect(frame.unseen_blocks_count > Table.rows / tree_zig.shapes_per_block - 3);
+}
+
+test "frame: a view that changes where nobody sees it is no more work than one that is seen" {
+    var frame: Frame = try .init(testing.allocator, Table.limits, .{ .width = 100, .height = 800 });
+    defer frame.deinit(testing.allocator);
+    var table: Table = .init();
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    // One is seen. Another is not, among others that are, and nobody even looks at the last one.
+    for ([_]u32{ 10, 44, 90 }) |row| for ([_]?u32{ row, null }) |changed| {
+        const wholes = frame.wholes_count;
+        table.changed = changed;
+        frame.mark(view_of(row));
+        try testing.expect(frame.build(table.source()) == .prepared);
+        try testing.expectEqual(40, frame.scene.items().len);
+        try testing.expectEqual(wholes, frame.wholes_count);
+    };
+}
+
+test "frame: a view that nobody saw is painted when its shadow falls where it is seen" {
+    var frame: Frame = try .init(testing.allocator, Table.limits, .{ .width = 100, .height = 800 });
+    defer frame.deinit(testing.allocator);
+    var table: Table = .init();
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    for ([_]u32{ 44, 90 }) |row| {
+        const top: f32 = @floatFromInt(20 * (row - 1));
+        // Further away, where it is seen, and out of sight again.
+        for ([_]f32{ 10, 100 - top, 10 }, [_]usize{ 40, 41, 40 }) |down, count| {
+            table.shaded = .{ .row = row, .down = down };
+            frame.mark(view_of(row));
+            try testing.expect(frame.build(table.source()) == .prepared);
+            try testing.expectEqual(count, frame.scene.items().len);
+        }
+    }
+}
+
+/// Three views side by side, up where nobody sees them. The first one paints nothing and shows
+/// another one, whose shadow falls where it is seen. The second one gets taller, and with it the
+/// other two, of which only the last one has something new to paint.
+const Tower = struct {
+    is_tall: bool = false,
+
+    fn source(tower: *Tower) Source {
+        return .{ .context = tower, .describe = describe };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const tower: *const Tower = @ptrCast(@alignCast(context));
+        switch (view.index) {
+            0 => {
+                try builder.open(.{});
+                try builder.leaf(.{ .view = view_of(1), .style = .{
+                    .position = .absolute,
+                    .inset = .{ .left = .{ .points = 0 }, .top = .{ .points = -400 } },
+                } });
+            },
+            1 => {
+                try builder.open(.{ .style = .{ .direction = .row } });
+                for ([_]u32{ 2, 4, 5 }) |index| try builder.leaf(.{ .view = view_of(index) });
+            },
+            2 => {
+                try builder.open(.{ .style = .{ .grow = 1 } });
+                try builder.leaf(.{ .view = view_of(3) });
+            },
+            3 => {
+                var top = solid(20, 20, red);
+                if (tower.is_tall) top.shadow = .{ .y = 420, .blur = 0, .color = blue };
+                return builder.leaf(top);
+            },
+            4 => return builder.leaf(solid(20, if (tower.is_tall) 40 else 20, red)),
+            else => {
+                var last = solid(20, 20, red);
+                last.style.grow = 1;
+                return builder.leaf(last);
+            },
+        }
+        builder.close();
+    }
+};
+
+test "frame: a shadow that falls far is seen, whatever else gets taller with who has it" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var tower: Tower = .{};
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(tower.source()) == .prepared);
+    try testing.expectEqual(0, frame.scene.items().len);
+    tower.is_tall = true;
+    for ([_]u32{ 3, 4 }) |index| frame.mark(view_of(index));
+    try testing.expect(frame.build(tower.source()) == .prepared);
+    try testing.expectEqual(1, frame.scene.items().len);
+}
+
+/// A view that paints nothing, with another one inside of it that goes from under the window to
+/// over it, and has then a shadow that falls where it is seen.
+const Lift = struct {
+    step: enum { below, above, shaded } = .below,
+
+    fn source(lift: *Lift) Source {
+        return .{ .context = lift, .describe = describe };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const lift: *const Lift = @ptrCast(@alignCast(context));
+        if (view.index == 2) {
+            var cabin = solid(20, 20, red);
+            if (lift.step == .shaded) cabin.shadow = .{ .y = 420, .blur = 0, .color = blue };
+            return builder.leaf(cabin);
+        }
+        // Always as large, so that nothing around the one that changes has to look again.
+        try builder.open(.{ .style = .{ .height = .{ .points = 40 } } });
+        if (view.index == 0) try builder.leaf(.{ .view = view_of(1) }) else {
+            // Who paints has to come by, although there is nothing to see.
+            var empty = box(20, 20, .transparent);
+            empty.clips = true;
+            if (lift.step == .below) try builder.leaf(empty);
+            const top: f32 = if (lift.step == .below) 500 else -400;
+            try builder.leaf(.{ .view = view_of(2), .style = .{
+                .position = .absolute,
+                .inset = .{ .left = .{ .points = 0 }, .top = .{ .points = top } },
+            } });
+        }
+        builder.close();
+    }
+};
+
+test "frame: what moved inside of a view that nobody saw is where it is now" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var lift: Lift = .{};
+    frame.set_root(view_of(0));
+    for ([_]@FieldType(Lift, "step"){ .below, .above, .shaded }) |step| {
+        lift.step = step;
+        frame.mark(view_of(if (step == .shaded) 2 else 1));
+        try testing.expect(frame.build(lift.source()) == .prepared);
+        try testing.expectEqual(@intFromBool(step == .shaded), frame.scene.items().len);
+    }
 }
 
 test "frame: rows that nobody saw are not taken from the frame before when they are back" {

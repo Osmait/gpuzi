@@ -226,6 +226,12 @@ pub const Model = struct {
                 element.image = other.image;
                 element.opacity = other.opacity;
                 element.paint = other.paint;
+                // Far enough to be seen when what has it is not. Nothing around it changes.
+                if (edit.value % 2 == 1) element.shadow = .{
+                    .y = quarters(&prng, 480) - 60,
+                    .blur = 0,
+                    .color = element.fill,
+                };
             },
             .rewrite => {
                 const is_leaf = entity.end_of(at) == at + 1 and element.view == null;

@@ -2556,6 +2556,30 @@
             .elsewhere = "What is modal gave the focus to its first element again, instead of to the next one",
             .general = .{ .check = "simulation.focus" },
         },
+        .{
+            .issue = 505,
+            .what = "A view that changed or moved where nobody sees it made the whole window be put together again, in each frame, and cost more than one that is seen",
+            .class = .speed,
+            .checks = .{
+                "test.core.frame: a view that changes where nobody sees it is no more work than one that is seen",
+                "test.core.frame: a view that nobody saw is painted when its shadow falls where it is seen",
+                "test.core.frame: what moved inside of a view that nobody saw is where it is now",
+                "simulation.frame.incremental_equals_rebuild",
+                "fault.what_floats_is_passed_over",
+                "fault.seen_again_and_still_passed_over",
+            },
+            .elsewhere = "A view that whoever paints came by, and one that was passed over with its block or with the view around it. What it has for the keyboard is asked before, because Tab goes through what is out of sight too",
+            .general = .{ .check = "simulation.frame.incremental_equals_rebuild" },
+        },
+        .{
+            .what = "A shadow that fell where it is seen was not painted, when what has it is out of sight and something beside the view around it changed its size in the same frame",
+            .class = .combination,
+            .checks = .{
+                "test.core.frame: a shadow that falls far is seen, whatever else gets taller with who has it",
+            },
+            .elsewhere = "The view around it was taken out of the list of those to paint before it told how far it reaches. No other list of the frame is made shorter while somebody still has to read it",
+            .general = .{ .none = "the random app gives far shadows now to what is out of sight, and in 6,000 seeds the rest of what this needs never came together" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

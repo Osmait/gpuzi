@@ -26,9 +26,13 @@ Until 1.0, a new middle number may break an app and a new last number never does
   a window changed. While somebody writes in a chat that is not open, RexBots takes 36 % fewer instructions.
 - On a Mac the main thread is no longer put to sleep and woken up in each turn of the loop, and new letters no
   longer make the driver reserve 64 MB.
+- A view that changes or moves where nobody sees it, such as a row that is scrolled out, no longer makes the whole
+  window be put together again.
 
 **Fixed**
 
+- The shadow of something out of sight is painted where it is seen, also when what is beside it changes its size at the
+  same time.
 - A font that the app brings is not said to be missing when the computer does not have it.
 - An absolute element without insets wraps what is inside before the edge of its parent, and no longer goes out.
 - In X11, moving the wheel while something is dragged out of the app does not let it go there.

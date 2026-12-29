@@ -170,8 +170,9 @@ fn end_clip(tree: *Tree, clip: Cursor, end: u32) bool {
 
 /// Tells the ones around a view how far it reaches now. After painting again all that changed,
 /// because the shapes of the ones around it must be the new ones. What reaches less than before is
-/// not told: they correct that when they are painted again themselves.
-pub fn spread_reach(tree: *Tree, slot: u32) void {
+/// not told: they correct that when they are painted again themselves. `epoch` is of the frame in
+/// preparation.
+pub fn spread_reach(tree: *Tree, slot: u32, epoch: u64) void {
     var inner = &tree.views[slot];
     // Every turn goes one view out.
     while (inner.mount != none) {
@@ -180,6 +181,7 @@ pub fn spread_reach(tree: *Tree, slot: u32) void {
         const reach = inner.reach.moved(top).within(inner.mount_clips);
         if (tree.block_reach[block].holds(reach)) return;
         tree.block_reach[block].include(reach);
+        inner.grown = epoch;
         inner = &tree.views[tree.nodes.items(.owner)[inner.mount]];
         inner.reach.include(reach);
     }

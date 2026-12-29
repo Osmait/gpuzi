@@ -733,10 +733,15 @@ pub const Frame = struct {
         for (frame.repaints[0..frame.repaints_count], 0..) |slot, position| {
             const changed = paint.repaint(&frame.tree, frame.engine.rects, slot);
             if (!changed and position >= described_count) continue;
-            frame.repaints[kept] = slot;
+            // The others stay in the list, after these: one that looks the same may show another
+            // one that reaches further now, and has to tell it.
+            std.mem.swap(u32, &frame.repaints[kept], &frame.repaints[position]);
             kept += 1;
         }
-        for (frame.repaints[0..frame.repaints_count]) |slot| paint.spread_reach(&frame.tree, slot);
+        const epoch = frame.update.epoch;
+        for (frame.repaints[0..frame.repaints_count]) |slot| {
+            paint.spread_reach(&frame.tree, slot, epoch);
+        }
         frame.repaints_count = kept;
     }
 
@@ -890,6 +895,28 @@ pub const Frame = struct {
         return tree.views[at].place.whole == frame.wholes_count;
     }
 
+    /// Whether whoever painted passed over this view, and would do it again. Then it has nothing in
+    /// `scene`, whatever changed in it.
+    fn is_passed_over(frame: *const Frame, slot: u32) bool {
+        const tree = &frame.tree;
+        const view = &tree.views[slot];
+        if (frame.has_place(slot)) {
+            const place = &view.place;
+            if (place.primitive_count > 0 or place.area_count > 0) return false;
+            // What it has is after everything else.
+            if (place.holds_float) return false;
+            return view.reach.is_unseen(place.origin.y, place.clip, place.clip_depth);
+        }
+        // Somebody around it was passed over with all that it had noted, and this one is within.
+        var at = slot;
+        while (true) {
+            if (tree.views[at].grown == frame.update.epoch) return false;
+            const mount = tree.views[at].mount;
+            if (mount == none) return at == tree.root;
+            at = tree.nodes.items(.owner)[mount];
+        }
+    }
+
     const Pass = enum { count, write };
 
     fn painter(frame: *const Frame, target: *scene.Scene, pass: Pass) paint.Painter {
@@ -911,6 +938,9 @@ pub const Frame = struct {
         std.sort.insertion(u32, slots, &frame.tree, is_less_deep);
         for (slots) |slot| {
             var storage: [2]scene.Primitive = undefined;
+            // Tab goes also through what nobody sees.
+            if (frame.stops_are_due and !stops_zig.has_as_many(&frame.tree, slot)) return false;
+            if (frame.is_passed_over(slot)) continue;
             if (!frame.has_place(slot)) return false;
             // It is counted and then written, so with most of the window in it that takes longer
             // than writing the window.
@@ -929,20 +959,24 @@ pub const Frame = struct {
             const place = frame.tree.views[slot].place;
             if (counter.primitive_count != place.primitive_count) return false;
             if (counter.area_count != place.area_count) return false;
-            if (frame.stops_are_due and !stops_zig.has_as_many(&frame.tree, slot)) return false;
         }
         if (frame.stops_are_due) frame.renew_stops(slots);
         for (slots) |slot| {
-            // The one around it was just painted, and it is not seen any more.
+            // What is inside of it now has to be found from it, and what is left out must not. So
+            // each time has a number of its own, which is none of those of the whole window.
+            frame.alones_count += 1;
+            // Also when the one around it was just painted, and it is not seen any more.
             if (!frame.has_place(slot)) continue;
+            if (frame.is_passed_over(slot)) {
+                // Nor does what is inside of it have the place that it had.
+                frame.tree.views[slot].place.since = alone_mark | frame.alones_count;
+                continue;
+            }
             const place = frame.tree.views[slot].place;
             const shift = frame.shift_around(slot);
             const first = paint.moved(place.primitive_first, shift);
             const room = frame.scene.primitives[first..][0..place.primitive_count];
             var writer = frame.painter(undefined, .write);
-            // What is inside of it now has to be found from it, and what is left out must not. So
-            // each time has a number of its own, which is none of those of the whole window.
-            frame.alones_count += 1;
             writer.whole = alone_mark | frame.alones_count;
             writer.primitive_first = first;
             writer.area_first = place.area_first;
