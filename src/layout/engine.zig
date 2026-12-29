@@ -971,7 +971,11 @@ pub const Engine = struct {
         return @max(@min(content, stated, max), side.padding);
     }
 
-    fn column_child_width(
+    // This one, `absolute_width`, `place_item` and `place_absolute` are asked for every child, and
+    // also for one alone. With two callers the compiler left them out of the loops, which cost 13%
+    // more when a window changes its size (`tests/limits.zon`).
+
+    inline fn column_child_width(
         engine: *Engine,
         tree: Tree,
         parent_style: *const Style,
@@ -999,7 +1003,7 @@ pub const Engine = struct {
     }
 
     /// An absolute box refers to its parent with the padding included.
-    fn absolute_width(engine: *Engine, tree: Tree, child: u32, whole: f32) f32 {
+    inline fn absolute_width(engine: *Engine, tree: Tree, child: u32, whole: f32) f32 {
         const side: Side = .of(&tree.style_of(child), .horizontal);
         const asked = if (tree.style[child].may_widen())
             engine.width_asked(tree, tree.parent[child], child)
@@ -1517,7 +1521,7 @@ pub const Engine = struct {
     /// Where an item goes along its line, and the line across it.
     const Slot = struct { at: f32, size: f32, band: Band };
 
-    fn place_item(
+    inline fn place_item(
         engine: *Engine,
         tree: Tree,
         parent: u32,
@@ -1589,7 +1593,7 @@ pub const Engine = struct {
         return if (is_turned) inside.cross_whole - at - size else at;
     }
 
-    fn place_absolute(engine: *Engine, tree: Tree, parent: u32, child: u32) void {
+    inline fn place_absolute(engine: *Engine, tree: Tree, parent: u32, child: u32) void {
         const style = &tree.style_of(child);
         const whole = engine.rects[parent];
         const side: Side = .of(style, .vertical);
