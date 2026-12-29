@@ -736,6 +736,8 @@ pub const Harness = struct {
             });
             const run = modules.run_here(b, simulator);
             run.addArgs(&.{ "expect-failure", "--system", fault.system });
+            // It stops at the first seed that notices it, so only the rare ones take longer.
+            run.addArgs(&.{ "--seeds", "10000" });
             run.addArgs(&.{ "--failure", fault.failure });
             run.addArgs(&.{ "--check", b.fmt("fault.{s}", .{fault.name}), "--ledger" });
             harness.record(run.addOutputFileArg("fault"));
