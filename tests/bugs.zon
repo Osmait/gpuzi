@@ -2511,6 +2511,7 @@
             .class = .combination,
             .checks = .{
                 "test.faults.faults: a popup whose first image failed is not asked to move before it is seen",
+                "test.runtime.loop: the window hears that a popup was drawn only when it had an image",
             },
             .elsewhere = "Nothing more: a window and a layer do not ask for another place",
             .general = .{ .none = "the simulator of the popups has no driver that fails, and the pretended compositor does" },

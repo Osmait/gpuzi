@@ -63,6 +63,8 @@ pub const HeadlessWindow = struct {
     const Popups = struct {
         boxes: [popups_max]PopupBox = undefined,
         placed: [popups_max]bool = @splat(false),
+        /// The loop said that its image is on its way.
+        drawn: [popups_max]bool = @splat(false),
         count: u32 = 0,
     };
 
@@ -165,6 +167,7 @@ pub const HeadlessWindow = struct {
             popups.boxes[index] = box;
             if (index < popups.count) continue;
             popups.placed[index] = false;
+            popups.drawn[index] = false;
             window.popups_opened += 1;
         }
         popups.count = @intCast(boxes.len);
@@ -192,6 +195,10 @@ pub const HeadlessWindow = struct {
         _: PopupShown,
     ) void {
         assert(window.popups[which.index()].placed[index]);
+    }
+
+    pub fn popup_drawn(window: *HeadlessWindow, which: WindowIndex, index: u32) void {
+        window.popups[which.index()].drawn[index] = true;
     }
 
     pub fn tell_pointer(window: *HeadlessWindow, shape: stdx.PointerShape) void {

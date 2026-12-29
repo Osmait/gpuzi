@@ -1121,6 +1121,8 @@ const Harness = struct {
     seen: [8]u32 = @splat(0),
     pace: Pace = .{},
     late_ns: u64 = 0,
+    /// Something floats, and one of its images in this many is not there. Zero for none.
+    popup_busy_every: ?u32 = null,
     /// What the app says when nobody sees its window. Null for one that does not hear it.
     when_hidden: ?Reaction = null,
     /// When each of the first frames was drawn, in milliseconds.
@@ -1140,7 +1142,12 @@ const Harness = struct {
         harness.target.trouble = harness.trouble;
         harness.target.trouble_count = harness.trouble_count;
         harness.target.is_image_early = harness.is_image_early;
-        try harness.window.init(&harness.queue, .{ .geometry = start, .script = script });
+        harness.target.popup_busy_every = harness.popup_busy_every orelse 0;
+        try harness.window.init(&harness.queue, .{
+            .geometry = start,
+            .script = script,
+            .has_popups = harness.popup_busy_every != null,
+        });
         harness.window.late_ns = harness.late_ns;
         var loop: TestLoop = .init(.{
             .window = &harness.window,
@@ -1164,6 +1171,7 @@ const Harness = struct {
             .composed = &hear_composed,
             .asked = &hear_asked,
             .hidden = if (harness.when_hidden != null) &hear_hidden else null,
+            .floats = if (harness.popup_busy_every != null) &float else null,
         };
         try loop.run(view);
         const heard = harness.taken_count + harness.lost_count;
@@ -1174,6 +1182,13 @@ const Harness = struct {
         const width: f32 = @floatFromInt(last.geometry.size.width);
         try std.testing.expectEqual(width, harness.target.items()[0].bounds[2]);
         try std.testing.expectEqual(to_pixels(last.geometry), harness.target.size);
+    }
+
+    /// It has nothing inside, after the only shape of the window.
+    fn float(_: *anyopaque, _: WindowIndex, floats: *[platform.popups_max]Float) u32 {
+        const box: platform.PopupBox = .{ .x = 1, .y = 1, .width = 4, .height = 4 };
+        floats[0] = .{ .box = box, .first = 1, .count = 0 };
+        return 1;
     }
 
     fn draw(context: *anyopaque, frame: Frame, target: *scene.Scene) error{SceneFull}!Wish {
@@ -1478,6 +1493,17 @@ test "loop: a hidden window is not drawn and wakes nobody up, and is drawn when 
     harness.queue.push(5, .{ .geometry = start });
     _ = try loop.turn(view);
     try std.testing.expectEqual(1, harness.draw_count);
+}
+
+test "loop: the window hears that a popup was drawn only when it had an image" {
+    const quiet: [9]platform.Moment = @splat(.{ .time_ns = 5 });
+    for ([_]u32{ 0, 1 }) |busy_every| {
+        var harness: Harness = .{ .popup_busy_every = busy_every };
+        try harness.run(&quiet);
+        const popups = &harness.window.popups[0];
+        try std.testing.expect(popups.placed[0]);
+        try std.testing.expectEqual(busy_every == 0, popups.drawn[0]);
+    }
 }
 
 test "loop: what the computer says of its power and its heat changes the pace" {
