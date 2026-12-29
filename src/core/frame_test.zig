@@ -1353,6 +1353,63 @@ test "frame: two siblings with the same key both stay" {
     }
 }
 
+test "frame: an element is found by its key, also among more than the index holds" {
+    var frame: Frame = try .init(testing.allocator, .{}, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var rows: [1_500]Element = undefined;
+    // One in three has no key, and two of them have the same one.
+    for (&rows, 0..) |*row, index| {
+        row.* = box(10, 10, red);
+        row.key = if (index % 3 == 0) 0 else index;
+    }
+    rows[1_400].key = 1_399;
+    frame.set_root(view_of(0));
+    for ([_]usize{ 12, rows.len, 30 }) |count| {
+        content.views[0] = rows[0..count];
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        const nodes = frame.tree.nodes;
+        var node = frame.tree.views[frame.tree.root].root;
+        for (rows[0..count], 0..) |row, index| {
+            const id: ElementId = .{ .view = view_of(0), .key = row.key };
+            const found = frame.node_with_key(id);
+            // Of the two, the first one.
+            try testing.expectEqual(row.key != 0 and index != 1_400, found == node);
+            const link = if (index == 0) nodes.items(.first_child) else nodes.items(.next_sibling);
+            node = link[node];
+        }
+        for ([_]u64{ 1_400, 1_500, 9_001 }) |key| {
+            const id: ElementId = .{ .view = view_of(0), .key = key };
+            try testing.expectEqual(null, frame.node_with_key(id));
+        }
+    }
+}
+
+test "frame: a view that asks for each of its rows is gone through twice at most" {
+    var frame: Frame = try .init(testing.allocator, .{}, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var rows: [700]Element = undefined;
+    for (&rows, 1..) |*row, key| {
+        row.* = box(10, 10, red);
+        row.key = key;
+    }
+    content.views[0] = &rows;
+    frame.set_root(view_of(0));
+    for (0..3) |_| {
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        const before = frame.key_index[0].walks_count;
+        // Half of them are not there.
+        for (1..2 * rows.len) |key| {
+            const id: ElementId = .{ .view = view_of(0), .key = key };
+            try testing.expectEqual(key <= rows.len, frame.bounds(id) != null);
+        }
+        try testing.expectEqual(before + 2, frame.key_index[0].walks_count);
+    }
+}
+
 test "frame: every failed allocation of init is reported and leaks nothing" {
     const attempt = struct {
         fn run(allocator: std.mem.Allocator) !void {

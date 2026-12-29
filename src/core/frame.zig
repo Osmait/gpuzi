@@ -26,6 +26,7 @@ const Pointed = @import("keys.zig").Pointed;
 const Fingerprint = @import("texts.zig").Fingerprint;
 const HitArea = paint.HitArea;
 const mouse = @import("frame_mouse.zig");
+const KeyIndex = @import("key_index.zig").KeyIndex;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
@@ -45,7 +46,6 @@ const Inspection = @import("inspecting.zig").Inspection;
 const UsageWalk = @import("usage.zig").UsageWalk;
 const Origin = stdx.Origin;
 const Reading = @import("reading.zig").Reading;
-const Walk = @import("tree.zig").Walk;
 const none = @import("tree.zig").none;
 const paint = @import("tree_paint.zig");
 const assert = stdx.assert;
@@ -434,6 +434,10 @@ pub const Frame = struct {
     restless_list: ?stdx.Handle = null,
     /// Elements of a view that are taken for each other, for a debug build to say it.
     repeated_keys: RepeatedKeys,
+    /// One, and apart, because asking where something is changes nothing else.
+    key_index: []KeyIndex,
+    /// How many times the tree may have changed.
+    tree_version: u64 = 1,
     /// How many stops were given to the frames that were submitted, for tests.
     stops_copied_count: u64 = 0,
     /// How the last frame was painted, for tests and measurements.
@@ -465,6 +469,9 @@ pub const Frame = struct {
         errdefer stdx.release(allocator, placeless);
         var repeated_keys: RepeatedKeys = try .init(allocator, limits);
         errdefer repeated_keys.deinit(allocator);
+        const key_index = try stdx.reserve(allocator, KeyIndex, 1);
+        errdefer stdx.release(allocator, key_index);
+        key_index[0] = .{};
         const areas = try stdx.reserve(allocator, HitArea, lists_count * limits.hit_areas);
         errdefer stdx.release(allocator, areas);
         const stops = try stdx.reserve(allocator, Stop, lists_count * limits.keys);
@@ -495,6 +502,7 @@ pub const Frame = struct {
             .lit = lit,
             .placeless = placeless,
             .repeated_keys = repeated_keys,
+            .key_index = key_index,
             .window = window,
         };
     }
@@ -511,6 +519,7 @@ pub const Frame = struct {
         stdx.release(allocator, frame.lit);
         stdx.release(allocator, frame.placeless);
         frame.repeated_keys.deinit(allocator);
+        stdx.release(allocator, frame.key_index);
         frame.* = undefined;
     }
 
@@ -663,6 +672,7 @@ pub const Frame = struct {
         // From here on only painting may refuse. The tree keeps the change, `is_composed` says
         // that nobody has seen it, and the next attempt paints it.
         var needs_layout = update.commit(tree, &frame.engine);
+        frame.tree_version += 1;
         const is_resized = !std.meta.eql(frame.window, frame.window_laid_out);
         if (root_changes or is_resized) frame.is_composed = false;
         if (root_changes or update.described().len > 0) frame.stops_are_due = true;
@@ -1525,15 +1535,9 @@ pub const Frame = struct {
         // The key of an element without one.
         if (id.key == 0) return null;
         const slot = frame.tree.find_shown(id.view) orelse return null;
-        const nodes = frame.tree.nodes;
-        var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
-        while (walk.next()) |node| {
-            // What another view shows is never of this one.
-            walk.skips = nodes.items(.mounted)[node] != none;
-            assert(nodes.items(.owner)[node] == slot);
-            if (nodes.items(.key)[node] == id.key) return node;
-        }
-        return null;
+        const node = frame.key_index[0].find(&frame.tree, slot, frame.tree_version, id.key);
+        assert(node == null or frame.tree.nodes.items(.owner)[node.?] == slot);
+        return node;
     }
 
     /// As `node_of`, without going through the view while the element is where it was painted.
