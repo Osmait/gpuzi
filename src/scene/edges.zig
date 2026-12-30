@@ -31,17 +31,50 @@ pub const Line = struct {
 /// would never end.
 const cuts_max = 16_384;
 
+/// Puts each point on the nearest of 256 places across and down a pixel, and counts from a corner
+/// on a whole pixel. A shape that moved by whole pixels then has the same points, and not almost.
+pub const Grid = struct {
+    /// How many pixels a unit has, where lines have their width.
+    scale: f32,
+    /// In pixels.
+    corner: [2]f64 = .{ 0, 0 },
+
+    const steps = 256;
+
+    /// In pixels, before the corner is taken away.
+    pub fn pixel(grid: Grid, point: Point) [2]f64 {
+        // Not `@round`, which goes the other way on the other side of zero.
+        return .{
+            @floor(@as(f64, point.x) * grid.scale * steps + 0.5) / steps,
+            @floor(@as(f64, point.y) * grid.scale * steps + 0.5) / steps,
+        };
+    }
+
+    pub fn apply(grid: Grid, point: Point) Point {
+        const place = grid.pixel(point);
+        return .{
+            .x = @floatCast((place[0] - grid.corner[0]) / grid.scale),
+            .y = @floatCast((place[1] - grid.corner[1]) / grid.scale),
+        };
+    }
+};
+
 /// Reads the words of an outline: a verb, and then two floats for each of its points.
-const Cursor = struct {
+pub const Cursor = struct {
     words: []const u32,
     at: u32 = 0,
+
+    pub fn verb(cursor: *Cursor) ?path.Verb {
+        if (cursor.at == cursor.words.len) return null;
+        return @fromBackingInt(cursor.next());
+    }
 
     fn next(cursor: *Cursor) u32 {
         defer cursor.at += 1;
         return cursor.words[cursor.at];
     }
 
-    fn point(cursor: *Cursor) Point {
+    pub fn point(cursor: *Cursor) Point {
         const x: f32 = @bitCast(cursor.next());
         return .{ .x = x, .y = @bitCast(cursor.next()) };
     }
@@ -60,13 +93,21 @@ pub fn Edges(comptime Sink: type) type {
         /// The sink shows nothing before zero nor after this, so dashes out of there are passed
         /// over. Null when all of them are wanted.
         seen: ?Point = null,
+        /// Between `before` and `matrix`, for who wants the same shape wherever it is.
+        grid: ?Grid = null,
 
         const Self = @This();
+
+        /// To where lines have their width.
+        fn placed(edges: *const Self, point: Point) Point {
+            const place = edges.before.apply(point);
+            return if (edges.grid) |grid| grid.apply(place) else place;
+        }
 
         /// Along the outline. A part that was left open is closed.
         pub fn fill(edges: Self, outline: []const u32) void {
             var cursor: Cursor = .{ .words = outline };
-            const place = edges.matrix.over(edges.before);
+            const both = edges.matrix.over(edges.before);
             var start: Point = undefined;
             var at: Point = undefined;
             while (cursor.at < outline.len) {
@@ -75,18 +116,18 @@ pub fn Edges(comptime Sink: type) type {
                     .move => {
                         // One that was left open is closed for this.
                         if (cursor.at > 1) edges.sink.line(at, start);
-                        start = place.apply(cursor.point());
+                        start = edges.in_sink(both, cursor.point());
                         at = start;
                     },
                     .line => {
-                        const to = place.apply(cursor.point());
+                        const to = edges.in_sink(both, cursor.point());
                         edges.sink.line(at, to);
                         at = to;
                     },
                     .curve => {
-                        const b = place.apply(cursor.point());
-                        const c = place.apply(cursor.point());
-                        const d = place.apply(cursor.point());
+                        const b = edges.in_sink(both, cursor.point());
+                        const c = edges.in_sink(both, cursor.point());
+                        const d = edges.in_sink(both, cursor.point());
                         const from = at;
                         const count = path.pieces(from, b, c, d, edges.tolerance);
                         for (1..count + 1) |index| {
@@ -103,6 +144,12 @@ pub fn Edges(comptime Sink: type) type {
                 }
             }
             edges.sink.line(at, start);
+        }
+
+        /// `both` is one matrix over the other, for when there is no grid between them.
+        fn in_sink(edges: *const Self, both: Matrix, point: Point) Point {
+            if (edges.grid == null) return both.apply(point);
+            return edges.matrix.apply(edges.placed(point));
         }
 
         /// Along both sides of the outline.
@@ -220,17 +267,17 @@ pub fn Edges(comptime Sink: type) type {
                     switch (verb) {
                         .move => {
                             if (is_drawn) stroke.end_part(start);
-                            start = stroke.edges.before.apply(cursor.point());
+                            start = stroke.edges.placed(cursor.point());
                             stroke.at = start;
                             stroke.has_moved = false;
                             stroke.is_fresh = true;
                             stroke.begin_dashes();
                         },
-                        .line => stroke.go_on(stroke.edges.before.apply(cursor.point())),
+                        .line => stroke.go_on(stroke.edges.placed(cursor.point())),
                         .curve => {
-                            const b = stroke.edges.before.apply(cursor.point());
-                            const c = stroke.edges.before.apply(cursor.point());
-                            stroke.curve(b, c, stroke.edges.before.apply(cursor.point()));
+                            const b = stroke.edges.placed(cursor.point());
+                            const c = stroke.edges.placed(cursor.point());
+                            stroke.curve(b, c, stroke.edges.placed(cursor.point()));
                         },
                         .close => {
                             stroke.piece(start, join);

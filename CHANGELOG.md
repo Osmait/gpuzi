@@ -41,9 +41,12 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - What is known already is written once, where it stays (ADR 0154): letters, styles, and the list of what hears the
   keyboard. In RexBots, the mouse over its side bar takes 13 % fewer cycles, and scrolling a chat 5 % fewer.
 - Where somebody writes is looked for when something changed, and not in each turn of the loop.
+- A shape that moves inside of its drawing is not worked out again, and each one costs what it takes and not what the
+  drawing does (ADR 0155). Moving a map of 3,000 curves takes 0.3 ms for a frame instead of 7.8.
 
 **Fixed**
 
+- A shape is seen also when what is in sight of it is more than 4,096 pixels away from the corner of its drawing.
 - The shadow of something out of sight is painted where it is seen, also when what is beside it changes its size at the
   same time.
 - A font that the app brings is not said to be missing when the computer does not have it.

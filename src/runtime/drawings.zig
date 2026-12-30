@@ -54,6 +54,18 @@ pub const Drawings = struct {
         /// From the numbers of the drawing to points, from the corner.
         before: Matrix,
         scale: f32,
+
+        /// What is seen of its element.
+        fn seen(place: *const Place) scene.Clip {
+            const width: f32 = @floatFromInt(place.width);
+            const height: f32 = @floatFromInt(place.height);
+            return .{
+                .left = @max(place.clip.left, place.corner[0]),
+                .top = @max(place.clip.top, place.corner[1]),
+                .right = @min(place.clip.right, place.corner[0] + width),
+                .bottom = @min(place.clip.bottom, place.corner[1] + height),
+            };
+        }
     };
 
     const Failure = error{ SceneFull, UploadsFull };
@@ -119,6 +131,48 @@ pub const Drawings = struct {
         if (painter.is_missing) return error.UploadsFull;
     }
 
+    /// What is worked out of a shape, in pixels from the corner of the drawing. A small one is
+    /// worked out whole, and of a large one only what is seen and some more, so that it is not done
+    /// again for each step that it scrolls.
+    const Piece = struct {
+        corner: [2]f64,
+        size: [2]u32,
+
+        const step_max = 1_024;
+
+        fn of(outline: *const strips.Outline, place: Place, sides_max: [2]u32) ?Piece {
+            const reach = outline.reach() orelse return null;
+            const clip = place.seen();
+            const seen = [4]f64{
+                @as(f64, clip.left) - place.corner[0],
+                @as(f64, clip.top) - place.corner[1],
+                @as(f64, clip.right) - place.corner[0],
+                @as(f64, clip.bottom) - place.corner[1],
+            };
+            var piece: Piece = undefined;
+            for (0..2) |axis| {
+                const first = reach[axis];
+                const near = @max(first, seen[axis]);
+                const far = @min(reach[axis + 2], seen[axis + 2]);
+                // Written so that what is not a number is left out too.
+                if (!(near < far)) return null;
+                const most: f64 = @floatFromInt(sides_max[axis]);
+                var step: f64 = step_max;
+                const start, const end = while (true) : (step /= 2) {
+                    const start = first + @floor((near - first) / step) * step;
+                    const all = first + @ceil((far - first) / step) * step;
+                    const end = @min(all, reach[axis + 2]);
+                    if (end - start <= most) break .{ start, end };
+                    // What is seen is wider than all that can be worked out: the rest is cut.
+                    if (step == 1) break .{ start, start + most };
+                };
+                piece.corner[axis] = start;
+                piece.size[axis] = @intFromFloat(end - start);
+            }
+            return piece;
+        }
+    };
+
     fn outline_of(
         shape: *const drawing.Shape,
         place: Place,
@@ -129,6 +183,7 @@ pub const Drawings = struct {
             .line = line,
             .before = place.before,
             .matrix = .{ .a = place.scale, .d = place.scale },
+            .grid = .{ .scale = place.scale },
         };
     }
 
@@ -144,26 +199,30 @@ pub const Drawings = struct {
 
         fn add(
             painter: *Painter,
-            outline: *const strips.Outline,
+            whole: *const strips.Outline,
             rule: strips.Rule,
             look: Look,
         ) error{SceneFull}!void {
             if (look.is_clear()) return;
             const drawings = painter.drawings;
             const place = painter.place;
-            const key = key_of(outline, rule, place);
+            const piece = Piece.of(whole, place, drawings.raster.sides_max()) orelse return;
+            var outline = whole.*;
+            outline.grid.?.corner = piece.corner;
+            const key = key_of(&outline, rule, piece.size);
             const known = drawings.kept.find(key);
             if (known) |kept| if (kept.is_refused) return drawings.count_refused();
             const entry = painter.glyphs.find(.letter, key);
             if (known != null and entry != null) {
-                return drawings.show(known.?, entry.?, look, place, painter.target);
+                return drawings.show(known.?, entry.?, look, place, piece.corner, painter.target);
             }
             if (entry == null and painter.is_full) {
                 painter.is_missing = true;
                 return;
             }
             drawings.drawn_count += 1;
-            const result = drawings.raster.draw(place.width, place.height, rule, outline) catch {
+            const width, const height = piece.size;
+            const result = drawings.raster.draw(width, height, rule, &outline) catch {
                 return drawings.refuse(key);
             };
             const added = entry orelse painter.glyphs.add(.letter, key, .{
@@ -188,7 +247,7 @@ pub const Drawings = struct {
             };
             // The same shape gives the same strips, so an entry that was there is still right.
             const kept = drawings.kept.keep(key, result.strips);
-            return drawings.show(kept, added, look, place, painter.target);
+            return drawings.show(kept, added, look, place, piece.corner, painter.target);
         }
     };
 
@@ -198,19 +257,29 @@ pub const Drawings = struct {
         sheet: gpu.Glyph,
         look: Look,
         place: Place,
+        corner: [2]f64,
         target: *scene.Scene,
     ) error{SceneFull}!void {
         const source = sheet.source();
+        const clip = place.seen();
+        const left: f32 = @floatCast(corner[0]);
+        const top: f32 = @floatCast(corner[1]);
         var steps = drawings.kept.walk(kept);
         while (steps.next()) |piece| for (piece) |strip| {
-            const x: f32 = @floatFromInt(strip.x);
-            const y: f32 = @floatFromInt(strip.y);
+            const x = left + @as(f32, @floatFromInt(strip.x));
+            const y = top + @as(f32, @floatFromInt(strip.y));
+            const width: f32 = @floatFromInt(strip.width);
+            const height: f32 = @floatFromInt(strip.height);
+            const box_x = place.corner[0] + x;
+            const box_y = place.corner[1] + y;
+            if (box_x >= clip.right or box_x + width <= clip.left) continue;
+            if (box_y >= clip.bottom or box_y + height <= clip.top) continue;
             try target.add_strip_in(.{
                 .bounds = .{
-                    .x = place.corner[0] + x,
-                    .y = place.corner[1] + y,
-                    .width = @floatFromInt(strip.width),
-                    .height = @floatFromInt(strip.height),
+                    .x = box_x,
+                    .y = box_y,
+                    .width = width,
+                    .height = height,
                 },
                 .source = .{
                     source.x + @as(f32, @floatFromInt(strip.sheet[0])),
@@ -221,7 +290,7 @@ pub const Drawings = struct {
                 .to = look.to,
                 .part = look.part + x * look.slope[0] + y * look.slope[1],
                 .slope = look.slope,
-            }, place.clip);
+            }, clip);
         };
     }
 
@@ -275,16 +344,11 @@ fn faded(color: scene.Color, opacity: f32) scene.Color {
 }
 
 /// What changes the pixels, and nothing else. No letter has its first bit.
-fn key_of(outline: *const strips.Outline, rule: strips.Rule, place: Drawings.Place) u128 {
-    const before = place.before;
+fn key_of(outline: *const strips.Outline, rule: strips.Rule, size: [2]u32) u128 {
     var numbers = [_]u32{
-        place.width,
-        place.height,
-        @bitCast(place.scale),
-        @bitCast(before.a),
-        @bitCast(before.d),
-        @bitCast(before.e),
-        @bitCast(before.f),
+        size[0],
+        size[1],
+        @bitCast(outline.grid.?.scale),
         @backingInt(rule),
         0,
         0,
@@ -293,10 +357,9 @@ fn key_of(outline: *const strips.Outline, rule: strips.Rule, place: Drawings.Pla
         0,
         0,
     };
-    assert(before.b == 0 and before.c == 0);
     var dashes: []const u32 = &.{};
     if (outline.line) |line| {
-        numbers[8..14].* = .{
+        numbers[4..10].* = .{
             // So that a line is never the same as what is inside.
             1,
             @bitCast(line.width),
@@ -307,13 +370,11 @@ fn key_of(outline: *const strips.Outline, rule: strips.Rule, place: Drawings.Pla
         };
         dashes = line.dashes;
     }
-    var halves: [2]u64 = undefined;
-    for (&halves, [_]u64{ 0x6a09e667f3bcc908, 0xbb67ae8584caa73b }) |*half, seed| {
-        var hash: std.hash.Wyhash = .init(seed);
+    var hashes = [2]std.hash.Wyhash{ .init(0x6a09e667f3bcc908), .init(0xbb67ae8584caa73b) };
+    for (&hashes) |*hash| {
         hash.update(std.mem.sliceAsBytes(&numbers));
         hash.update(std.mem.sliceAsBytes(dashes));
-        hash.update(std.mem.sliceAsBytes(outline.words));
-        half.* = hash.final();
     }
-    return @as(u128, 1) << 127 | @as(u128, halves[0]) << 64 | halves[1];
+    outline.hash(&hashes);
+    return @as(u128, 1) << 127 | @as(u128, hashes[0].final()) << 64 | hashes[1].final();
 }

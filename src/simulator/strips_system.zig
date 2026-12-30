@@ -28,6 +28,7 @@ pub const StripsSystem = struct {
         "covers_what_is_inside",
         "follows_its_line",
         "same_in_pieces",
+        "same_somewhere_else",
         "strips_apart",
     };
     /// The numbers of a shape come from a seed, so an event is small and still says all of it.
@@ -71,6 +72,7 @@ pub const StripsSystem = struct {
         sampled_inside_a_line,
         sampled_between_dashes,
         points_nearly_in_line,
+        moved,
     };
 
     const Canvas = [height_max][width_max]u8;
@@ -80,7 +82,7 @@ pub const StripsSystem = struct {
     pieces: strips.Raster,
     small: strips.Raster,
     has_refused: bool = false,
-    is_in_pieces: bool = false,
+    way: enum { pieces, small, moved } = .moved,
     options: Options,
     situations: *std.EnumArray(Situation, u64),
 
@@ -341,9 +343,15 @@ pub const StripsSystem = struct {
         try system.put_together(&result, canvas);
         var hash: std.hash.Wyhash = .init(result.strips.len);
         for (canvas[0..height]) |*row| hash.update(row[0..width]);
-        // One way or the other, because each one takes as long as the first.
-        system.is_in_pieces = !system.is_in_pieces;
-        if (system.is_in_pieces) {
+        // One of the other ways each time, because each one takes as long as the first.
+        system.way = switch (system.way) {
+            .pieces => .small,
+            .small => .moved,
+            .moved => .pieces,
+        };
+        if (system.way == .moved) {
+            try system.expect_same_elsewhere(&outline, rule, @truncate(hash.final()));
+        } else if (system.way == .pieces) {
             var count: u32 = 0;
             const counted: Counted = .{ .outline = &outline, .count = &count };
             const again = try system.pieces.draw(width, height, rule, &counted);
@@ -360,6 +368,63 @@ pub const StripsSystem = struct {
             system.has_refused = true;
         }
         return hash.final();
+    }
+
+    /// On its grid, a shape that moved by whole pixels has the same key and the same pixels, and
+    /// none of them is out of what it says that it may reach.
+    fn expect_same_elsewhere(
+        system: *StripsSystem,
+        outline: *const strips.Outline,
+        rule: strips.Rule,
+        seed: u32,
+    ) !void {
+        const width = system.options.width;
+        const height = system.options.height;
+        const by = [2]f32{
+            @floatFromInt(@as(i32, @intCast(seed % 16_384)) - 8_192),
+            @floatFromInt(@as(i32, @intCast(seed >> 16 & 0x3fff)) - 8_192),
+        };
+        // Far away a number has fewer bits, so these are places that it can say there too.
+        var words: [points_max * (more_max + 1) * 3 + 100]u32 = undefined;
+        @memcpy(words[0..outline.words.len], outline.words);
+        var at: u32 = 0;
+        while (at < outline.words.len) {
+            const verb: drawing.Verb = @fromBackingInt(words[at]);
+            for (words[at + 1 ..][0 .. 2 * verb.points()]) |*word| {
+                word.* = @bitCast(@round(@as(f32, @bitCast(word.*)) * 64) / 64);
+            }
+            at += 1 + 2 * verb.points();
+        }
+        var canvases: [2]Canvas = undefined;
+        var hashes: [2]std.hash.Wyhash = @splat(.init(0));
+        var reaches: [2]?[4]f64 = undefined;
+        const places = [_][2]f32{ .{ 0, 0 }, by };
+        for (&canvases, &hashes, &reaches, places) |*canvas, *hash, *reach, to| {
+            var moved = outline.*;
+            moved.words = words[0..outline.words.len];
+            moved.before.e = to[0];
+            moved.before.f = to[1];
+            moved.grid = .{ .scale = 1, .corner = .{ to[0], to[1] } };
+            const result = try system.whole.draw(width, height, rule, &moved);
+            try system.put_together(&result, canvas);
+            moved.hash(hash[0..1]);
+            reach.* = moved.reach();
+        }
+        system.situations.getPtr(.moved).* += 1;
+        if (hashes[0].final() != hashes[1].final()) return error.MovedIsAnother;
+        if (!std.meta.eql(canvases[0], canvases[1])) return error.MovedIsAnother;
+        const reach = reaches[0] orelse return error.ReachesNothing;
+        for (reach, reaches[1].?, [_]f32{ by[0], by[1], by[0], by[1] }) |one, other, step| {
+            if (one + step != other) return error.ReachesAnotherPlace;
+        }
+        for (canvases[0][0..height], 0..) |*row, y| for (row[0..width], 0..) |byte, x| {
+            if (byte == 0) continue;
+            const is_inside = @as(f64, @floatFromInt(x)) >= reach[0] and
+                @as(f64, @floatFromInt(y)) >= reach[1] and
+                @as(f64, @floatFromInt(x + 1)) <= reach[2] and
+                @as(f64, @floatFromInt(y + 1)) <= reach[3];
+            if (!is_inside) return error.OutOfReach;
+        };
     }
 
     /// Edges that are added in another order may round a byte in another way.

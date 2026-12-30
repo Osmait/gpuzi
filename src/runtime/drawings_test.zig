@@ -250,7 +250,8 @@ const Bench = struct {
         var writer: scene.drawing.Writer = .{ .words = bench.words };
         for (starts) |start| {
             try writer.move(.{ start, 1 });
-            try writer.line(.{ start + 20, 30 });
+            // Not only the place is another one, or they would all be the same shape.
+            try writer.line(.{ start * 1.25 + 20, 30 });
             try writer.paint(.{ .line = .{ .color = .{ .red = 9, .green = 9, .blue = 9 } } });
         }
         writer.finish();
@@ -454,4 +455,92 @@ test "drawings: an app without letters keeps its last scene when the next one is
     const again: platform.Input = .{ .reset = .{} };
     try app.run(ui.view(), &.{.{ .time_ns = time_ns, .event = .{ .input = again } }});
     try std.testing.expect(refused_count > 0);
+}
+
+/// One shape in a drawing that starts at `corner`, of which `clip` is seen.
+fn paint_one(bench: *Bench, from: [2]f32, to: [2]f32, place: Drawings.Place) !u32 {
+    bench.drawings.start_image(1);
+    bench.target.clear();
+    bench.glyphs.start_frame(0, bench.staging);
+    defer {
+        bench.glyphs.submitted(0);
+        bench.glyphs.rendered(0);
+    }
+    var writer: scene.drawing.Writer = .{ .words = bench.words };
+    try writer.move(from);
+    try writer.cubic(.{ from[0] + 40, from[1] }, .{ to[0] - 40, to[1] }, to);
+    try writer.paint(.{ .line = .{ .color = .{ .red = 9, .green = 9, .blue = 9 } } });
+    const shapes: scene.drawing.Shapes = .{ .words = bench.words[0..writer.count] };
+    try bench.drawings.paint(shapes, place, false, &bench.glyphs, &bench.target);
+    return bench.target.count;
+}
+
+const wide: Drawings.Place = .{
+    .corner = .{ 0, 0 },
+    .width = 800,
+    .height = 600,
+    .clip = .from(.{ .x = 0, .y = 0, .width = 800, .height = 600 }),
+    .opacity = 1,
+    .before = .{},
+    .scale = 1,
+};
+
+test "drawings: a shape that moves inside of its drawing is not worked out again" {
+    var bench: Bench = try .init(.{}, .{});
+    defer bench.deinit();
+    const strips = try paint_one(&bench, .{ 20.25, 30.5 }, .{ 180.5, 90 }, wide);
+    try std.testing.expect(strips > 0);
+    const first = bench.target.items()[0].bounds;
+    for ([_][2]f32{ .{ 24, 40 }, .{ 311, 0 }, .{ 3, 402 } }) |by| {
+        const from = [2]f32{ 20.25 + by[0], 30.5 + by[1] };
+        const to = [2]f32{ 180.5 + by[0], 90 + by[1] };
+        try expect_equal(strips, try paint_one(&bench, from, to, wide));
+        try expect_equal(1, bench.drawings.drawn_count);
+        const moved = bench.target.items()[0].bounds;
+        try expect_equal(first[0] + by[0], moved[0]);
+        try expect_equal(first[1] + by[1], moved[1]);
+    }
+    // A part of a pixel is another shape.
+    _ = try paint_one(&bench, .{ 20.5, 30.5 }, .{ 180.75, 90 }, wide);
+    try expect_equal(2, bench.drawings.drawn_count);
+}
+
+test "drawings: what is seen of a shape is there, however far it is from where it starts" {
+    var bench: Bench = try .init(.{}, .{});
+    defer bench.deinit();
+    // In a drawing that is wider than what is worked out at once, and scrolled to its middle.
+    for ([_]f32{ 0, -6_000, -11_300 }) |x| {
+        var place = wide;
+        place.corner = .{ x, 0 };
+        place.width = 12_000;
+        const strips = try paint_one(&bench, .{ 0, 20 }, .{ 12_000, 300 }, place);
+        try std.testing.expect(strips > 0);
+        var left: f32 = 800;
+        var right: f32 = 0;
+        for (bench.target.items()) |strip| {
+            left = @min(left, strip.bounds[0]);
+            right = @max(right, strip.bounds[0] + strip.bounds[2]);
+        }
+        // From one side of the window to the other.
+        try std.testing.expect(left <= 0 and right >= @min(800, x + 12_000));
+    }
+    // And one that starts far to the left of its own drawing.
+    try std.testing.expect(try paint_one(&bench, .{ -9_000, 20 }, .{ 700, 300 }, wide) > 0);
+    try expect_equal(0, bench.drawings.refused_count);
+}
+
+test "drawings: a shape with a point as far as a number goes is still seen" {
+    var bench: Bench = try .init(.{}, .{});
+    defer bench.deinit();
+    for ([_]f32{ 1e6, 1e12, 1e30, 3e38 }) |far| {
+        for ([_]f32{ 1, 2 }) |scale| {
+            var place = wide;
+            // At twice the size the largest one is no number any more, and nothing may break.
+            place.before = .{ .a = scale, .d = scale };
+            for ([_][2]f32{ .{ -far, 20 }, .{ 20, -far } }) |from| {
+                const strips = try paint_one(&bench, from, .{ 300, 200 }, place);
+                if (far * scale <= 1e6) try std.testing.expect(strips > 0);
+            }
+        }
+    }
 }

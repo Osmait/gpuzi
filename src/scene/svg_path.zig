@@ -159,7 +159,21 @@ fn one_transform(name: []const u8, numbers: [6]f32, count: u32) ?Matrix {
     }
 }
 
-pub const Verb = enum(u32) { move, line, curve, close };
+pub const Verb = enum(u32) {
+    move,
+    line,
+    curve,
+    close,
+
+    /// How many of them come after it in an outline.
+    pub fn points(verb: Verb) u32 {
+        return switch (verb) {
+            .move, .line => 1,
+            .curve => 3,
+            .close => 0,
+        };
+    }
+};
 
 pub const Bounds = struct {
     left: f32 = std.math.inf(f32),

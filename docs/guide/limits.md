@@ -93,6 +93,8 @@ pub fn add(page: *Page, context: *Context) void {
   with more, such as one with a color for each of its points, is shown whole, and some of its shapes are worked
   out again for each image. A message says so once: raise `shapes_max` in `Ui.Options.drawings`, and `strips_max`
   when they are large. What has the same color may also be painted at once, as a single shape.
+- A shape that moves by whole pixels is not worked out again, wherever it is. In a map or a graph that somebody moves,
+  round the place where it is to whole pixels when that is not seen.
 
 First ask why the view is so large. A few thousand rows belong in a list: see [lists.md](lists.md).
 

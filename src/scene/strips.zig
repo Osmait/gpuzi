@@ -81,6 +81,72 @@ pub const Outline = struct {
     /// From the numbers of the outline to where its line has its width, and from there to pixels.
     before: Matrix,
     matrix: Matrix,
+    /// So that the same shape somewhere else gives the same pixels.
+    grid: ?edges_zig.Grid = null,
+
+    /// Farther than any window, and near enough for an `f64` to tell a pixel from the next one.
+    const reach_max: f64 = 1 << 40;
+
+    /// The pixels that it may paint, before the corner of its grid is taken away: left, top, right
+    /// and bottom. A curve stays between the points that pull it. Null when it has no points.
+    pub fn reach(outline: *const Outline) ?[4]f64 {
+        const grid = outline.grid.?;
+        const far = std.math.inf(f64);
+        var box: [4]f64 = .{ far, far, -far, -far };
+        var points: Points = .{ .outline = outline };
+        while (points.next()) |point| {
+            const place = grid.pixel(point);
+            for (place, 0..) |at, axis| {
+                box[axis] = @min(box[axis], at);
+                box[axis + 2] = @max(box[axis + 2], at);
+            }
+        }
+        if (!(box[0] <= box[2])) return null;
+        const around: f64 = if (outline.line) |line| around: {
+            // As far as its longest tip, or as the corner of a square end.
+            const longest = if (line.join == .miter) line.miter else 1;
+            const half = @as(f64, line.width) / 2 * outline.matrix.stretch();
+            break :around half * @max(longest, std.math.sqrt2) + 1;
+        } else 0;
+        return .{
+            @floor(@max(box[0] - around, -reach_max)),
+            @floor(@max(box[1] - around, -reach_max)),
+            @ceil(@min(box[2] + around, reach_max)),
+            @ceil(@min(box[3] + around, reach_max)),
+        };
+    }
+
+    /// All that says where its points are, once they are on the grid.
+    pub fn hash(outline: *const Outline, hashes: []std.hash.Wyhash) void {
+        const grid = outline.grid.?;
+        var cursor: edges_zig.Cursor = .{ .words = outline.words };
+        while (cursor.verb()) |verb| {
+            var numbers: [7]u32 = undefined;
+            numbers[0] = @backingInt(verb);
+            const count = verb.points();
+            for (0..count) |index| {
+                const point = grid.apply(outline.before.apply(cursor.point()));
+                numbers[1 + 2 * index] = @bitCast(point.x);
+                numbers[2 + 2 * index] = @bitCast(point.y);
+            }
+            for (hashes) |*one| one.update(std.mem.sliceAsBytes(numbers[0 .. 1 + 2 * count]));
+        }
+    }
+
+    /// Each point, where lines have their width.
+    const Points = struct {
+        outline: *const Outline,
+        cursor: ?edges_zig.Cursor = null,
+        left: u32 = 0,
+
+        fn next(points: *Points) ?Point {
+            if (points.cursor == null) points.cursor = .{ .words = points.outline.words };
+            const cursor = &points.cursor.?;
+            while (points.left == 0) points.left = (cursor.verb() orelse return null).points();
+            points.left -= 1;
+            return points.outline.before.apply(cursor.point());
+        }
+    };
 
     pub fn trace(outline: *const Outline, raster: *Raster) void {
         const edges: edges_zig.Edges(Raster) = .{
@@ -90,6 +156,7 @@ pub const Outline = struct {
             .tolerance = tolerance,
             // All of the picture and not only the strips of now, so that each time is the same.
             .seen = .{ .x = @floatFromInt(raster.width), .y = @floatFromInt(raster.height) },
+            .grid = outline.grid,
         };
         if (outline.line) |line| edges.follow(outline.words, line) else edges.fill(outline.words);
     }
@@ -165,6 +232,11 @@ pub const Raster = struct {
         raster.* = undefined;
     }
 
+    /// How wide and how tall what is drawn may be, in pixels.
+    pub fn sides_max(raster: *const Raster) [2]u32 {
+        return .{ @intCast(raster.sums.len / parts), @intCast(raster.heads.len * rows) };
+    }
+
     /// `shape` has a `trace` that gives all of its edges to `raster.line`, and does the same each
     /// time. What comes out lasts until the next one.
     pub fn draw(
@@ -174,8 +246,9 @@ pub const Raster = struct {
         rule: Rule,
         shape: anytype,
     ) error{NoRoom}!Result {
-        raster.width = @min(width, raster.sums.len / parts);
-        raster.height = @min(height, raster.heads.len * rows);
+        const most = raster.sides_max();
+        raster.width = @min(width, most[0]);
+        raster.height = @min(height, most[1]);
         raster.rule = rule;
         raster.strips_count = 0;
         raster.column = 0;

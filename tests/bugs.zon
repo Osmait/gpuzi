@@ -2677,6 +2677,27 @@
             .elsewhere = "Where the focus is and where the caret is have been known since the round before",
             .general = .{ .none = "no check counts what an event reads" },
         },
+        .{
+            .what = "A curve that moved inside of its drawing was worked out again, and each one cost as much as the whole drawing",
+            .class = .speed,
+            .checks = .{
+                "test.runtime.drawings: a shape that moves inside of its drawing is not worked out again",
+                "simulation.strips.same_somewhere_else",
+                "fault.moved_shape_is_another",
+            },
+            .elsewhere = "Letters and images are kept without their place since they are kept at all",
+            .general = .{ .check = "simulation.strips.same_somewhere_else" },
+        },
+        .{
+            .what = "A drawing wider or taller than 4,096 pixels was cut there, also when what was seen was after that",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.drawings: what is seen of a shape is there, however far it is from where it starts",
+                "fault.shape_out_of_its_reach",
+            },
+            .elsewhere = "A letter that is painted as a drawing goes through the same way",
+            .general = .{ .none = "the drawings of the simulator are smaller than a window" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

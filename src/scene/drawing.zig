@@ -8,7 +8,7 @@ const edges = @import("edges.zig");
 const path = @import("svg_path.zig");
 const scene = @import("scene.zig");
 const strips = @import("strips.zig");
-const Verb = path.Verb;
+pub const Verb = path.Verb;
 const assert = stdx.assert;
 
 pub const Cap = edges.Cap;

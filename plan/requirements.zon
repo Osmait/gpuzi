@@ -452,6 +452,7 @@
             "simulation.strips.covers_what_is_inside",
             "simulation.strips.follows_its_line",
             "simulation.strips.same_in_pieces",
+            "simulation.strips.same_somewhere_else",
             "simulation.strips.strips_apart",
         } } },
         .{ .id = "U25", .verification = .{ .automatic = .{
