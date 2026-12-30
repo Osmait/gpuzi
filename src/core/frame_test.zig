@@ -993,6 +993,45 @@ test "frame: a view may gain, lose and move what hears keys among others that no
     }
 }
 
+test "frame: the list for the keyboard is made again only when something in it changes" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    frame.set_root(view_of(0));
+    var content: Content = .{};
+    var field = solid(50, 20, red);
+    field.key = 2;
+    field.keys = &.{ .takes_focus = true };
+    var button = solid(50, 20, red);
+    button.key = 3;
+    button.on_click = answer(1);
+    button.keys = &.{};
+    var elements = [_]Element{ box(100, 100, blue), field, button };
+    content.views[0] = &elements;
+    try show(&frame, &content);
+    const version = frame.stops_version;
+    for ([_]scene.Color{ blue, red }) |fill| {
+        elements[1].fill = fill;
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(version, frame.stops_version);
+    }
+    // What a stop does not say, as who hears the wheel, is not in the list either.
+    elements[2].keys = &.{ .moves_window = true };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(version, frame.stops_version);
+    elements[2].on_click = answer(2);
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(version + 1, frame.stops_version);
+    try testing.expectEqual(2, frame.stops[1].on_click.?.argument);
+    elements[1].keys = &.{ .takes_focus = true, .tab_index = 3 };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(version + 2, frame.stops_version);
+    try testing.expectEqual(3, frame.stops[0].tab_index);
+}
+
 /// Rows that are views, in a window where only the first five are seen.
 const Table = struct {
     order: [rows]u32,

@@ -521,6 +521,17 @@ pub const Stop = struct {
         };
     }
 
+    /// Whether two elements say the same here, whatever else they hear. It asks for all that `of`
+    /// takes from `Keys`.
+    pub fn are_same(one: *const Keys, other: *const Keys) bool {
+        inline for (.{
+            "takes_focus", "skips_tab", "groups_tabs", "is_modal",
+            "is_leaving",  "tab_index", "is_private",  "takes_whole",
+            "on_text",     "answers",
+        }) |name| if (!std.meta.eql(@field(one, name), @field(other, name))) return false;
+        return true;
+    }
+
     fn answers_to(stop: *const Stop, action: Action) bool {
         if (stop.actions == 0 or stop.group != action.group) return false;
         return stop.actions >> @intCast(action.value) & 1 != 0;
@@ -565,6 +576,8 @@ const trail_max = 16;
 
 pub const Focus = struct {
     current: ?ElementId = null,
+    /// Where it was in the last list that it was put in, which is the first place to look for it.
+    place: u32 = 0,
     /// Those around it that can also have it, from the closest one outwards.
     trail: [trail_max]ElementId = undefined,
     trail_count: u32 = 0,
@@ -657,6 +670,7 @@ pub const Focus = struct {
     fn put(focus: *Focus, stops: []const Stop, index: u32) void {
         assert(stops[index].takes_focus);
         focus.current = stops[index].id;
+        focus.place = index;
         focus.trail_count = 0;
         focus.near = .{ stop_before(stops, index), stop_after(stops, index) };
         var outer = stops[index].outer;
@@ -677,7 +691,9 @@ pub const Focus = struct {
     pub const Direction = enum { forward, backward };
 
     pub fn index_in(focus: *const Focus, stops: []const Stop) ?u32 {
-        return find(stops, focus.current orelse return null);
+        const id = focus.current orelse return null;
+        if (focus.place < stops.len and is_it(&stops[focus.place], id)) return focus.place;
+        return find(stops, id);
     }
 
     /// To the next one that Tab comes to, and from the last one to the first one.
@@ -732,21 +748,21 @@ pub const Focus = struct {
 
     /// Who writes: the one with the focus and nobody else.
     pub fn write(focus: *const Focus, stops: []const Stop, typed: Typed) ?Handler {
-        const index = find(stops, focus.current orelse return null) orelse return null;
+        const index = focus.index_in(stops) orelse return null;
         const handler = stops[index].on_text orelse return null;
         return handler.with(typed);
     }
 
     /// Whether the one that writes wants all of a text in one call.
     pub fn takes_whole(focus: *const Focus, stops: []const Stop) bool {
-        const index = find(stops, focus.current orelse return false) orelse return false;
+        const index = focus.index_in(stops) orelse return false;
         return stops[index].on_text != null and stops[index].takes_whole;
     }
 
     /// The one with the focus. Without one, what is modal or the window. `none` when there is
     /// nobody.
     pub fn start(focus: *const Focus, stops: []const Stop) u32 {
-        if (focus.current) |id| if (find(stops, id)) |index| return index;
+        if (focus.index_in(stops)) |index| return index;
         const modal = modal_in(stops);
         if (modal != none) return modal;
         return if (stops.len > 0 and stops[0].outer == none) 0 else none;
@@ -815,11 +831,12 @@ fn stop_after(stops: []const Stop, index: u32) ?ElementId {
 
 /// Only among those that can have the focus. There are few, and nobody asks in a loop.
 fn find(stops: []const Stop, id: ElementId) ?u32 {
-    for (stops, 0..) |stop, index| {
-        if (stop.is_behind) continue;
-        if (stop.takes_focus and std.meta.eql(stop.id, id)) return @intCast(index);
-    }
+    for (stops, 0..) |*stop, index| if (is_it(stop, id)) return @intCast(index);
     return null;
+}
+
+fn is_it(stop: *const Stop, id: ElementId) bool {
+    return stop.takes_focus and !stop.is_behind and std.meta.eql(stop.id, id);
 }
 
 const expect_equal = std.testing.expectEqual;
@@ -858,6 +875,21 @@ const window = [_]Stop{
     stop_of(4, 1, .{ .takes_focus = true }),
     stop_of(5, 0, .{ .takes_focus = true }),
 };
+
+test "keys: who has the focus is found where it was, and also after the list changes" {
+    const one = stop_of(1, none, .{ .takes_focus = true });
+    const other = stop_of(2, none, .{ .takes_focus = true });
+    var focus: Focus = .{};
+    focus.ask(id_of(2));
+    focus.settle(&.{ one, other }, true);
+    try expect_equal(1, focus.index_in(&.{ one, other }));
+    try expect_equal(0, focus.index_in(&.{ other, one }));
+    try expect_equal(0, focus.index_in(&.{other}));
+    try expect_equal(null, focus.index_in(&.{ one, one }));
+    var behind = other;
+    behind.is_behind = true;
+    try expect_equal(null, focus.index_in(&.{ one, behind }));
+}
 
 test "focus: tab goes around in order, in both directions" {
     var focus: Focus = .{};

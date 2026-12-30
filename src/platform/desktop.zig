@@ -163,6 +163,8 @@ pub const Desktop = struct {
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
+    /// Whether any of them was, so that nobody looks at them before.
+    dialogs_were_asked: bool = false,
     /// The calls of those that nobody wants any more, whose handles did not come yet. There is room
     /// for the ones that are asked for now too.
     dialogs_unwanted: [2 * windows_max]?Serial = @splat(null),
@@ -448,6 +450,7 @@ pub const Desktop = struct {
         if (dialog.state != .idle) return false;
         dialog.size = 0;
         dialog.state = .asked;
+        desktop.dialogs_were_asked = true;
         if (desktop.is_scripted) return true;
         // A portal that does not answer gets no more questions.
         if (desktop.unwanted_count() >= windows_max) {
@@ -1176,15 +1179,15 @@ pub const Desktop = struct {
             else
                 "",
         } };
-        for (&desktop.dialogs, 0..) |*dialog, window| {
+        if (desktop.dialogs_were_asked) for (&desktop.dialogs, 0..) |*dialog, window| {
             if (dialog.state != .answered) continue;
             return .{ .files = .{
                 .window = .of(window),
                 .answer = dialog.answer,
                 .paths = if (dialog.answer == .chosen) dialog.paths[0..dialog.size] else "",
             } };
-        }
-        for (&desktop.notices) |*shown| {
+        };
+        if (desktop.ticket_last > 0) for (&desktop.notices) |*shown| {
             if (shown.ticket == 0) continue;
             if (shown.pressed) |pressed| return .{ .notice = .{
                 .ticket = shown.ticket,
@@ -1194,7 +1197,7 @@ pub const Desktop = struct {
             if (shown.state == .closed) return .{
                 .notice = .{ .ticket = shown.ticket, .what = .closed },
             };
-        }
+        };
         if (desktop.instance.news()) |links| return .{ .links = links };
         if (desktop.tray) |*tray| if (tray.next()) |news| return .{ .tray = news };
         if (desktop.shortcuts.next()) |said| return .{ .global_shortcut = .{

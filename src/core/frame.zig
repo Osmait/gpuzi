@@ -675,7 +675,7 @@ pub const Frame = struct {
         frame.tree_version += 1;
         const is_resized = !std.meta.eql(frame.window, frame.window_laid_out);
         if (root_changes or is_resized) frame.is_composed = false;
-        if (root_changes or update.described().len > 0) frame.stops_are_due = true;
+        if (root_changes or update.changes_stops) frame.stops_are_due = true;
         if (is_resized) needs_layout = true;
         frame.window_laid_out = frame.window;
 

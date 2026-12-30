@@ -2599,6 +2599,30 @@
             .elsewhere = "The shapes of a frame are held in the same way now. The pixels of new letters have a small limit of their own, and images are written in pieces of that size",
             .general = .{ .none = "no check reads how much memory the driver keeps" },
         },
+        .{
+            .what = "The list of what hears the keyboard was made again in each frame that described something, also when only a color or a text was another one, and copied for the frame on its way: 2 % of what the main thread of RexBots takes while a chat scrolls",
+            .class = .speed,
+            .checks = .{
+                "test.core.frame: the list for the keyboard is made again only when something in it changes",
+                "simulation.frame.incremental_equals_rebuild",
+                "fault.stops_of_the_click_before",
+                "fault.stops_of_the_keys_before",
+                "fault.stops_in_the_order_before",
+                "fault.stops_of_what_floats_in_their_place",
+            },
+            .elsewhere = "What is painted, the areas for the pointer and the layout each have their own word for what changed. The focus was looked for from the start of that list several times in each event, and now where it was is the first place",
+            .general = .{ .check = "simulation.frame.incremental_equals_rebuild" },
+        },
+        .{
+            .what = "Each turn of the loop looked twice at the room of every dialog and notice in an app that never showed one: 1.2 % of what the main thread of RexBots takes while somebody writes",
+            .class = .speed,
+            .checks = .{
+                "portals.dialogs",
+                "portals.notifications",
+            },
+            .elsewhere = "The tray, the shortcuts and the video of another screen have one word each to look at",
+            .general = .{ .none = "no check counts what a turn without news reads" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

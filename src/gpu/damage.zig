@@ -44,6 +44,7 @@ pub const Damage = struct {
         if (old.len == new.len) {
             for (old, new) |*before, *now| {
                 if (is_same(before, now)) continue;
+                if (damage.holds(&before.clip) and damage.holds(&now.clip)) continue;
                 damage = damage.joined(box_of(before)).joined(box_of(now));
             }
             return damage;
@@ -57,9 +58,22 @@ pub const Damage = struct {
             &old[old.len - 1 - tail],
             &new[new.len - 1 - tail],
         )) tail += 1;
-        for (old[head .. old.len - tail]) |*shape| damage = damage.joined(box_of(shape));
-        for (new[head .. new.len - tail]) |*shape| damage = damage.joined(box_of(shape));
+        for ([_][]const Primitive{
+            old[head .. old.len - tail],
+            new[head .. new.len - tail],
+        }) |list| for (list) |*shape| {
+            if (!damage.holds(&shape.clip)) damage = damage.joined(box_of(shape));
+        };
         return damage;
+    }
+
+    /// Whether all that a shape with this clip may paint is in it already. What scrolls has the
+    /// same clip many times, and its first shapes fill it.
+    fn holds(damage: *const Damage, clip: *const scene.Clip) bool {
+        const Edges = @Vector(4, f32);
+        const inner: Edges = .{ clip.left, clip.top, -clip.right, -clip.bottom };
+        const outer: Edges = .{ damage.left, damage.top, -damage.right, -damage.bottom };
+        return @reduce(.And, outer <= inner - @as(Edges, @splat(1)));
     }
 
     /// All that the shaders may paint of a shape. They paint no pixel that is farther from the
@@ -183,6 +197,40 @@ test "damage: what comes in the middle of the list changes nothing of what was a
     // All that there was is gone.
     const none = Damage.between(&now, &.{}, false);
     try std.testing.expectEqual(@as(f32, 711), none.right);
+}
+
+test "damage: what is left out because it is inside already would have changed nothing" {
+    var prng: stdx.Prng = .init(4);
+    var lists: [2][12]Primitive = undefined;
+    for (0..2_000) |_| {
+        for (&lists) |*list| for (list) |*shape| {
+            const x: f32 = @floatFromInt(prng.below(60));
+            const y: f32 = @floatFromInt(prng.below(60));
+            shape.* = test_box(x, y, @floatFromInt(prng.below(40)), 9);
+            // Few clips, as in a window, and some of them hide what they clip.
+            const edge: f32 = @floatFromInt(10 * prng.below(5));
+            shape.clip = .{ .left = edge, .top = edge, .right = edge + 30, .bottom = edge + 30 };
+        };
+        const old = lists[0][0 .. lists[0].len - prng.below(3)];
+        const new = &lists[1];
+        const is_as_long = old.len == new.len;
+        for (old, new[0..old.len]) |*before, *now| {
+            if (is_as_long and prng.below(3) == 0) now.* = before.*;
+            // With another length all of them count, from the first one that differs.
+            if (!is_as_long) now.color.red = 9;
+        }
+        if (!is_as_long) new[new.len - 1].color.red = 9;
+        var expected: Damage = .nothing;
+        for (old, 0..) |*shape, index| {
+            if (is_as_long and is_same(shape, &new[index])) continue;
+            expected = expected.joined(Damage.box_of(shape));
+        }
+        for (new, 0..) |*shape, index| {
+            if (is_as_long and is_same(&old[index], shape)) continue;
+            expected = expected.joined(Damage.box_of(shape));
+        }
+        try std.testing.expectEqual(expected, Damage.between(old, new, false));
+    }
 }
 
 test "damage: a video is painted again though its shape is the same" {

@@ -21,6 +21,7 @@ const ElementId = @import("keys.zig").ElementId;
 const FramePool = @import("limits.zig").Pool;
 const Full = @import("limits.zig").Full;
 const Keys = @import("keys.zig").Keys;
+const Stop = @import("keys.zig").Stop;
 const Limits = @import("limits.zig").Limits;
 const Few = tree_zig.Few;
 const Look = tree_zig.Look;
@@ -106,6 +107,8 @@ pub const Update = struct {
     leaving: []u32,
     leaving_count: u32 = 0,
     returning: []Returning,
+    /// Whether `commit` changed something that hears the keyboard, or what a click runs.
+    changes_stops: bool = false,
     returning_count: u32 = 0,
     /// Views kept from before that go now.
     forgotten: []u32,
@@ -907,6 +910,8 @@ pub const Update = struct {
 
     /// True when something has to be laid out again.
     pub fn commit(update: *Update, tree: *Tree, engine: *layout.Engine) bool {
+        update.changes_stops = update.leaving_count > 0 or update.released_count > 0 or
+            update.forgotten_count > 0 or update.returning_count > 0;
         for (tree.marked[0..tree.marked_count]) |slot| {
             const view = &tree.views[slot];
             // What leaves without having been asked is asked when it comes back.
@@ -937,6 +942,7 @@ pub const Update = struct {
             if (view.slot == none) {
                 const mount = if (view.mount == none) none else update.items[view.mount].node;
                 view.slot = tree.open_view(view.handle, mount);
+                update.changes_stops = true;
             }
             update.write_view(tree, engine, view.*);
             tree.resize_shapes(&tree.views[view.slot], view.shape_count);
@@ -977,6 +983,7 @@ pub const Update = struct {
                     place.* = none;
                     // The cells of a grid are of the layout, and the others only of what is seen.
                     if (kind == .grids) item.rest.needs_layout = true;
+                    if (kind == .keys) update.changes_stops = true;
                 }
             }
             const scroll = &tree.nodes.items(.scroll)[item.node];
@@ -1046,19 +1053,14 @@ pub const Update = struct {
                 item.node = create_node(tree, view.slot, element, update.epoch);
                 engine.reset(item.node);
                 item.rest.needs_layout = true;
+                update.changes_stops = true;
             } else {
-                const before = nodes.items(.style)[item.node];
-                const after = element.style;
-                nodes.items(.style)[item.node] = after;
-                if (!std.meta.eql(before, after)) {
-                    item.rest.needs_layout = true;
-                    engine.mark_style(tree.links(), item.node, &before);
-                }
-                nodes.items(.look)[item.node] = .from(element);
-                nodes.items(.on_click)[item.node] = element.on_click;
+                update.write_again(tree, engine, item, element);
             }
             update.write_text(tree, @intCast(index));
-            if (element.keys) |keys| write_keys(tree, item.node, keys.*);
+            if (element.keys) |keys| {
+                if (write_keys(tree, item.node, keys)) update.changes_stops = true;
+            }
             if (element.paint) |paint| write_paint(tree, item.node, paint.*);
             if (described_item.kind.grid()) |at| {
                 const grid = &update.builder.grids[at];
@@ -1084,7 +1086,7 @@ pub const Update = struct {
             }
             if (index > view.first) {
                 const parent = &update.items[described_item.parent];
-                link_child(tree, parent, item.node);
+                if (link_child(tree, parent, item.node)) update.changes_stops = true;
                 // A new node may have taken the slot of the one that was there. The link is then
                 // the same and the child is not.
                 parent.rest.needs_layout = parent.rest.needs_layout or is_new;
@@ -1097,14 +1099,45 @@ pub const Update = struct {
         }
         for (elements, update.items[view.first..][0..view.count]) |*described_item, *item| {
             // What shows a view has that view as its child, whoever described it last.
-            if (described_item.element.view == null) end_children(tree, item);
+            if (described_item.element.view != null) continue;
+            if (end_children(tree, item)) update.changes_stops = true;
         }
     }
 
-    fn write_keys(tree: *Tree, node: u32, keys: Keys) void {
+    /// An element that was there already.
+    fn write_again(
+        update: *Update,
+        tree: *Tree,
+        engine: *layout.Engine,
+        item: *Item,
+        element: *const Kept,
+    ) void {
+        const nodes = tree.nodes;
+        const before = nodes.items(.style)[item.node];
+        const after = element.style;
+        nodes.items(.style)[item.node] = after;
+        if (!std.meta.eql(before, after)) {
+            item.rest.needs_layout = true;
+            engine.mark_style(tree.links(), item.node, &before);
+        }
+        const look = &nodes.items(.look)[item.node];
+        const floated = look.floats;
+        look.* = .from(element);
+        if (floated != look.floats) update.changes_stops = true;
+        const on_click = &nodes.items(.on_click)[item.node];
+        if (!std.meta.eql(on_click.*, element.on_click)) update.changes_stops = true;
+        on_click.* = element.on_click;
+    }
+
+    /// Returns whether its stop is another one.
+    fn write_keys(tree: *Tree, node: u32, keys: *const Keys) bool {
         const slot = &tree.nodes.items(.keys)[node];
-        if (slot.* == none) slot.* = tree.few.keys.slots.acquire();
-        tree.few.keys.items[slot.*].keys = keys;
+        const is_new = slot.* == none;
+        if (is_new) slot.* = tree.few.keys.slots.acquire();
+        const kept = &tree.few.keys.items[slot.*].keys;
+        const changes = is_new or !Stop.are_same(kept, keys);
+        kept.* = keys.*;
+        return changes;
     }
 
     fn write_paint(tree: *Tree, node: u32, paint: Paint) void {
@@ -1149,25 +1182,31 @@ pub const Update = struct {
         return node;
     }
 
-    fn link_child(tree: *Tree, parent: *Item, child: u32) void {
+    /// Returns whether another one was there.
+    fn link_child(tree: *Tree, parent: *Item, child: u32) bool {
         const nodes = tree.nodes;
         const link = if (parent.tail == none)
             &nodes.items(.first_child)[parent.node]
         else
             &nodes.items(.next_sibling)[parent.tail];
-        if (link.* != child) parent.rest.needs_layout = true;
+        const is_other = link.* != child;
+        if (is_other) parent.rest.needs_layout = true;
         link.* = child;
         nodes.items(.parent)[child] = parent.node;
         parent.tail = child;
+        return is_other;
     }
 
-    fn end_children(tree: *Tree, parent: *Item) void {
+    /// Returns whether there were more.
+    fn end_children(tree: *Tree, parent: *Item) bool {
         const link = if (parent.tail == none)
             &tree.nodes.items(.first_child)[parent.node]
         else
             &tree.nodes.items(.next_sibling)[parent.tail];
-        if (link.* != none) parent.rest.needs_layout = true;
+        const had_more = link.* != none;
+        if (had_more) parent.rest.needs_layout = true;
         link.* = none;
+        return had_more;
     }
 
     /// Only once all the links are final, because the engine follows them.

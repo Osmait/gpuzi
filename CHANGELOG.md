@@ -34,6 +34,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - An element is noted where it stays, instead of being copied there twice, and a text that is cut keeps its ellipsis
   instead of asking the font for it in each frame. Sorting a table takes 5 % fewer instructions.
 - A video takes memory for what it shows and not for its whole room: a page of RexBots, 20 MB less.
+- The list of what hears the keyboard is made again only when something in it changes, and the focus is not looked for
+  from its start in each event. Scrolling a table takes 4 % fewer instructions.
 
 **Fixed**
 
