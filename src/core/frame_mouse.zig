@@ -28,8 +28,9 @@ const PointedAt = @import("frame.zig").PointedAt;
 /// The element at this point that wants to know where in its text it is pressed.
 pub fn pointed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
     const area = frame.area_at(x, y) orelse return null;
-    if (area.stop == none) return null;
-    const stop = &frame.stops_shown()[area.stop];
+    const index = frame.stop_shown(area);
+    if (index == none) return null;
+    const stop = &frame.stops_shown()[index];
     const id = stop.id;
     const node = frame.node_of_stop(stop) orelse return null;
     const keys = frame.tree.keyed_of(node).keys;
@@ -74,7 +75,7 @@ const Outwards = struct {
 
 pub fn outwards(frame: *const Frame, x: f32, y: f32) Outwards {
     const area = frame.area_at(x, y);
-    return .{ .frame = frame, .index = if (area) |some| some.stop else none };
+    return .{ .frame = frame, .index = if (area) |some| frame.stop_shown(some) else none };
 }
 
 /// Who wants to hear where the pointer is, with where it is in the element now. The element

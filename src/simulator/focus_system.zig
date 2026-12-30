@@ -624,6 +624,10 @@ pub const FocusSystem = struct {
     }
 
     fn check(system: *FocusSystem) !void {
+        // Where somebody writes is kept from one time to the next.
+        const place = system.frame.writing_place();
+        system.frame.writes_at = null;
+        if (!std.meta.eql(place, system.frame.writing_place())) return error.WritesElsewhere;
         const actual = system.frame.focus.current;
         const expected = system.focused orelse {
             return if (actual != null) error.FocusFromNowhere;

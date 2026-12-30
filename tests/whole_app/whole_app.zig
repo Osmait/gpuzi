@@ -448,7 +448,15 @@ fn check_reading(ui: *gpuzi.Ui, app: *const gpuzi.testing.HeadlessApp) !void {
             }
         }
         if (focused > 1) return error.FocusIsInTwoPlaces;
+        try check_writing(ui.inner.frame_of(window));
     }
+}
+
+/// Where somebody writes is kept from one turn of the loop to the next.
+fn check_writing(frame: *core.Frame) !void {
+    const place = frame.writing_place();
+    frame.writes_at = null;
+    if (!std.meta.eql(place, frame.writing_place())) return error.WritesElsewhere;
 }
 
 /// Whether the user can click in the middle of it, also in a popup that is out of the window.

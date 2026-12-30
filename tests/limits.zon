@@ -7,7 +7,7 @@
         .{ .step = "hover_nav", .count = 222202 },
         .{ .step = "click_sort", .count = 12625825 },
         .{ .step = "click_filter", .count = 11719496 },
-        .{ .step = "click_compare", .count = 922760 },
+        .{ .step = "click_compare", .count = 792069 },
         .{ .step = "click_menu", .count = 527653 },
         .{ .step = "key_search", .count = 11028626 },
         .{ .step = "page_messages", .count = 14467523 },

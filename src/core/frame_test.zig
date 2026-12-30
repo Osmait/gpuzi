@@ -11,10 +11,12 @@ const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const Handler = @import("handler.zig").Handler;
+const HandlerOf = @import("handler.zig").HandlerOf;
 const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
 const Source = @import("element.zig").Source;
 const testing = std.testing;
+const Typed = @import("keys.zig").Typed;
 const tree_zig = @import("tree.zig");
 
 const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
@@ -34,6 +36,11 @@ const small: Limits = .{
 fn view_of(index: u32) stdx.Handle {
     return .{ .index = index, .generation = 1 };
 }
+
+const nobody: HandlerOf(Typed) = .{
+    .function = @fromBackingInt(@as(@typeInfo(Function).@"enum".tag_type, 1)),
+    .entity = view_of(0),
+};
 
 const FunctionTag = @typeInfo(Function).@"enum".tag_type;
 
@@ -1030,6 +1037,70 @@ test "frame: the list for the keyboard is made again only when something in it c
     try show(&frame, &content);
     try testing.expectEqual(version + 2, frame.stops_version);
     try testing.expectEqual(3, frame.stops[0].tab_index);
+}
+
+test "frame: a button more before a view does not paint it again, and it is still pressed" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var button = solid(10, 10, red);
+    button.key = 2;
+    button.on_click = answer(1);
+    button.keys = &.{ .takes_focus = true };
+    // It takes no room, so what is after it stays where it is.
+    var more = button;
+    more.key = 3;
+    more.style.position = .absolute;
+    more.on_click = answer(2);
+    const inner: Element = .{ .key = 4, .view = view_of(1) };
+    content.views[0] = &.{ box(100, 100, blue), inner };
+    content.views[1] = &.{ .{}, .{ .key = 5, .view = view_of(2) } };
+    content.views[2] = &.{ .{}, button };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    for ([_][]const Element{
+        &.{ box(100, 100, blue), more, inner },
+        &.{ box(100, 100, blue), inner },
+    }, [_]u32{ 1, 0 }) |elements, first| {
+        content.views[0] = elements;
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(1, frame.taken_count);
+        const id: ElementId = .{ .view = view_of(2), .key = 2 };
+        const found = for (frame.areas[0..frame.area_count]) |*area| {
+            if (area.keyed_slot == tree_zig.none) continue;
+            const index = frame.stop_shown(area);
+            if (std.meta.eql(frame.stops[index].id, id)) break index;
+        } else return error.NoArea;
+        try testing.expectEqual(first, found);
+        // What is inside of what was taken is painted alone, in the place that it has now.
+        frame.mark(view_of(2));
+        try show(&frame, &content);
+        try testing.expectEqual(.some_views, frame.painted);
+        const areas = frame.areas[0..frame.area_count];
+        try testing.expectEqual(1, areas[areas.len - 1].handler.?.argument);
+    }
+}
+
+test "frame: where somebody writes is looked for once in each version of the tree" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var field = solid(50, 20, red);
+    field.key = 2;
+    field.keys = &.{ .takes_focus = true, .on_text = nobody };
+    content.views[0] = &.{ box(100, 100, blue), field };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(null, frame.writing_place());
+    frame.ask_focus(.{ .view = view_of(0), .key = 2 });
+    try testing.expectEqual(0, frame.writing_place().?.y);
+    try testing.expectEqual(frame.tree_version, frame.writes_at.?.version);
+    content.views[0] = &.{ box(100, 100, blue), solid(50, 30, red), field };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    const place = frame.writing_place().?;
+    try testing.expect(place.x > 0 or place.y > 0);
 }
 
 /// Rows that are views, in a window where only the first five are seen.

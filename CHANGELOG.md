@@ -36,6 +36,9 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A video takes memory for what it shows and not for its whole room: a page of RexBots, 20 MB less.
 - The list of what hears the keyboard is made again only when something in it changes, and the focus is not looked for
   from its start in each event. Scrolling a table takes 4 % fewer instructions.
+- A button that comes or goes does not paint again the views after it (ADR 0153). In RexBots, the mouse over its side bar
+  takes 10 % fewer cycles.
+- Where somebody writes is looked for when something changed, and not in each turn of the loop.
 
 **Fixed**
 

@@ -111,6 +111,8 @@ pub const FrameSystem = struct {
         took_views_as_they_were,
         /// And they start in another place of the list of shapes.
         took_views_that_moved,
+        /// And in another place of the list of areas.
+        took_views_whose_areas_moved,
         /// While something floated in both frames.
         took_views_beside_a_float,
         kept_views,
@@ -568,7 +570,8 @@ pub const FrameSystem = struct {
             const has_floats = before.float_count > 0 and picture.float_count > 0;
             if (has_floats) system.note(.took_views_beside_a_float);
             for (system.frame.tree.views) |*view| {
-                if (view.place.shift != 0) system.note(.took_views_that_moved);
+                if (view.place.shift.shapes != 0) system.note(.took_views_that_moved);
+                if (view.place.shift.areas != 0) system.note(.took_views_whose_areas_moved);
             }
         }
         system.note_kept();

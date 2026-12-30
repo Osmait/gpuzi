@@ -248,6 +248,20 @@ pub const Cursor = struct {
     }
 };
 
+/// How many places something moved in the list of shapes and in the one of areas.
+pub const Shift = struct {
+    shapes: i32 = 0,
+    areas: i32 = 0,
+
+    pub fn joined(one: Shift, other: Shift) Shift {
+        return .{ .shapes = one.shapes + other.shapes, .areas = one.areas + other.areas };
+    }
+
+    pub fn back(shift: Shift) Shift {
+        return .{ .shapes = -shift.shapes, .areas = -shift.areas };
+    }
+};
+
 /// What painting a view needs to know about what is around it, as of the last time it was painted.
 /// With it, one view can be painted again alone.
 pub const Place = struct {
@@ -260,8 +274,8 @@ pub const Place = struct {
     answer: ?Handler = null,
     /// The closest one around the view that says something about keys.
     keyed: u32 = none,
-    /// Where that one was in the list of the frame.
-    keyed_index: u32 = none,
+    /// Where the tree has what that one says of keys.
+    keyed_slot: u32 = none,
     /// The closest one around the view that changes under the mouse.
     hovered: u32 = none,
     /// The closest thing around the view that scrolls.
@@ -272,8 +286,6 @@ pub const Place = struct {
     primitive_count: u32 = 0,
     area_first: u32 = 0,
     area_count: u32 = 0,
-    /// Of the view, in the list of stops. Zero when it has none.
-    stop_first: u32 = 0,
     /// The last time that the whole window was put together and somebody came by here. The rest of
     /// the place is from then. Zero when it was not there yet.
     whole: u64 = 0,
@@ -283,12 +295,12 @@ pub const Place = struct {
     /// While the window is put together: what `since` was in the frame before. Zero when this view
     /// was not in it.
     since_last: u64 = 0,
-    /// How many places everything inside moved in the list of shapes since it was painted, with the
-    /// view and not inside of it. What is inside says in `primitive_first` where it was then.
-    shift: i32 = 0,
-    /// While the window is put together: how many places what is inside had moved in the frame
-    /// before, with this view and with the ones around it.
-    shift_last: i32 = 0,
+    /// How far everything inside moved in the lists since it was painted, with the view and not
+    /// inside of it. What is inside says in `primitive_first` and `area_first` where it was then.
+    shift: Shift = .{},
+    /// While the window is put together: how far what is inside had moved in the frame before, with
+    /// this view and with the ones around it.
+    shift_last: Shift = .{},
     /// Somebody only counted since then, and the place is another one. What was painted is still in
     /// the one before.
     is_counted: bool = false,
@@ -297,12 +309,11 @@ pub const Place = struct {
     holds_float: bool = false,
 
     /// Whether what is painted from here is the same as from there, shape by shape, as long as
-    /// nothing inside changed. Where its shapes start in the list does not matter (`shift`). What
-    /// the areas say of the list of stops counts from its first one, so that one does.
+    /// nothing inside changed. Where its shapes and its areas start in their lists does not matter
+    /// (`shift`), nor where its stops do: an area says who hears the keys, and not where it is.
     pub fn is_like(place: *const Place, other: *const Place) bool {
-        const around = .{ "handler", "answer", "keyed", "keyed_index", "hovered", "scroll" };
-        const firsts = .{ "area_first", "stop_first" };
-        inline for (.{ "origin", "clip", "clip_depth" } ++ around ++ firsts) |name| {
+        const around = .{ "handler", "answer", "keyed", "keyed_slot", "hovered", "scroll" };
+        inline for (.{ "origin", "clip", "clip_depth" } ++ around) |name| {
             if (!std.meta.eql(@field(place, name), @field(other, name))) return false;
         }
         return true;

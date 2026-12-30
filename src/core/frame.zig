@@ -39,6 +39,7 @@ const modal_in = @import("keys.zig").modal_in;
 const part_from_modal = @import("keys.zig").part_from_modal;
 const stops_zig = @import("stops.zig");
 const TextMaker = @import("texts.zig").TextMaker;
+const Shift = @import("tree.zig").Shift;
 const Tree = @import("tree.zig").Tree;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
@@ -93,6 +94,9 @@ const Shot = struct {
     areas: []HitArea,
     area_count: u32 = 0,
     stops: []Stop,
+    /// Where in `stops` is each one, by the place that the tree has for its keys. Only those of
+    /// `stops` are right.
+    stop_places: []u32,
     stop_count: u32 = 0,
     /// Which of them is modal, or `none`.
     modal: u32 = none,
@@ -352,6 +356,7 @@ pub const Frame = struct {
     /// Where all the lists of areas and stops are.
     areas_all: []HitArea,
     stops_all: []Stop,
+    stop_places_all: []u32,
     shots: [shots_count]Shot,
     /// Views whose shapes may have changed in the frame being built.
     repaints: []u32,
@@ -373,6 +378,8 @@ pub const Frame = struct {
     text_maker: ?TextMaker = null,
     focus: Focus = .{},
     composition: Composition = .{},
+    /// What `writing_place` found the last time, with the version of the tree where it looked.
+    writes_at: ?struct { version: u64, id: ElementId, place: ?scene.Rect } = null,
     /// The last frame that was built when somebody asked for the focus.
     focus_asked: Number = 0,
     /// Something has scrolled since the last attempt.
@@ -475,9 +482,12 @@ pub const Frame = struct {
         const areas = try stdx.reserve(allocator, HitArea, lists_count * limits.hit_areas);
         errdefer stdx.release(allocator, areas);
         const stops = try stdx.reserve(allocator, Stop, lists_count * limits.keys);
+        errdefer stdx.release(allocator, stops);
+        const stop_places = try stdx.reserve(allocator, u32, shots_count * limits.keys);
         var shots: [shots_count]Shot = undefined;
         for (&shots, 2..) |*shot, position| {
             shot.* = .{
+                .stop_places = stop_places[(position - 2) * limits.keys ..][0..limits.keys],
                 .areas = areas[position * limits.hit_areas ..][0..limits.hit_areas],
                 .stops = stops[position * limits.keys ..][0..limits.keys],
             };
@@ -497,6 +507,7 @@ pub const Frame = struct {
             },
             .areas_all = areas,
             .stops_all = stops,
+            .stop_places_all = stop_places,
             .shots = shots,
             .repaints = repaints,
             .lit = lit,
@@ -515,6 +526,7 @@ pub const Frame = struct {
         frame.next.scene.deinit(allocator);
         stdx.release(allocator, frame.areas_all);
         stdx.release(allocator, frame.stops_all);
+        stdx.release(allocator, frame.stop_places_all);
         stdx.release(allocator, frame.repaints);
         stdx.release(allocator, frame.lit);
         stdx.release(allocator, frame.placeless);
@@ -879,15 +891,14 @@ pub const Frame = struct {
         }
     }
 
-    /// How many places this view moved in the list of shapes since it was painted, with the ones
-    /// around it.
-    fn shift_around(frame: *const Frame, slot: u32) i32 {
+    /// How far this view moved in the lists since it was painted, with the ones around it.
+    fn shift_around(frame: *const Frame, slot: u32) Shift {
         const tree = &frame.tree;
-        var shift: i32 = 0;
+        var shift: Shift = .{};
         var at = slot;
         while (tree.views[at].mount != none) {
             at = tree.nodes.items(.owner)[tree.views[at].mount];
-            shift += tree.views[at].place.shift;
+            shift = shift.joined(tree.views[at].place.shift);
         }
         return shift;
     }
@@ -984,21 +995,24 @@ pub const Frame = struct {
             }
             const place = frame.tree.views[slot].place;
             const shift = frame.shift_around(slot);
-            const first = paint.moved(place.primitive_first, shift);
+            const area_first = paint.moved(place.area_first, shift.areas);
+            const first = paint.moved(place.primitive_first, shift.shapes);
             const room = frame.scene.primitives[first..][0..place.primitive_count];
             var writer = frame.painter(undefined, .write);
             writer.whole = alone_mark | frame.alones_count;
             writer.primitive_first = first;
-            writer.area_first = place.area_first;
+            writer.area_first = area_first;
             // While it is painted, its place is where it is now, and not where it was then.
             const painted = &frame.tree.views[slot].place;
             painted.primitive_first = first;
+            painted.area_first = area_first;
             const refusal = frame.compose_view(&writer, slot, room);
             assert(refusal == null);
             painted.primitive_first = place.primitive_first;
+            painted.area_first = place.area_first;
             painted.since = writer.whole;
             // What is inside says now where it is.
-            painted.shift = -shift;
+            painted.shift = shift.back();
             assert(writer.primitive_count == place.primitive_count);
             assert(writer.area_count == place.area_count);
         }
@@ -1057,6 +1071,9 @@ pub const Frame = struct {
             shot.stops_version = frame.stops_version;
             shot.stop_count = frame.stop_count;
             @memcpy(shot.stops[0..shot.stop_count], frame.stops[0..frame.stop_count]);
+            for (shot.stops[0..shot.stop_count], 0..) |*stop, index| {
+                shot.stop_places[stop.keyed_slot] = @intCast(index);
+            }
             part_from_modal(shot.stops[0..shot.stop_count]);
             shot.modal = modal_in(shot.stops[0..shot.stop_count]);
             frame.stops_copied_count += shot.stop_count;
@@ -1170,6 +1187,15 @@ pub const Frame = struct {
         return frame.node_of_stop(&frame.stops[index]) orelse none;
     }
 
+    fn stop_of(shot: *const Shot, area: *const HitArea) u32 {
+        return if (area.keyed_slot == none) none else shot.stop_places[area.keyed_slot];
+    }
+
+    /// Of an area that `area_at` gave, in `stops_shown`.
+    pub fn stop_shown(frame: *const Frame, area: *const HitArea) u32 {
+        return stop_of(frame.presented().?, area);
+    }
+
     /// Null over what is out of what is modal. What is leaving is passed over.
     pub fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
         const shot = frame.presented() orelse return null;
@@ -1179,9 +1205,10 @@ pub const Frame = struct {
             index -= 1;
             const area = &shot.areas[index];
             if (!area.contains(x, y)) continue;
-            if (area.stop != none and shot.stops[area.stop].is_gone) continue;
+            const stop = stop_of(shot, area);
+            if (stop != none and shot.stops[stop].is_gone) continue;
             if (shot.modal == none) return area;
-            return if (area.stop == none or shot.stops[area.stop].is_behind) null else area;
+            return if (stop == none or shot.stops[stop].is_behind) null else area;
         }
         return null;
     }
@@ -1268,7 +1295,7 @@ pub const Frame = struct {
             }
             frame.float_places[index] = .{
                 .box = box,
-                .first = paint.moved(view.place.primitive_first, frame.shift_around(slot)),
+                .first = paint.moved(view.place.primitive_first, frame.shift_around(slot).shapes),
                 .on_outside = tree.nodes.items(.on_click)[view.mount],
                 .stop = paint.index_of(tree, view.place.keyed),
                 .takes_input = frame.takes_input(slot),
@@ -1286,7 +1313,8 @@ pub const Frame = struct {
         // A press inside does not close it, so it must not go to what is behind either.
         if (tree.nodes.items(.on_click)[view.mount] != null) return true;
         if (view.stops.count > 0) return true;
-        const areas = frame.areas[view.place.area_first..][0..view.place.area_count];
+        const first = paint.moved(view.place.area_first, frame.shift_around(slot).areas);
+        const areas = frame.areas[first..][0..view.place.area_count];
         for (areas) |*area| {
             if (area.handler != null or area.hovered != none) return true;
             if (area.scroll != ScrollRef.nobody) return true;
@@ -1772,7 +1800,7 @@ pub const Frame = struct {
     pub fn press_focus(frame: *Frame, x: f32, y: f32) void {
         const area = frame.area_at(x, y) orelse return;
         const before = frame.focus.current;
-        frame.focus.press(frame.stops_shown(), area.stop);
+        frame.focus.press(frame.stops_shown(), frame.stop_shown(area));
         frame.mark_focus(before);
     }
 
@@ -1856,8 +1884,19 @@ pub const Frame = struct {
     /// does.
     pub fn writing_place(frame: *Frame) ?scene.Rect {
         if (!frame.is_writing()) return null;
+        const id = frame.focus.current.?;
+        const version = frame.tree_version;
+        if (frame.writes_at) |*known| {
+            if (known.version == version and std.meta.eql(known.id, id)) return known.place;
+        }
+        const place = frame.find_writing_place(id);
+        frame.writes_at = .{ .version = version, .id = id, .place = place };
+        return place;
+    }
+
+    fn find_writing_place(frame: *Frame, id: ElementId) ?scene.Rect {
         // It may be gone already, in a frame that is on its way.
-        const node = frame.node_of(frame.focus.current.?) orelse return null;
+        const node = frame.node_of(id) orelse return null;
         const slot = frame.tree.nodes.items(.text)[node];
         if (slot == none) return frame.bounds_of(node);
         const box = frame.text_box_of(node, slot);

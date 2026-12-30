@@ -10,7 +10,7 @@ Closes: nothing.
    its shapes, its hit areas and its stops are copied from the frame that is seen.
 2. **Only if three things are true.** Nothing in it or inside of it changed. What is around it is the same: its
    corner, its clip, who answers a click for it, what scrolls it. And it starts in the same place of the lists
-   of hit areas and of stops.
+   of hit areas and of stops. (Not since ADR 0153: only the shapes and areas move, and an area says who it is of.)
 3. **Its shapes may start in another place of their list.** Each view remembers when what is inside of it was
    really painted (`Place.since`), and how many places all of that moved since then (`Place.shift`), so the
    places inside stay right without going through them.

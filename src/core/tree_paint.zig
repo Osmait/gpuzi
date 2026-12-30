@@ -41,8 +41,10 @@ pub const HitArea = struct {
     handler: ?Handler,
     /// The node that answers, or `none`.
     answers: u32,
-    /// The closest one that says something about keys, in the list of the same frame, or `none`.
-    stop: u32,
+    /// Where the tree has the closest one that says something about keys, or `none`. Which stop of
+    /// the same frame that is, `Frame.stop_shown` says. So the areas of a view that did not change
+    /// stay as they are when there are more stops before them (ADR 0153).
+    keyed_slot: u32,
     /// What a wheel moves here, or nobody.
     scroll: ScrollRef,
     /// The closest node that changes under the mouse, or `none`.
@@ -401,7 +403,6 @@ pub const Painter = struct {
                 .since = painter.whole,
                 .primitive_first = painter.primitive_first + painter.primitive_count,
                 .area_first = painter.area_first + painter.area_count,
-                .stop_first = stop_first_of(&tree.views[float.slot]),
             };
             if (painter.compose(tree, float.slot)) |refusal| return refusal;
         }
@@ -474,7 +475,7 @@ pub const Painter = struct {
         place.handler = if (shape.handler == none) outer.handler else shape.handler;
         place.answer = answer_of(tree, place.handler);
         place.keyed = if (shape.keyed == none) outer.keyed else shape.keyed;
-        place.keyed_index = index_of(tree, place.keyed);
+        place.keyed_slot = slot_of(tree, place.keyed);
         place.hovered = if (shape.hovered == none) outer.hovered else shape.hovered;
         place.scroll = painter.innermost();
         place.back = back;
@@ -484,17 +485,16 @@ pub const Painter = struct {
         }
         place.is_counted = false;
         place.holds_float = false;
-        place.shift = 0;
-        place.shift_last = 0;
+        place.shift = .{};
+        place.shift_last = .{};
         place.whole = painter.whole;
         place.since = painter.whole;
         place.primitive_first = painter.primitive_first + painter.primitive_count;
         place.area_first = painter.area_first + painter.area_count;
-        place.stop_first = stop_first_of(inner);
         const last = painter.last orelse return false;
         const was_there = was.whole != 0 and was.whole == outer.since_last;
         place.since_last = if (was_there) was.since else 0;
-        if (was_there) place.shift_last = outer.shift_last + was.shift;
+        if (was_there) place.shift_last = outer.shift_last.joined(was.shift);
         if (!was_there or was.is_counted) return false;
         // What floats has to be put aside again.
         if (was.holds_float) return false;
@@ -502,21 +502,32 @@ pub const Painter = struct {
         // With more shapes before it, it may not fit any more. Then painting it says so.
         const target = painter.target;
         if (place.primitive_count > target.primitives.len - target.count) return false;
+        if (place.area_count > painter.areas.?.len - place.area_first) return false;
         place.since = was.since;
-        place.shift = was.shift + distance(was.primitive_first, place.primitive_first);
-        painter.take(last, place, moved(was.primitive_first, outer.shift_last));
+        place.shift = was.shift.joined(.{
+            .shapes = distance(was.primitive_first, place.primitive_first),
+            .areas = distance(was.area_first, place.area_first),
+        });
+        painter.take(last, place, .{
+            .shape = moved(was.primitive_first, outer.shift_last.shapes),
+            .area = moved(was.area_first, outer.shift_last.areas),
+        });
         return true;
     }
 
-    /// `first` is where its shapes started in the frame before. There is room for them. Its areas
-    /// start where they did, so there is as much room for them as there was.
-    fn take(painter: *Painter, last: Last, place: *const Place, first: u32) void {
+    /// `first` is where it started in the frame before. There is room for all of it.
+    fn take(
+        painter: *Painter,
+        last: Last,
+        place: *const Place,
+        first: struct { shape: u32, area: u32 },
+    ) void {
         const target = painter.target;
         assert(target.count == place.primitive_first);
-        const shapes = last.primitives[first..][0..place.primitive_count];
+        const shapes = last.primitives[first.shape..][0..place.primitive_count];
         @memcpy(target.primitives[target.count..][0..shapes.len], shapes);
         target.count += place.primitive_count;
-        const areas = last.areas[place.area_first..][0..place.area_count];
+        const areas = last.areas[first.area..][0..place.area_count];
         @memcpy(painter.areas.?[place.area_first..][0..areas.len], areas);
         painter.primitive_count += place.primitive_count;
         painter.area_count += place.area_count;
@@ -574,7 +585,7 @@ pub const Painter = struct {
             };
             const has_room = painter.add_area(grip, .{
                 .handler = null,
-                .stop = none,
+                .keyed_slot = none,
                 .scroll = scroll,
                 .hovered = none,
                 .thumb = axis,
@@ -652,7 +663,7 @@ pub const Painter = struct {
             const answer: Answer = .{
                 .handler = answer_of(tree, node),
                 .answers = node,
-                .stop = index_of(tree, keyed),
+                .keyed_slot = slot_of(tree, keyed),
                 .scroll = scroll,
                 .hovered = if (shape.hovered == none) place.hovered else shape.hovered,
             };
@@ -1005,7 +1016,7 @@ pub const Painter = struct {
     const Answer = struct {
         handler: ?Handler,
         answers: u32 = none,
-        stop: u32,
+        keyed_slot: u32,
         scroll: ScrollRef,
         hovered: u32,
         is_link: bool = false,
@@ -1029,7 +1040,7 @@ pub const Painter = struct {
                 .box = box,
                 .handler = answer.handler,
                 .answers = answer.answers,
-                .stop = answer.stop,
+                .keyed_slot = answer.keyed_slot,
                 .scroll = answer.scroll,
                 .hovered = answer.hovered,
                 .is_link = answer.is_link,
@@ -1042,9 +1053,8 @@ pub const Painter = struct {
     }
 };
 
-/// Without any, nothing painted in it says where they are.
-fn stop_first_of(view: *const View) u32 {
-    return if (view.stops.count == 0) 0 else view.stops.first;
+fn slot_of(tree: *const Tree, node: u32) u32 {
+    return if (node == none) none else tree.nodes.items(.keys)[node];
 }
 
 pub fn answer_of(tree: *const Tree, node: u32) ?Handler {
@@ -1066,7 +1076,7 @@ fn distance(from: u32, to: u32) i32 {
     return @as(i32, @intCast(to)) - @as(i32, @intCast(from));
 }
 
-/// The place in the list of shapes of what was at `first` and moved as `Place.shift` says.
+/// The place in a list of what was at `first` and moved as a `Shift` says.
 pub fn moved(first: u32, shift: i32) u32 {
     return @intCast(@as(i32, @intCast(first)) + shift);
 }
@@ -1078,7 +1088,7 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     var areas: [2]HitArea = undefined;
     const nobody: Painter.Answer = .{
         .handler = null,
-        .stop = none,
+        .keyed_slot = none,
         .scroll = .nobody,
         .hovered = none,
     };

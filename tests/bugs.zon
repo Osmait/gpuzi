@@ -2623,6 +2623,29 @@
             .elsewhere = "The tray, the shortcuts and the video of another screen have one word each to look at",
             .general = .{ .none = "no check counts what a turn without news reads" },
         },
+        .{
+            .what = "A button more or less painted again all the views after it, because their areas and their stops had another place in their lists: 72 % of the shapes painted while the mouse goes over the side bar of RexBots",
+            .class = .speed,
+            .checks = .{
+                "test.core.frame: a button more before a view does not paint it again, and it is still pressed",
+                "simulation.frame.incremental_equals_rebuild",
+                "fault.taken_view_forgets_that_its_areas_moved",
+                "fault.areas_taken_from_where_they_were_painted",
+                "fault.area_of_the_stop_before",
+            },
+            .elsewhere = "The list of shapes had this since ADR 0085. The one of stops is still gathered again: 1.7 ms in those 4 seconds, and painting was 3.7",
+            .general = .{ .check = "simulation.frame.incremental_equals_rebuild" },
+        },
+        .{
+            .what = "Each turn of the loop measured where the caret is for the input method, 425 times in 4 seconds of writing in which the tree changed 111 times",
+            .class = .speed,
+            .checks = .{
+                "test.core.frame: where somebody writes is looked for once in each version of the tree",
+                "fault.writes_where_it_was_before",
+            },
+            .elsewhere = "The shape of the pointer is asked in each turn too, and it only reads what is known",
+            .general = .{ .none = "no check counts what a turn without news reads" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

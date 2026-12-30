@@ -59,3 +59,10 @@ to 15 % fewer instructions to show the window.
 - A device that was lost counts as a screen that nobody knows, also when the frame itself finds it out.
 - Whoever adds something that is painted from more than its shape says it in `Ui.settles`, or it would stay as it
   was. A whole app that is used at random is compared with one whose views are all described again.
+- Drawing only the part that changes was tried on Linux on 2026-12-29, and it is not worth it. The card takes 27 µs
+  and not 65 to scroll RexBots, but the commands have to be recorded again for each part (ADR 0076), and the main
+  thread takes from 1 % (scrolling) to 8 % (writing) more cycles.
+- Where the desktop has no explicit synchronization, the driver of NVIDIA waits for the card inside of
+  `vkQueuePresentKHR`, up to 5 ms, though the card says that it draws for less than 0.5. Drawing less does not make
+  that much shorter, and GPUI waits in the same place. With `wp_linux_drm_syncobj_manager_v1`, 99 of 100 frames of
+  RexBots take less than 0.8 ms.

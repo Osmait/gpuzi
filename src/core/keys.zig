@@ -453,6 +453,8 @@ pub const Stop = struct {
     id: ElementId,
     /// Where it was in the tree when it was painted. Something else may be there now.
     node: u32,
+    /// Where the tree had what it says of keys, which is how an area of the same frame names it.
+    keyed_slot: u32 = none,
     /// The closest one around it in the same list, or `none`.
     outer: u32,
     takes_focus: bool,

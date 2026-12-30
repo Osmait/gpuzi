@@ -106,7 +106,8 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
         const box = area.box;
         const is_same = box.left == expected.left and box.top == expected.top and
             box.right == expected.right and box.bottom == expected.bottom and
-            std.meta.eql(area.handler, expected.handler) and area.stop == expected.stop;
+            std.meta.eql(area.handler, expected.handler) and
+            stop_of(frame, area.keyed_slot) == expected.stop;
         if (!is_same) return error.WrongArea;
     }
     if (frame.stop_count != picture.needs.keys) return error.WrongStopCount;
@@ -120,8 +121,20 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
         if (!is_there and frame.epoch_seen == frame.update.epoch) return error.WrongStopNode;
         var same = expected;
         same.node = stop.node;
+        same.keyed_slot = stop.keyed_slot;
         if (!std.meta.eql(stop, same)) return error.WrongStop;
     }
+}
+
+/// Which stop of the frame an area says. In another frame the same one may have another place in
+/// the tree.
+fn stop_of(frame: *const core.Frame, keyed_slot: u32) u32 {
+    if (keyed_slot == none) return none;
+    for (frame.stops[0..frame.stop_count], 0..) |*stop, index| {
+        if (stop.keyed_slot == keyed_slot) return @intCast(index);
+    }
+    // No area says one that is not there, so this is never what is expected.
+    return none - 1;
 }
 
 /// What each view says that it takes, with nothing counted twice and nothing left out.
@@ -467,6 +480,9 @@ pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
         other_area.hovered = area.hovered;
         const answers = [_]u64{ key_of(frame, area.answers), key_of(other, rebuilt.answers) };
         if (answers[0] != answers[1]) return error.DiffersFromRebuild;
+        const stops = [_]u32{ stop_of(frame, area.keyed_slot), stop_of(other, rebuilt.keyed_slot) };
+        if (stops[0] != stops[1]) return error.DiffersFromRebuild;
+        other_area.keyed_slot = area.keyed_slot;
         other_area.answers = area.answers;
         if (!std.meta.eql(area, other_area)) return error.DiffersFromRebuild;
     }
@@ -475,6 +491,7 @@ pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
         // Each one has its own nodes.
         var other_stop = rebuilt;
         other_stop.node = stop.node;
+        other_stop.keyed_slot = stop.keyed_slot;
         if (!std.meta.eql(stop, other_stop)) return error.DiffersFromRebuild;
     }
 }

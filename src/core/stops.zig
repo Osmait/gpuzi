@@ -142,7 +142,8 @@ pub const Gathering = struct {
         const id: ElementId = .{ .view = view.handle, .key = tree.nodes.items(.key)[node] };
         const clicked = if (shape.handler == none) place.handler else shape.handler;
         const on_click = answer_of(tree, clicked);
-        const stop: Stop = .of(id, node, index_of(tree, outer), keyed.keys, on_click);
+        var stop: Stop = .of(id, node, index_of(tree, outer), keyed.keys, on_click);
+        stop.keyed_slot = tree.nodes.items(.keys)[node];
         gathering.list[keyed.index] = stop;
     }
 };
