@@ -221,6 +221,9 @@ const Layout = struct {
     latin: ?u32,
     /// Those that have them, by their number. Asked once, because it looks at every key.
     latin_ones: std.StaticBitSet(layouts_max),
+    /// The number of each modifier of `modifier_names`. Finding them by name takes most of the time
+    /// of a key.
+    modifier_places: ModifierPlaces,
 
     /// No keymap has more groups than these.
     const layouts_max = 32;
@@ -231,6 +234,8 @@ const Layout = struct {
         .alt = c.XKB_MOD_NAME_ALT,
         .super = c.XKB_MOD_NAME_LOGO,
     };
+
+    const ModifierPlaces = struct { ctrl: u32, shift: u32, alt: u32, super: u32 };
 
     fn init(context: *c.xkb_context, text: []const u8) Keymap.LoadError!Layout {
         const keymap = c.xkb_keymap_new_from_buffer(
@@ -247,11 +252,17 @@ const Layout = struct {
             latin_ones.setValue(index, has_latin(keymap, @intCast(index)));
         }
         const first = latin_ones.findFirstSet();
+        var places: ModifierPlaces = undefined;
+        inline for (@typeInfo(ModifierPlaces).@"struct".field_names) |field| {
+            const name = @field(modifier_names, field);
+            @field(places, field) = c.xkb_keymap_mod_get_index(keymap, name);
+        }
         return .{
             .keymap = keymap,
             .state = state,
             .latin = if (first) |index| @intCast(index) else null,
             .latin_ones = latin_ones,
+            .modifier_places = places,
         };
     }
 
@@ -271,7 +282,7 @@ const Layout = struct {
         var result: stdx.Modifiers = .{};
         const active = c.XKB_STATE_MODS_EFFECTIVE;
         inline for (@typeInfo(@TypeOf(modifier_names)).@"struct".field_names) |field| {
-            const index = c.xkb_keymap_mod_get_index(layout.keymap, @field(modifier_names, field));
+            const index = @field(layout.modifier_places, field);
             const is_held = c.xkb_state_mod_index_is_active(layout.state, index, active) > 0;
             const is_used = index < 32 and consumed >> @intCast(index) & 1 != 0;
             @field(result, field) = is_held and !is_used;

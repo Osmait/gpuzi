@@ -111,14 +111,19 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
         if (!is_same) return error.WrongArea;
     }
     if (frame.stop_count != picture.needs.keys) return error.WrongStopCount;
-    for (frame.stops[0..frame.stop_count], picture.stops[0..frame.stop_count]) |stop, expected| {
+    const stops = frame.stops[0..frame.stop_count];
+    for (stops, picture.stops[0..stops.len], 0..) |stop, expected, index| {
         // The model has no nodes. The one that it says has to be the one of that element, unless
         // the tree went on and what it has now did not fit in the frame.
         const nodes = frame.tree.nodes;
         const owner = nodes.items(.owner)[stop.node];
         const is_there = nodes.items(.key)[stop.node] == expected.id.key and
             std.meta.eql(frame.tree.views[owner].handle, expected.id.view);
-        if (!is_there and frame.epoch_seen == frame.update.epoch) return error.WrongStopNode;
+        if (frame.epoch_seen == frame.update.epoch) {
+            if (!is_there) return error.WrongStopNode;
+            // The next one that is added inside of it asks where it is.
+            if (frame.tree.keyed_of(stop.node).index != index) return error.WrongStopIndex;
+        }
         var same = expected;
         same.node = stop.node;
         same.keyed_slot = stop.keyed_slot;

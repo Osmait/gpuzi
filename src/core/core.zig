@@ -160,6 +160,7 @@ test {
     _ = @import("frame.zig");
     _ = @import("transition.zig");
     _ = @import("spring.zig");
+    _ = @import("frame_mouse_test.zig");
     _ = @import("frame_test.zig");
     _ = @import("handler.zig");
     _ = @import("history.zig");

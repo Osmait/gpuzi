@@ -120,10 +120,38 @@ pub const Gathering = struct {
         };
         if (inner.keyed_count == 0 and inner.inner_count == 0) return true;
         const last = gathering.last orelse return false;
-        if (inner.touched == gathering.touched or !was.is_like(place)) return false;
+        if (inner.touched == gathering.touched) return false;
+        if (!was.is_like(place)) return gathering.take_moved(inner, &was, last);
         if (last.ptr != gathering.list.ptr) {
             const taken = last[was.first..][0..was.count];
             @memcpy(gathering.list[place.first..][0..taken.len], taken);
+        }
+        place.count = was.count;
+        gathering.count += was.count;
+        return true;
+    }
+
+    /// The same stops, further on in the list or closer to its start. Each one says which is around
+    /// it by its place there, so that moves too.
+    fn take_moved(
+        gathering: *Gathering,
+        inner: *View,
+        was: *const StopPlace,
+        last: []const Stop,
+    ) bool {
+        const place = &inner.stops;
+        // The views inside would have to move theirs, and over the same list some are gone already.
+        if (inner.inner_count != 0 or last.ptr == gathering.list.ptr) return false;
+        if (!was.is_like_from(place)) return false;
+        const few = gathering.tree.few.keys.items;
+        const list = gathering.list[place.first..][0..was.count];
+        for (last[was.first..][0..was.count], list, place.first..) |*old, *stop, index| {
+            stop.* = old.*;
+            stop.outer = if (old.outer == was.keyed_index)
+                place.keyed_index
+            else
+                old.outer - was.first + place.first;
+            few[old.keyed_slot].index = @intCast(index);
         }
         place.count = was.count;
         gathering.count += was.count;
@@ -142,9 +170,11 @@ pub const Gathering = struct {
         const id: ElementId = .{ .view = view.handle, .key = tree.nodes.items(.key)[node] };
         const clicked = if (shape.handler == none) place.handler else shape.handler;
         const on_click = answer_of(tree, clicked);
-        var stop: Stop = .of(id, node, index_of(tree, outer), keyed.keys, on_click);
-        stop.keyed_slot = tree.nodes.items(.keys)[node];
-        gathering.list[keyed.index] = stop;
+        gathering.list[keyed.index].write(id, .{
+            .node = node,
+            .keyed_slot = tree.nodes.items(.keys)[node],
+            .outer = index_of(tree, outer),
+        }, &keyed.keys, on_click);
     }
 };
 

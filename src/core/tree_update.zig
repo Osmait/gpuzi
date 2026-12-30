@@ -133,6 +133,8 @@ pub const Update = struct {
     changed_count: u32 = 0,
     /// What freeing the above gives back.
     closing: Amounts = .{},
+    /// Of what few elements have, how much the described ones ask for. The rest of it is zero.
+    few: Amounts = .{},
     /// What must be free when `commit` ends, so that a wrong count does not go unnoticed.
     expected: Amounts = .{},
     /// One more for each attempt, published or not.
@@ -157,6 +159,15 @@ pub const Update = struct {
         fn add(amounts: *Amounts, other: Amounts) void {
             inline for (@typeInfo(Amounts).@"struct".field_names) |name| {
                 @field(amounts, name) += @field(other, name);
+            }
+        }
+
+        /// What a node has of what few have.
+        fn add_few_of(amounts: *Amounts, tree: *const Tree, node: u32) void {
+            amounts.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
+            inline for (Few.kinds) |kind| {
+                const places = tree.nodes.items(comptime Few.field_of(kind));
+                @field(amounts, @tagName(kind)) += @intFromBool(places[node] != none);
             }
         }
 
@@ -288,6 +299,7 @@ pub const Update = struct {
         update.leaving_next = 0;
         update.looked_count = 0;
         update.closing = .{};
+        update.few = .{};
         update.glyphs_count = 0;
         update.sections_count = 0;
         update.changed_count = 0;
@@ -488,6 +500,10 @@ pub const Update = struct {
             shape_count += @intFromBool(needs_shape(item));
             inner_count += @intFromBool(item.element.view != null);
             is_tied = is_tied or ties(&item.element);
+            update.few.scrolls += @intFromBool(item.element.scroll != null);
+            inline for (Few.kinds) |kind| {
+                @field(update.few, @tagName(kind)) += @intFromBool(Few.is_in(kind, item));
+            }
             check_use(&item.element);
             if (item.parent == none) continue;
             const outer = &builder.described[item.parent].element;
@@ -793,15 +809,19 @@ pub const Update = struct {
         for (update.described()) |view| {
             if (view.slot != none) update.expected.blocks -= tree.views[view.slot].block_count;
         }
+        var had: Amounts = .{};
         for (update.described()) |view| {
             for (update.items[view.first..][0..view.count]) |item| {
-                update.expected.nodes += @intFromBool(item.node == none);
+                if (item.node == none) {
+                    update.expected.nodes += 1;
+                } else had.add_few_of(tree, item.node);
             }
             update.expected.blocks += tree_zig.blocks_for(view.shape_count);
             try update.fit(tree, view.handle, .nodes);
             try update.fit(tree, view.handle, .blocks);
         }
         try update.validate_texts(tree);
+        update.expected.subtract(had);
         try update.validate_few(tree, .scrolls);
         inline for (Few.kinds) |kind| {
             try update.validate_few(tree, @field(std.meta.FieldEnum(Amounts), @tagName(kind)));
@@ -839,18 +859,7 @@ pub const Update = struct {
         comptime pool: std.meta.FieldEnum(Amounts),
     ) Error!void {
         const scale = if (pool == .text_blocks) text_zig.glyphs_per_block else 1;
-        const capacity: u32 = @intCast(switch (pool) {
-            .nodes => tree.nodes.len,
-            .views => tree.views.len,
-            .blocks => tree.block_next.len,
-            .texts => tree.texts.entries.len,
-            .text_blocks => tree.texts.glyphs.blocks.len,
-            .text_parts => tree.texts.parts.parts.len,
-            .scrolls => tree.scrolls.entries.len,
-            inline .keys, .paints, .grids => |few| @field(tree.few, @tagName(few)).items.len,
-            .drawings => tree.drawings.entries_max(),
-            .drawing_words => tree.drawings.words_max(),
-        });
+        const capacity = capacity_of(tree, pool);
         const requested = &@field(update.expected, @tagName(pool));
         while (requested.* > capacity) {
             const freed = update.forget_next(tree) orelse return update.refuse_full(view, .{
@@ -862,27 +871,40 @@ pub const Update = struct {
         }
     }
 
-    /// Of something that few elements have.
+    fn capacity_of(tree: *const Tree, comptime pool: std.meta.FieldEnum(Amounts)) u32 {
+        return @intCast(switch (pool) {
+            .nodes => tree.nodes.len,
+            .views => tree.views.len,
+            .blocks => tree.block_next.len,
+            .texts => tree.texts.entries.len,
+            .text_blocks => tree.texts.glyphs.blocks.len,
+            .text_parts => tree.texts.parts.parts.len,
+            .scrolls => tree.scrolls.entries.len,
+            inline .keys, .paints, .grids => |few| @field(tree.few, @tagName(few)).items.len,
+            .drawings => tree.drawings.entries_max(),
+            .drawing_words => tree.drawings.words_max(),
+        });
+    }
+
+    /// Of something that few elements have. All of it was counted while it was described.
     fn validate_few(
         update: *Update,
         tree: *Tree,
         comptime pool: std.meta.FieldEnum(Amounts),
     ) Error!void {
-        // What scrolls has a name, and is not in a pool as the others.
-        const kind: ?Few.Kind = comptime std.meta.stringToEnum(Few.Kind, @tagName(pool));
-        const field = comptime if (kind) |few| Few.field_of(few) else .scroll;
-        const nodes = tree.nodes.items(field);
         const count = &@field(update.expected, @tagName(pool));
-        for (update.described()) |view| {
-            for (update.items[view.first..][0..view.count]) |item| {
-                if (item.node != none) count.* -= @intFromBool(nodes[item.node] != none);
-            }
+        const asked = @field(update.few, @tagName(pool));
+        if (count.* + asked <= capacity_of(tree, pool)) {
+            count.* += asked;
+            return;
         }
+        // What is kept has to go, or it does not fit, and then somebody has to know which view asks
+        // for too much.
+        const kind: ?Few.Kind = comptime std.meta.stringToEnum(Few.Kind, @tagName(pool));
         for (update.described()) |view| {
             for (update.builder.described[view.first..][0..view.count]) |*item| {
                 const scrolls = item.element.scroll != null;
-                const has_it = if (kind) |few| Few.is_in(few, item) else scrolls;
-                count.* += @intFromBool(has_it);
+                count.* += @intFromBool(if (kind) |few| Few.is_in(few, item) else scrolls);
             }
             try update.fit(tree, view.handle, pool);
         }
@@ -1113,20 +1135,25 @@ pub const Update = struct {
         element: *const Kept,
     ) void {
         const nodes = tree.nodes;
-        const before = nodes.items(.style)[item.node];
-        const after = element.style;
-        nodes.items(.style)[item.node] = after;
-        if (!std.meta.eql(before, after)) {
-            item.rest.needs_layout = true;
-            engine.mark_style(tree.links(), item.node, &before);
+        const style = &nodes.items(.style)[item.node];
+        // Most of them say what they said, and then nothing is written.
+        if (!style.is_same(&element.style)) {
+            const before = style.*;
+            style.* = element.style;
+            if (!std.meta.eql(before, element.style)) {
+                item.rest.needs_layout = true;
+                engine.mark_style(tree.links(), item.node, &before);
+            }
         }
         const look = &nodes.items(.look)[item.node];
         const floated = look.floats;
-        look.* = .from(element);
+        look.write(element);
         if (floated != look.floats) update.changes_stops = true;
         const on_click = &nodes.items(.on_click)[item.node];
-        if (!std.meta.eql(on_click.*, element.on_click)) update.changes_stops = true;
-        on_click.* = element.on_click;
+        if (!std.meta.eql(on_click.*, element.on_click)) {
+            update.changes_stops = true;
+            on_click.* = element.on_click;
+        }
     }
 
     /// Returns whether its stop is another one.

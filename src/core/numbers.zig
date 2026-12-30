@@ -26,18 +26,34 @@ pub fn are_right(element: *const Element) bool {
     return is_right_style(&element.style) and are_right_but_style(element);
 }
 
+/// Those that every element has, all at once. One that is not a number is in no range.
+fn are_plain_right(element: anytype) bool {
+    // Also of a shadow that is not seen: a wrong number is wrong anywhere.
+    const shadow = element.shadow;
+    comptime expect_fields(Shadow, 4);
+    const far = std.math.floatMax(f32);
+    const ranges = [_][3]f32{
+        .{ element.radius, 0, distance_max },
+        .{ element.border_width, 0, distance_max },
+        .{ element.opacity, 0, far },
+        .{ element.turn, -far, far },
+        .{ shadow.x, -distance_max, distance_max },
+        .{ shadow.y, -distance_max, distance_max },
+        .{ shadow.blur, 0, distance_max },
+    };
+    var values: @Vector(ranges.len, f32) = undefined;
+    var least: @Vector(ranges.len, f32) = undefined;
+    var most: @Vector(ranges.len, f32) = undefined;
+    inline for (ranges, 0..) |range, index| {
+        values[index], least[index], most[index] = range;
+    }
+    return @reduce(.And, values >= least) and @reduce(.And, values <= most);
+}
+
 /// Of an `Element`, or of one that is kept.
 pub fn are_right_but_style(element: anytype) bool {
     comptime expect_fields(Element, 22);
-    if (!is_length(element.radius) or !is_length(element.border_width)) return false;
-    if (!is_amount(element.opacity) or !std.math.isFinite(element.turn)) return false;
-    {
-        // Also one that is not seen: a wrong number is wrong anywhere.
-        const shadow = element.shadow;
-        comptime expect_fields(Shadow, 4);
-        if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
-        if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
-    }
+    if (!are_plain_right(element)) return false;
     if (element.paint) |paint| if (!is_right_paint(paint)) return false;
     if (element.text) |text| if (!is_right_text(text)) return false;
     if (element.scroll) |scroll| if (scroll.rows) |rows| {

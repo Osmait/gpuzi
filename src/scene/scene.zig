@@ -945,6 +945,25 @@ pub const Scene = struct {
     }
 };
 
+/// What `add_glyph_in` adds for a letter, or null when its clip hides all of it. For who writes
+/// it in more than one place.
+pub inline fn letter_in(letter: Glyph, clip: Clip) ?Primitive {
+    assert(!letter.is_picture and letter.posed == null);
+    letter.bounds.check();
+    letter.source.check();
+    assert(letter.source.x >= 0 and letter.source.y >= 0);
+    if (Clip.from(letter.bounds).intersect(clip).is_empty()) return null;
+    return .{
+        .bounds = corner_and_size(letter.bounds),
+        .clip = clip,
+        .parameters = corner_and_size(letter.source),
+        .color = letter.color,
+        .border_color = .transparent,
+        .kind = if (letter.is_striped) .striped_letter else .letter,
+        .name = 0,
+    };
+}
+
 /// Two numbers where a color would be.
 fn halves(pair: [2]f32) Color {
     const small = [2]f16{ @floatCast(pair[0]), @floatCast(pair[1]) };

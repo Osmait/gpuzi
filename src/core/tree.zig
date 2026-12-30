@@ -83,7 +83,14 @@ pub const Look = struct {
     };
 
     pub fn from(element: *const Kept) Look {
-        return .{
+        var look: Look = undefined;
+        look.write(element);
+        return look;
+    }
+
+    /// In its place in the tree. A copy of it costs as much as making it.
+    pub fn write(look: *Look, element: *const Kept) void {
+        look.* = .{
             .fill = element.fill,
             .hovered_fill = element.hovered_fill,
             .radius = element.radius,
@@ -339,8 +346,13 @@ pub const StopPlace = struct {
 
     /// Whether the stops of a view where nothing changed are the same ones from both places.
     pub fn is_like(place: *const StopPlace, other: *const StopPlace) bool {
-        if (!place.is_known or place.holds_float or place.first != other.first) return false;
-        if (place.keyed != other.keyed or place.keyed_index != other.keyed_index) return false;
+        if (place.first != other.first or place.keyed_index != other.keyed_index) return false;
+        return place.is_like_from(other);
+    }
+
+    /// The same, but the list may be another one, where they and what is around them moved.
+    pub fn is_like_from(place: *const StopPlace, other: *const StopPlace) bool {
+        if (!place.is_known or place.holds_float or place.keyed != other.keyed) return false;
         return place.handler == other.handler and std.meta.eql(place.answer, other.answer);
     }
 };

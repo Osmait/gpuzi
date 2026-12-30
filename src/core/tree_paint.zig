@@ -619,16 +619,20 @@ pub const Painter = struct {
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
         var look = tree.nodes.items(.look)[shape.node];
         const paint_slot = tree.nodes.items(.paint)[shape.node];
-        var paint: Paint = if (paint_slot == none) .{} else tree.few.paints.items[paint_slot];
+        const paint: *const Paint = if (paint_slot == none)
+            &no_paint
+        else
+            &tree.few.paints.items[paint_slot];
+        var gradient = paint.gradient;
         if (paint.hovered_border.alpha > 0 and tree.is_hovered(shape.node)) {
             look.border_color = paint.hovered_border;
         }
         if (paint.pressed_fill.alpha > 0 and tree.is_pressed(shape.node)) {
             look.fill = paint.pressed_fill;
-            paint.gradient = null;
+            gradient = null;
         } else if (look.hovered_fill.alpha > 0 and tree.is_hovered(shape.node)) {
             look.fill = look.hovered_fill;
-            paint.gradient = null;
+            gradient = null;
         }
         const bounds: scene.Rect = .{
             .x = place.origin.x + shape.bounds.x,
@@ -637,8 +641,10 @@ pub const Painter = struct {
             .height = shape.bounds.height,
         };
         painter.opacity = look.opacity;
-        painter.add_look(look, paint, bounds) catch return painter.no_room();
-        painter.add_image(tree, shape.node, look, paint, bounds) catch
+        if (paint_slot == none) {
+            painter.add_plain_look(&look, bounds) catch return painter.no_room();
+        } else painter.add_look(look, paint, gradient, bounds) catch return painter.no_room();
+        if (look.image != .none) painter.add_image(tree, shape.node, look, paint, bounds) catch
             return painter.no_room();
         painter.add_drawing(tree, shape.node, bounds) catch return painter.no_room();
         if (look.clips and painter.target.clip_count == scene.clip_depth_max) return .{
@@ -787,16 +793,46 @@ pub const Painter = struct {
         });
     }
 
+    const no_paint: Paint = .{};
+
+    /// As `add_look`, of one that says nothing in `Paint`: most of them.
+    fn add_plain_look(
+        painter: *Painter,
+        look: *const Look,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        const before = painter.target.count;
+        if (look.shadow.is_seen()) try painter.add_shadow(look.*, &no_paint, bounds, .{
+            .x = look.shadow.x,
+            .y = look.shadow.y,
+            .blur = look.shadow.blur,
+            .spread = 0,
+            .color = look.shadow.color,
+        });
+        if (look.paints_box()) try painter.target.add_rectangle(.{
+            .bounds = bounds,
+            .color = painter.faded(look.fill),
+            .radius = look.radius,
+            .border_width = look.border_width,
+            .border_color = painter.faded(look.border_color),
+            .turn = look.turn,
+        });
+        painter.primitive_count += painter.target.count - before;
+        if (painter.areas == null) painter.target.count = 0;
+    }
+
     fn add_look(
         painter: *Painter,
         look: Look,
-        shown: Paint,
+        paint: *const Paint,
+        /// The one of `paint`, unless something covers it.
+        gradient_shown: ?scene.Gradient,
         bounds: scene.Rect,
     ) error{SceneFull}!void {
-        var paint = shown;
+        var gradient_faded = gradient_shown;
         const before = painter.target.count;
         const shadow = look.shadow;
-        if (shadow.is_seen()) try painter.add_shadow(look, &paint, bounds, .{
+        if (shadow.is_seen()) try painter.add_shadow(look, paint, bounds, .{
             .x = shadow.x,
             .y = shadow.y,
             .blur = shadow.blur,
@@ -805,10 +841,10 @@ pub const Painter = struct {
         });
         for (&paint.shadows) |*more| {
             if (more.is_seen() and !more.is_inside) {
-                try painter.add_shadow(look, &paint, bounds, more.*);
+                try painter.add_shadow(look, paint, bounds, more.*);
             }
         }
-        if (paint.gradient) |*gradient| gradient.to = painter.faded(gradient.to);
+        if (gradient_faded) |*gradient| gradient.to = painter.faded(gradient.to);
         if (look.paints_box()) try painter.target.add_rectangle(.{
             .bounds = bounds,
             .color = painter.faded(look.fill),
@@ -816,15 +852,15 @@ pub const Painter = struct {
             .border_width = look.border_width,
             .border_color = painter.faded(look.border_color),
             .turn = look.turn,
-            .gradient = paint.gradient,
+            .gradient = gradient_faded,
             .corners = paint.corners,
             .sides = paint.sides,
             .is_dashed = paint.is_dashed,
         });
-        try painter.add_pattern(look, &paint, bounds);
+        try painter.add_pattern(look, paint, bounds);
         for (&paint.shadows) |*more| {
             if (more.is_seen() and more.is_inside) {
-                try painter.add_inner_shadow(look, &paint, bounds, more.*);
+                try painter.add_inner_shadow(look, paint, bounds, more.*);
             }
         }
         painter.primitive_count += painter.target.count - before;
@@ -836,7 +872,7 @@ pub const Painter = struct {
         tree: *Tree,
         node: u32,
         look: Look,
-        paint: Paint,
+        paint: *const Paint,
         bounds: scene.Rect,
     ) error{SceneFull}!void {
         if (look.image == .none) return;

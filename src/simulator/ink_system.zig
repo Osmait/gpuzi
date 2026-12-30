@@ -332,6 +332,21 @@ const Painter = struct {
         } };
     }
 
+    pub fn known_letter(
+        painter: *Painter,
+        shape: *const scene.Primitive,
+        clip: scene.Clip,
+        to: runtime.KnownLetter.Places,
+    ) runtime.KnownLetter {
+        const letter: Letter = .of(shape, painter.scale);
+        const entry, const use = painter.glyphs.find_to_keep(.letter, letter.key) orelse
+            return .unknown;
+        painter.asked.set(shape.name);
+        painter.found_count += 1;
+        if (entry.is_empty()) return .nothing;
+        return to.write(letter.at(entry, shape), clip, use);
+    }
+
     pub fn image(
         painter: *Painter,
         shape: scene.Primitive,

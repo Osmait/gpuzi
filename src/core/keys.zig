@@ -454,7 +454,7 @@ pub const Stop = struct {
     /// Where it was in the tree when it was painted. Something else may be there now.
     node: u32,
     /// Where the tree had what it says of keys, which is how an area of the same frame names it.
-    keyed_slot: u32 = none,
+    keyed_slot: u32,
     /// The closest one around it in the same list, or `none`.
     outer: u32,
     takes_focus: bool,
@@ -494,7 +494,17 @@ pub const Stop = struct {
         }
     };
 
-    pub fn of(id: ElementId, node: u32, outer: u32, keys: Keys, on_click: ?Handler) Stop {
+    /// Where it is in the tree, and which one of the list is around it.
+    pub const Place = struct { node: u32, keyed_slot: u32, outer: u32 };
+
+    /// In its place in the list, where it stays.
+    pub fn write(
+        stop: *Stop,
+        id: ElementId,
+        place: Place,
+        keys: *const Keys,
+        on_click: ?Handler,
+    ) void {
         const answers = keys.answers orelse Answers{
             .group = 0,
             .actions = 0,
@@ -503,10 +513,11 @@ pub const Stop = struct {
                 .entity = .{ .index = 0, .generation = 0 },
             },
         };
-        return .{
+        stop.* = .{
             .id = id,
-            .node = node,
-            .outer = outer,
+            .node = place.node,
+            .keyed_slot = place.keyed_slot,
+            .outer = place.outer,
             .takes_focus = keys.takes_focus,
             .skips_tab = keys.skips_tab,
             .groups_tabs = keys.groups_tabs,
@@ -850,7 +861,10 @@ fn id_of(key: u64) ElementId {
 }
 
 fn stop_of(key: u64, outer: u32, keys: Keys) Stop {
-    return .of(id_of(key), none, outer, keys, null);
+    var stop: Stop = undefined;
+    const place: Stop.Place = .{ .node = none, .keyed_slot = none, .outer = outer };
+    stop.write(id_of(key), place, &keys, null);
+    return stop;
 }
 
 fn handler_of(number: u64) Handler {

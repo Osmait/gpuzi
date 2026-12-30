@@ -14,6 +14,38 @@ const assert = stdx.assert;
 
 pub const Letter = struct { glyph: scene.Glyph, use: gpu.GlyphUse };
 
+/// What a painter answers about a letter that it may have already.
+pub const KnownLetter = enum {
+    /// It has to be asked for with `glyph`.
+    unknown,
+    /// As a space, or out of its clip.
+    nothing,
+    /// It is written in its places.
+    letter,
+
+    /// Where a letter goes: it is shown now, and kept for the next frames.
+    pub const Places = struct {
+        shown: *scene.Primitive,
+        kept: *scene.Primitive,
+        use: *gpu.GlyphUse,
+
+        pub inline fn write(
+            to: Places,
+            letter: scene.Glyph,
+            clip: scene.Clip,
+            use: gpu.GlyphUse,
+        ) KnownLetter {
+            const painted = scene.letter_in(letter, clip) orelse return .nothing;
+            // Twice from here, and not one from the other: to read what was just written in
+            // smaller pieces takes longer than all the rest.
+            to.shown.* = painted;
+            to.kept.* = painted;
+            to.use.* = use;
+            return .letter;
+        }
+    };
+};
+
 /// What a painter answers about a letter.
 pub const Found = union(enum) {
     /// As a space. It will be the same the next time.
@@ -161,8 +193,8 @@ pub const KeptInk = struct {
     }
 
     /// `source` is a piece of what `start` got, and `first` is where it starts there. The painter
-    /// has `glyphs`, and says what a letter is with `glyph`. What it adds itself, with `image` and
-    /// `drawing`, is asked for each time.
+    /// has `glyphs`, and says what a letter is with `known_letter` first, and then with `glyph`.
+    /// What it adds itself, with `image` and `drawing`, is asked for each time.
     pub fn paint(
         kept: *KeptInk,
         painter: anytype,
@@ -204,6 +236,19 @@ pub const KeptInk = struct {
         kept.sources[index] = primitive.*;
         kept.states[index] = .always_again;
         const before = target.count;
+        if (primitive.kind == .named_glyph and before < target.primitives.len) {
+            const clip = scene.clip_in_pixels(primitive.clip, kept.scale);
+            const known = painter.known_letter(primitive, clip, .{
+                .shown = &target.primitives[before],
+                .kept = &kept.painted[index],
+                .use = &kept.uses[index],
+            });
+            if (known != .unknown) {
+                target.count += @intFromBool(known == .letter);
+                kept.states[index] = if (known == .letter) .letter else .nothing;
+                return;
+            }
+        }
         const state: State = switch (primitive.kind) {
             .named_image, .named_drawing => {
                 return kept.paint_many(painter, primitive, number, target);
@@ -284,6 +329,16 @@ const NoPainter = struct {
     pub fn glyph(_: *NoPainter, _: scene.Primitive) Found {
         return .missing;
     }
+
+    pub fn known_letter(
+        _: *NoPainter,
+        _: *const scene.Primitive,
+        _: scene.Clip,
+        _: KnownLetter.Places,
+    ) KnownLetter {
+        return .unknown;
+    }
+
     pub fn image(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
     pub fn drawing(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
     pub fn large_glyph(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}

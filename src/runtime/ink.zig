@@ -13,6 +13,7 @@ const Images = @import("images.zig").Images;
 const Corner = @import("images.zig").Corner;
 const Part = @import("images.zig").Part;
 const Found = @import("kept_ink.zig").Found;
+const KnownLetter = @import("kept_ink.zig").KnownLetter;
 const KeptInk = @import("kept_ink.zig").KeptInk;
 const LetterSizes = @import("letter_sizes.zig").LetterSizes;
 const Shown = @import("whole_images.zig").Shown;
@@ -478,7 +479,7 @@ const Painter = struct {
         const across = @round(primitive.bounds[0] * painter.scale * steps);
         const x = @round(across / steps);
         const y = @round(primitive.bounds[1] * painter.scale);
-        const size_64 = painter.size_of(primitive);
+        const size_64 = painter.size_of(&primitive);
         const count = std.math.divCeil(u32, 2 * size_64, glyph_piece_side * 64) catch unreachable;
         const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
         // It is drawn whole, and only once in a frame.
@@ -547,7 +548,7 @@ const Painter = struct {
         return painter.glyphs.may_hold(.picture, glyph_piece_side, glyph_piece_side);
     }
 
-    fn size_of(painter: *const Painter, primitive: scene.Primitive) u32 {
+    fn size_of(painter: *const Painter, primitive: *const scene.Primitive) u32 {
         const size = @round(primitive.bounds[2] * painter.scale * 64);
         return @intFromFloat(std.math.clamp(size, 1, text.size_max * 64));
     }
@@ -562,13 +563,52 @@ const Painter = struct {
         return painter.picture_of(primitive);
     }
 
+    /// The same for a letter that is in the atlas already, as most are, without an answer that has
+    /// to be read again.
+    pub fn known_letter(
+        painter: *Painter,
+        primitive: *const scene.Primitive,
+        clip: scene.Clip,
+        to: KnownLetter.Places,
+    ) KnownLetter {
+        const fonts = painter.sources.fonts orelse return .unknown;
+        const name: text.Name = @bitCast(primitive.name);
+        if (fonts.has_pictures(@fromBackingInt(name.font))) return .unknown;
+        if (primitive.bounds[2] * painter.scale > text.size_max) return .unknown;
+        const is_striped = painter.glyphs.is_striped;
+        const across = @round(primitive.bounds[0] * painter.scale * steps);
+        const x = @floor(across / steps);
+        const key: Key = .{
+            .name = primitive.name,
+            .size = painter.size_of(primitive),
+            .step = @intFromFloat(across - x * steps),
+            .is_striped = is_striped,
+        };
+        const entry, const use = painter.glyphs.find_to_keep(.letter, @bitCast(key)) orelse
+            return .unknown;
+        if (entry.is_empty()) return .nothing;
+        var letter: scene.Glyph = .{
+            .bounds = .{
+                .x = x,
+                .y = @round(primitive.bounds[1] * painter.scale),
+                .width = 0,
+                .height = 0,
+            },
+            .source = undefined,
+            .color = primitive.color,
+            .is_striped = is_striped,
+        };
+        place_letter(&letter, entry);
+        return to.write(letter, clip, use);
+    }
+
     fn picture_of(painter: *Painter, primitive: scene.Primitive) Found {
         const fonts = painter.sources.fonts orelse return .missing;
         const name: text.Name = @bitCast(primitive.name);
         const font: text.FontId = @fromBackingInt(name.font);
         const is_picture = fonts.has_pictures(font);
         const is_striped = painter.glyphs.is_striped and !is_picture;
-        const size_64 = painter.size_of(primitive);
+        const size_64 = painter.size_of(&primitive);
         if (is_picture and painter.is_large(size_64)) return .large;
         // Letters stand on whole pixels, or every line would be blurred in another way. To the
         // sides a quarter of a pixel is enough for the spaces between them to look even.
@@ -611,7 +651,7 @@ const Painter = struct {
     }
 
     /// `letter` starts where the pen is.
-    fn place_letter(letter: *scene.Glyph, entry: gpu.Glyph) void {
+    inline fn place_letter(letter: *scene.Glyph, entry: gpu.Glyph) void {
         letter.bounds.x += @floatFromInt(entry.offset[0]);
         letter.bounds.y += @floatFromInt(entry.offset[1]);
         const columns: u32 = if (letter.is_striped) 3 else 1;

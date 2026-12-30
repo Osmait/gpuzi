@@ -218,9 +218,18 @@ pub const Kept = kept: {
     break :kept @Struct(.auto, null, element.field_names, &types, &@splat(.{}));
 };
 
+/// What an element points to. The builder copies it, and writes where after `keep_in`.
+fn is_copied(comptime field: []const u8) bool {
+    const copied = [_][]const u8{ "text", "keys", "scroll", "paint" };
+    return for (copied) |name| {
+        if (std.mem.eql(u8, name, field)) break true;
+    } else false;
+}
+
 /// Written in its place: it is too large to be made somewhere else and copied.
 fn keep_in(kept: *Kept, element: *const Element, style: *const layout.Style) void {
     inline for (@typeInfo(Element).@"struct".field_names) |name| {
+        if (comptime is_copied(name)) continue;
         const is_style = comptime std.mem.eql(u8, name, "style");
         @field(kept, name) = if (is_style) .from(style) else @field(element, name);
     }

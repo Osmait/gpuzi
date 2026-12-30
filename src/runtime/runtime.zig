@@ -87,6 +87,7 @@ pub const InnerUi = @import("ui.zig").Ui;
 pub const ScreenHearer = @import("ui.zig").ScreenHearer;
 pub const KeptInk = @import("kept_ink.zig").KeptInk;
 pub const FoundLetter = @import("kept_ink.zig").Found;
+pub const KnownLetter = @import("kept_ink.zig").KnownLetter;
 pub const View = @import("loop.zig").View;
 pub const Wish = @import("loop.zig").Wish;
 pub const Writing = platform.Writing;

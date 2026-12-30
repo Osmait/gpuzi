@@ -961,7 +961,12 @@ pub const Picture = struct {
                     .key = picture.element[visit.node].key,
                 };
                 const on_click = picture.element[visit.node].on_click orelse visit.handler;
-                picture.stops[stop_count] = .of(id, none, visit.stop, keys, on_click);
+                const stop = &picture.stops[stop_count];
+                stop.write(id, .{
+                    .node = none,
+                    .keyed_slot = none,
+                    .outer = visit.stop,
+                }, &keys, on_click);
                 visit.stop = stop_count;
                 stop_count += 1;
             }

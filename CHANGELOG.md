@@ -38,6 +38,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
   from its start in each event. Scrolling a table takes 4 % fewer instructions.
 - A button that comes or goes does not paint again the views after it (ADR 0153). In RexBots, the mouse over its side bar
   takes 10 % fewer cycles.
+- What is known already is written once, where it stays (ADR 0154): letters, styles, and the list of what hears the
+  keyboard. In RexBots, the mouse over its side bar takes 13 % fewer cycles, and scrolling a chat 5 % fewer.
 - Where somebody writes is looked for when something changed, and not in each turn of the loop.
 
 **Fixed**

@@ -22,6 +22,8 @@ pub const News = struct {
     text: []u8,
     /// Null when it was too long to be kept. Then only the caret is told.
     text_size: ?u32 = 0,
+    /// Something was told since it was made or forgot everything.
+    has_told: bool = false,
     open: [windows_max]bool = @splat(false),
     active: ?WindowIndex = null,
     at: ?At = null,
@@ -54,12 +56,14 @@ pub const News = struct {
         news.* = undefined;
     }
 
-    /// Nobody knows anything of the app any more.
+    /// Nobody knows anything of the app any more. Without a screen reader it is so in every turn.
     pub fn forget(news: *News) void {
+        if (!news.has_told) return;
         news.* = .{ .text = news.text };
     }
 
     pub fn tell(news: *News, answers: *const Answers) void {
+        news.has_told = true;
         for (answers.windows, &news.open, 0..) |*slot, *was_open, index| {
             const is_open = slot.* != null;
             defer was_open.* = is_open;

@@ -386,6 +386,8 @@ pub const Frame = struct {
     has_scrolled: bool = false,
     /// Where the mouse is, or null when it is somewhere else.
     pointer: ?Pointer = null,
+    /// The area there. Each event asks for it many times.
+    pointed: AreaPointed = .{},
     /// Something else is under the mouse since the last attempt.
     has_hovered: bool = false,
     hover_told: ?HoverTold = null,
@@ -1097,6 +1099,7 @@ pub const Frame = struct {
             if (shot.number < number) shot.state = .free;
         }
         shown.state = .presented;
+        frame.look_under();
         const before = frame.focus.current;
         const wanted = frame.focus.wanted;
         frame.focus.settle(shown.stops[0..shown.stop_count], number > frame.focus_asked);
@@ -1199,6 +1202,41 @@ pub const Frame = struct {
     /// Null over what is out of what is modal. What is leaving is passed over.
     pub fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
         const shot = frame.presented() orelse return null;
+        const pointed = &frame.pointed;
+        const is_there = pointed.number == shot.number and pointed.x == x and pointed.y == y;
+        const index = if (is_there) pointed.index else find_area(shot, x, y);
+        return if (index == none) null else &shot.areas[index];
+    }
+
+    /// The area under the mouse in one frame. Nothing in a frame that is seen changes, so it is
+    /// right until the next one.
+    const AreaPointed = struct {
+        /// No frame has the first one.
+        number: Number = 0,
+        x: f32 = 0,
+        y: f32 = 0,
+        /// In the areas of that frame, or `none`.
+        index: u32 = none,
+
+        fn at(shot: *const Shot, pointer: Pointer) AreaPointed {
+            return .{
+                .number = shot.number,
+                .x = pointer.x,
+                .y = pointer.y,
+                .index = find_area(shot, pointer.x, pointer.y),
+            };
+        }
+    };
+
+    /// The mouse moved, or the user sees another frame.
+    fn look_under(frame: *Frame) void {
+        const pointer = frame.pointer orelse return;
+        const shot = frame.presented() orelse return;
+        frame.pointed = .at(shot, pointer);
+    }
+
+    /// Its index, or `none`.
+    fn find_area(shot: *const Shot, x: f32, y: f32) u32 {
         // The last one drawn is on top.
         var index = shot.area_count;
         while (index > 0) {
@@ -1207,10 +1245,10 @@ pub const Frame = struct {
             if (!area.contains(x, y)) continue;
             const stop = stop_of(shot, area);
             if (stop != none and shot.stops[stop].is_gone) continue;
-            if (shot.modal == none) return area;
-            return if (stop == none or shot.stops[stop].is_behind) null else area;
+            if (shot.modal == none) return index;
+            return if (stop == none or shot.stops[stop].is_behind) none else index;
         }
-        return null;
+        return none;
     }
 
     /// The views that float in `scene`, in the order of their primitives, which are after all the
@@ -1377,6 +1415,7 @@ pub const Frame = struct {
     /// Where the mouse is now, or null when it left.
     pub fn hover(frame: *Frame, pointer: ?Pointer) void {
         frame.pointer = pointer;
+        frame.look_under();
         frame.settle_hover();
     }
 

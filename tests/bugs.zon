@@ -2646,6 +2646,37 @@
             .elsewhere = "The shape of the pointer is asked in each turn too, and it only reads what is known",
             .general = .{ .none = "no check counts what a turn without news reads" },
         },
+        .{
+            .what = "Each letter that was in the atlas already was answered in 72 bytes, read again, and written in the scene and in what is kept: 27 % of what `Ui.paint` takes while RexBots scrolls was in the instruction that read it",
+            .class = .speed,
+            .checks = .{
+                "simulation.ink.kept_equals_painted_again",
+                "fault.letter_kept_as_the_one_before",
+            },
+            .elsewhere = "The style of an element, how it looks and what it says about the keyboard were copied in the same way, and they are written in their place now",
+            .general = .{ .check = "limits.instructions" },
+        },
+        .{
+            .what = "The stops of the keyboard were gathered again from all the views when a button came or went, also those of views that said the same",
+            .class = .speed,
+            .checks = .{
+                "simulation.frame.incremental_equals_rebuild",
+                "fault.moved_stop_inside_of_another",
+                "fault.moved_stop_that_nobody_finds",
+            },
+            .elsewhere = "The areas move with their views since ADR 0153. A view that shows others is still gone through",
+            .general = .{ .check = "limits.instructions" },
+        },
+        .{
+            .what = "What is under the mouse was looked for among all the areas for each question of the same event",
+            .class = .speed,
+            .checks = .{
+                "test.core.frame mouse: what was under it is not there in the next frame, also when it left",
+                "fault.mouse_somewhere_else",
+            },
+            .elsewhere = "Where the focus is and where the caret is have been known since the round before",
+            .general = .{ .none = "no check counts what an event reads" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

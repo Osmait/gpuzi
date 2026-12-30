@@ -97,6 +97,16 @@ pub const PackedStyle = struct {
         assert(@sizeOf(PackedStyle) == 112);
     }
 
+    /// Bit by bit, which is faster than field by field. It never says that two are the same when
+    /// they are not, and two ways to say zero are not the same.
+    pub fn is_same(style: *const PackedStyle, other: *const PackedStyle) bool {
+        const count = @divExact(@sizeOf(PackedStyle), 4);
+        // As an array of bytes, the compiler would take them one by one.
+        const one: @Vector(count, u32) = @as(*const [count]u32, @ptrCast(style)).*;
+        const two: @Vector(count, u32) = @as(*const [count]u32, @ptrCast(other)).*;
+        return @reduce(.And, one == two);
+    }
+
     pub fn from(asked: *const Style) PackedStyle {
         // Almost no box has one, and a style is large to copy.
         var settled: Style = undefined;

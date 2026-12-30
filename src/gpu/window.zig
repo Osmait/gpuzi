@@ -598,6 +598,8 @@ pub const Window = struct {
             window.glyphs.rendered(slot);
         }
         for (&window.swapchains, 0..) |*swapchain, index| {
+            // The one that draws asks for each image when it needs it again.
+            if (window.schedule.swapchains[index].state != .retired) continue;
             const count = try swapchain.collect_released(window.device);
             for (0..count) |_| window.schedule.released(@intCast(index));
         }

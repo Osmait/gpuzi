@@ -620,6 +620,8 @@ const WindowSurface = struct {
     part: ?Size = null,
     /// The same for the one before, which is what is seen if the last one gets lost.
     part_before: ?Size = null,
+    /// What the viewport was told last. The compositor keeps it until it hears something else.
+    viewport_told: struct { size: ?Size = null, part: ?Size = null } = .{},
     scale_120: u32 = scale_unit,
     /// A configuration that the next commit has to acknowledge.
     serial: ?u32 = null,
@@ -972,11 +974,23 @@ const WindowSurface = struct {
         surface.has_committed = true;
         if (surface.serial) |serial| surface.acknowledge(serial);
         if (surface.viewport) |viewport| {
-            viewport.setDestination(@intCast(surface.size.width), @intCast(surface.size.height));
-            show_part(viewport, drawn);
+            const size = surface.size;
+            if (!std.meta.eql(surface.viewport_told.size, size)) {
+                viewport.setDestination(@intCast(size.width), @intCast(size.height));
+                surface.viewport_told.size = size;
+            }
+            surface.show_part(viewport, drawn);
         }
         surface.part_before = surface.part;
         surface.part = drawn;
+    }
+
+    fn show_part(surface: *WindowSurface, viewport: *wp.Viewport, part: Size) void {
+        if (std.meta.eql(surface.viewport_told.part, part)) return;
+        const width: wl.Fixed = .fromInt(@intCast(part.width));
+        const height: wl.Fixed = .fromInt(@intCast(part.height));
+        viewport.setSource(.fromInt(0), .fromInt(0), width, height);
+        surface.viewport_told.part = part;
     }
 
     fn commit(surface: *WindowSurface) void {
@@ -986,7 +1000,7 @@ const WindowSurface = struct {
             const part = &surface.part.?;
             part.width = @min(part.width, before.width);
             part.height = @min(part.height, before.height);
-            show_part(viewport, part.*);
+            surface.show_part(viewport, part.*);
         };
         surface.surface.commit();
     }
@@ -1198,12 +1212,6 @@ const WindowSurface = struct {
         surface.push(.frame_taken);
     }
 };
-
-fn show_part(viewport: *wp.Viewport, part: Size) void {
-    const width: wl.Fixed = .fromInt(@intCast(part.width));
-    const height: wl.Fixed = .fromInt(@intCast(part.height));
-    viewport.setSource(.fromInt(0), .fromInt(0), width, height);
-}
 
 fn wayland_edge(edge: stdx.WindowEdge) xdg.Toplevel.ResizeEdge {
     return switch (edge) {
