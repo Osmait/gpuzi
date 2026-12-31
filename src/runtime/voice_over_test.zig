@@ -726,3 +726,41 @@ test "voice over: what gets the focus back from the page itself is told again" {
         try expect_equal(count, shown.over.told.focus);
     }
 }
+
+/// Two messages of a chat: one is only a text, and the other one a row with two.
+const Messages = struct {
+    state: struct {} = .{},
+
+    const words = repeated("Some words. ", 100);
+    const style = Cells.text.style;
+
+    pub fn describe(
+        _: *const Messages,
+        _: *const core.Context(Messages),
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{});
+        try builder.leaf(.{ .text = .{ .bytes = words ++ "THE END", .style = style } });
+        try builder.open(.{});
+        try builder.say(.{ .role = .list_item });
+        for ([_][]const u8{ words, "THE LAST" }) |bytes| {
+            try builder.leaf(.{ .text = .{ .bytes = bytes, .style = style } });
+        }
+        builder.close();
+        builder.close();
+    }
+};
+
+test "voice over: a long text, and a row with long texts, are heard to their end" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var shown: Shown(Messages, 1) = undefined;
+    try shown.init(.{});
+    defer shown.deinit();
+    const list = shown.inside(.main);
+    try expect_equal(2, send(usize, list, "count", .{}));
+    const text = send(Id, list, "objectAtIndex:", .{@as(usize, 0)});
+    const row = send(Id, list, "objectAtIndex:", .{@as(usize, 1)});
+    try expect_text(Messages.words ++ "THE END", text_in(text, "accessibilityValue"));
+    try expect_text(Messages.words ++ " THE LAST", text_in(row, "accessibilityLabel"));
+}

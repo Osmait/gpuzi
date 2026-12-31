@@ -555,7 +555,7 @@ pub const Answers = struct {
         switch (name) {
             .version => put_number(values, u32, 1),
             .Name => {
-                var room: [text_max]u8 = undefined;
+                var room: [asked_max]u8 = undefined;
                 put_text(values, switch (found) {
                     .app => answers.name,
                     .thing => |of| name_of(of, &room),
@@ -932,10 +932,14 @@ pub const Answers = struct {
     }
 };
 
-/// Of a name or a value. More than that nobody wants to hear at once.
+/// Of a name or a value that is told by itself. More than that nobody wants to hear at once.
 pub const text_max = 1 << 10;
 
-pub fn name_of(of: Answers.Of, room: *[text_max]u8) []const u8 {
+/// Of a name that a reader asks for. A long message is the name of its row, and nothing else has
+/// the rest of it. It is half of what an answer of the bus holds.
+pub const asked_max = 32 << 10;
+
+pub fn name_of(of: Answers.Of, room: []u8) []const u8 {
     const said = of.seen.reading.name(of.thing, room);
     return if (said.len == 0 and Answers.is_window(of)) of.seen.title else said;
 }

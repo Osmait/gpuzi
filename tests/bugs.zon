@@ -2741,6 +2741,16 @@
             .elsewhere = "Upwards only what is missing counted already. A list whose rows are all as tall knows how many it needs",
             .general = .{ .check = "simulation.rows.a_turn_brings_what_it_lacks" },
         },
+        .{
+            .what = "A screen reader heard the first 1,024 bytes of a long text or of a row with one, and nothing said that there was more",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.at-spi: a long text, and a row with long texts, are said to their end",
+                "mac_test.voice over: a long text, and a row with long texts, are heard to their end",
+            },
+            .elsewhere = "The name of all that a reader asks for has the same room now, 32 KiB, which is half of an answer of the bus. What is told by itself, as an alert, is still cut: its element can be asked for the rest",
+            .general = .{ .none = "the random apps write short texts, and none of them is asked by a screen reader" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

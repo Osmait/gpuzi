@@ -12,6 +12,7 @@ const Alerts = @import("alerts.zig").Alerts;
 const Room = @import("screen_reader.zig").Room;
 const Seen = @import("atspi/answers.zig").Seen;
 const WindowIndex = stdx.WindowIndex;
+const asked_max = @import("atspi/answers.zig").asked_max;
 const field_text = @import("atspi/field_text.zig");
 const objc = stdx.objc;
 const send = objc.send;
@@ -29,7 +30,7 @@ extern fn NSAccessibilityPostNotification(Id, Id) callconv(.c) void;
 extern fn NSAccessibilityPostNotificationWithUserInfo(Id, Id, Id) callconv(.c) void;
 extern fn NSAccessibilityUnignoredAncestor(Id) callconv(.c) Id;
 
-/// Of a name or a value. More than that nobody wants to hear at once.
+/// Of a name or a value that is told by itself. More than that nobody wants to hear at once.
 const text_max = 1 << 10;
 /// Of a slider without steps, as with its keys.
 const steps_of_all = 100;
@@ -649,7 +650,7 @@ fn says_subrole(object: Id, _: Selector) callconv(.c) Id {
 fn says_label(object: Id, _: Selector) callconv(.c) Id {
     const of = VoiceOver.of(object) orelse return null;
     if (of.access().role == .label) return null;
-    var room: [text_max]u8 = undefined;
+    var room: [asked_max]u8 = undefined;
     return text_or_nothing(of.seen.reading.name(of.thing, &room));
 }
 
@@ -802,7 +803,7 @@ fn value_of(object: Id, _: Selector) callconv(.c) Id {
     const of = VoiceOver.of(object) orelse return null;
     const reading = &of.seen.reading;
     const access = of.access();
-    var room: [text_max]u8 = undefined;
+    var room: [asked_max]u8 = undefined;
     if (of.written()) |written| return text_of(written.bytes);
     if (access.value) |value| return number_of(value.now);
     return switch (access.role) {

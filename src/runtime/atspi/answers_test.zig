@@ -10,6 +10,7 @@ const Seen = @import("answers.zig").Seen;
 const Ui = @import("../ui.zig").Ui;
 const files = @import("test_fonts");
 const names = @import("names.zig");
+const stdx = @import("stdx");
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
@@ -20,20 +21,36 @@ const List = struct {
         chosen: ?u32 = null,
         /// Every row from this one on is chosen too.
         chosen_from: u32 = rows,
+        /// The name of the list is a long text, and the first row has two.
+        is_long: bool = false,
     } = .{},
 
     const key = 1;
+    const words: [1_200]u8 = @splat('w');
 
     pub fn describe(list: *const List, _: *const core.Context(List), builder: *core.Builder) !void {
         try builder.open(.{});
-        try builder.leaf(.{ .text = .{ .bytes = "Files" } });
+        const name = if (list.state.is_long) &words ++ "THE END" else "Files";
+        try builder.leaf(.{ .text = .{ .bytes = name } });
         try builder.open(.{ .key = key, .keys = &.{ .takes_focus = true } });
         try builder.say(.{ .role = .list });
         for (0..rows) |index| {
             const row: u32 = @intCast(index);
-            try builder.leaf(.{ .text = .{ .bytes = "x" } });
             const is_chosen = row == list.state.chosen or row >= list.state.chosen_from;
-            try builder.say(.{ .role = .list_item, .states = .{ .is_chosen = is_chosen } });
+            const said: core.Access = .{
+                .role = .list_item,
+                .states = .{ .is_chosen = is_chosen },
+            };
+            if (row == 0 and list.state.is_long) {
+                try builder.open(.{});
+                try builder.say(said);
+                try builder.leaf(.{ .text = .{ .bytes = &words } });
+                try builder.leaf(.{ .text = .{ .bytes = "THE LAST" } });
+                builder.close();
+                continue;
+            }
+            try builder.leaf(.{ .text = .{ .bytes = "x" } });
+            try builder.say(said);
         }
         builder.close();
         builder.close();
@@ -54,7 +71,7 @@ const Case = struct {
         case.* = .{ .ui = undefined, .app = undefined, .list = undefined, .bus = undefined };
         case.ui = try .init(allocator, .{
             .entities = &.{.of(List, 1)},
-            .limits = .{ .nodes = 256, .text_size = 1_024, .glyphs = 8_192, .keys = 4 },
+            .limits = .{ .nodes = 256, .text_size = 4_096, .glyphs = 8_192, .keys = 4 },
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
         });
         errdefer case.ui.deinit(allocator);
@@ -82,6 +99,7 @@ const Case = struct {
             var lease = case.ui.store.lease(case.list).?;
             defer lease.release();
             lease.value.state = state;
+            lease.context.notify();
         }
         case.time_ns += 1_000_000_000;
         try case.app.run(case.ui.view(), &.{
@@ -107,6 +125,38 @@ const Case = struct {
 
     /// The end of what is answered, where the only value of these questions is.
     fn ask(case: *Case, thing: core.Thing, comptime method: []const u8, index: ?i32) []const u8 {
+        const number: i32 = index orelse 0;
+        return case.send(thing, .{
+            .interface = "org.a11y.atspi.Accessible",
+            .member = method,
+            .signature = if (index != null) "i" else "",
+            .body = std.mem.asBytes(&number)[0..if (index != null) 4 else 0],
+        });
+    }
+
+    fn ask_name(case: *Case, thing: core.Thing) []const u8 {
+        // Two texts, each one with its size before it and a zero after it.
+        const interface = "org.a11y.atspi.Accessible";
+        const body = std.mem.toBytes(@as(u32, interface.len)) ++ interface.* ++ "\x00\x00\x00" ++
+            std.mem.toBytes(@as(u32, 4)) ++ "Name\x00";
+        comptime stdx.assert((4 + interface.len + 3) % 4 == 0);
+        const answer = case.send(thing, .{
+            .interface = "org.freedesktop.DBus.Properties",
+            .member = "Get",
+            .signature = "ss",
+            .body = body,
+        });
+        return answer[0 .. answer.len - 1];
+    }
+
+    const Question = struct {
+        interface: []const u8,
+        member: []const u8,
+        signature: []const u8,
+        body: []const u8,
+    };
+
+    fn send(case: *Case, thing: core.Thing, question: Question) []const u8 {
         var id: i32 = 0;
         var answers: Answers = .{
             .bus = &case.bus,
@@ -119,20 +169,18 @@ const Case = struct {
         case.bus.out_start = 0;
         case.bus.out_end = 0;
         var room: names.Room = undefined;
-        const number: i32 = index orelse 0;
-        const body = std.mem.asBytes(&number);
         answers.answer(&.{
             .head = .{
                 .kind = .call,
                 .serial = 1,
                 .path = names.path_of(&room, .{ .thing = .{ .window = .main, .thing = thing } }),
-                .interface = "org.a11y.atspi.Accessible",
-                .member = method,
-                .signature = if (index != null) "i" else "",
+                .interface = question.interface,
+                .member = question.member,
+                .signature = question.signature,
             },
             .body = platform.BusReader.init(
-                body[0..if (index != null) 4 else 0],
-                if (index != null) "i" else "",
+                question.body,
+                question.signature,
                 @import("builtin").cpu.arch.endian(),
             ).?,
         });
@@ -204,4 +252,18 @@ test "at-spi: the state and the place of each row are the ones of the walk, whic
             try expect_thing(case.ask(list, "GetChildAtIndex", row), null);
         }
     }
+}
+
+test "at-spi: a long text, and a row with long texts, are said to their end" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.show(.{ .is_long = true });
+    const reading = case.reading();
+    var inside = reading.children(reading.window());
+    const label = inside.next().?;
+    try expect_equal(.label, reading.access(label).role);
+    try expect(std.mem.endsWith(u8, case.ask_name(label), &List.words ++ "THE END"));
+    inside = reading.children(case.list_in());
+    try expect(std.mem.endsWith(u8, case.ask_name(inside.next().?), &List.words ++ " THE LAST"));
 }
