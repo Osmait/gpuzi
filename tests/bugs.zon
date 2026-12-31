@@ -2772,6 +2772,17 @@
             .elsewhere = "The atlases have all their height from the start on a Mac, and the graphics card reads them too: that is another repair. With Vulkan the buffers grow with what a frame has already",
             .general = .{ .none = "the memory of a graphics card is of its driver, and `limits.memory` counts what the allocator of the app gives" },
         },
+        .{
+            .what = "On a Mac most Chinese letters were boxes, and each frame with new ones took up to half a second: the first font for them cannot be drawn and is eight times in the list, all eight were opened again for each letter, and then nobody asked for the ninth",
+            .class = .limit,
+            .checks = .{
+                "test.text.composer: a font that is refused is opened once, and the ones after it have their turn",
+                "simulation.composer.each_file_is_opened_once",
+                "fault.refused_font_opened_for_each_letter",
+            },
+            .elsewhere = "It is the same code in every system: in Linux and Windows a file that cannot be drawn took one more place among the open ones with each letter. With all the places for fonts taken, a file was read for each new letter too",
+            .general = .{ .check = "simulation.composer.each_file_is_opened_once" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -524,3 +524,57 @@ test "composer: a word that is cut at a soft hyphen shows a hyphen, and only the
     // In one line none is seen, and it is as wide as without them.
     try std.testing.expectApproxEqAbs(width_plain, stored.width(), 0.001);
 }
+
+/// Before the font with Arabic there are some that nothing can be drawn with.
+const Refused = struct {
+    fonts: TestFonts = .{},
+    count: u32,
+    /// Whether they have a file, which is not one of a font that is seen.
+    has_files: bool,
+    loads: u32 = 0,
+
+    const first = 1_000;
+
+    fn find(context: *anyopaque, wanted: FontSource.Wanted, previous: ?u32) ?u32 {
+        const refused: *Refused = @ptrCast(@alignCast(context));
+        const end = first + refused.count;
+        const is_past = wanted.code < 0x600 or if (previous) |last| last < first else false;
+        const next = if (previous) |last| last + 1 else first;
+        if (!is_past and next < end) return next;
+        const other = if (is_past) previous else null;
+        return TestFonts.find(&refused.fonts, wanted, other);
+    }
+
+    fn load(context: *anyopaque, candidate: u32) ?FontFile {
+        const refused: *Refused = @ptrCast(@alignCast(context));
+        if (candidate < first) return TestFonts.load(&refused.fonts, candidate);
+        refused.loads += 1;
+        return if (refused.has_files) .{ .bytes = files.bits } else null;
+    }
+};
+
+test "composer: a font that is refused is opened once, and the ones after it have their turn" {
+    for ([_]bool{ false, true }) |has_files| for ([_]u32{ 1, 8, 40, 2_000 }) |count| {
+        var refused: Refused = .{ .count = count, .has_files = has_files };
+        const source: FontSource = .{
+            .context = &refused,
+            .find = &Refused.find,
+            .load = &Refused.load,
+        };
+        var composer: Composer = undefined;
+        try composer.init(std.testing.allocator, source, .{ .families = 1 });
+        defer composer.deinit(std.testing.allocator);
+        var storage: [16]Glyph = undefined;
+        // More than there are places to remember, so the last ones are not seen, and nobody goes
+        // on opening files for each letter.
+        const is_too_many = count == 2_000;
+        for (0x627..0x63b) |code| {
+            var room: [4]u8 = undefined;
+            const size = try std.unicode.utf8Encode(@intCast(code), &room);
+            const made = try composer.compose(.{ .bytes = room[0..size] }, &storage);
+            for (storage[0..made]) |glyph| try expect_equal(is_too_many, glyph.name.index == 0);
+        }
+        try expect(refused.loads <= count);
+        if (!is_too_many) try expect_equal(count, refused.loads);
+    };
+}

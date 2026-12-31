@@ -60,6 +60,7 @@ pub const ComposerSystem = struct {
         "short_path",
         "kept_glyphs",
         "letters_are_where_they_are_drawn",
+        "each_file_is_opened_once",
     };
     /// Each one shapes hundreds of letters, twice.
     pub const events_divisor = 20;
@@ -90,9 +91,16 @@ pub const ComposerSystem = struct {
         cut_from_right_to_left,
     };
 
+    const Shelf = struct {
+        /// How many of the files can be read.
+        count: u32,
+        opened: [files.all.len]u32 = @splat(0),
+    };
+
     composer: *text.Composer,
     arena: std.mem.Allocator,
-    options: *const Options,
+    options: Options,
+    shelf: *Shelf,
     remembered: [remembered_max]?Remembered = @splat(null),
     remembered_next: u32 = 0,
     situations: *std.EnumArray(Situation, u64),
@@ -121,10 +129,10 @@ pub const ComposerSystem = struct {
         options: Options,
         situations: *std.EnumArray(Situation, u64),
     ) !ComposerSystem {
-        const kept = try arena.create(Options);
-        kept.* = options;
+        const shelf = try arena.create(Shelf);
+        shelf.* = .{ .count = options.files_count };
         const composer = try arena.create(text.Composer);
-        try composer.init(arena, .{ .context = kept, .find = &find, .load = &load }, .{
+        try composer.init(arena, .{ .context = shelf, .find = &find, .load = &load }, .{
             .families = 2,
             .limits = .{
                 .characters = options.characters,
@@ -134,7 +142,8 @@ pub const ComposerSystem = struct {
         return .{
             .composer = composer,
             .arena = arena,
-            .options = kept,
+            .options = options,
+            .shelf = shelf,
             .situations = situations,
             .glyphs = try arena.alloc(text.Glyph, glyphs_max),
             .others = try arena.alloc(text.Glyph, glyphs_max),
@@ -155,8 +164,9 @@ pub const ComposerSystem = struct {
     }
 
     fn load(context: *anyopaque, candidate: u32) ?text.FontFile {
-        const options: *const Options = @ptrCast(@alignCast(context));
-        if (candidate >= options.files_count) return null;
+        const shelf: *Shelf = @ptrCast(@alignCast(context));
+        shelf.opened[candidate] += 1;
+        if (candidate >= shelf.count) return null;
         return .{ .bytes = files.all[candidate] };
     }
 
@@ -183,6 +193,13 @@ pub const ComposerSystem = struct {
     }
 
     pub fn apply(system: *ComposerSystem, _: std.mem.Allocator, event: Event) !u64 {
+        const digest = try system.act(event);
+        // Also one that cannot be read, however many letters are looked for in it.
+        for (system.shelf.opened) |times| if (times > 1) return error.FileOpenedAgain;
+        return digest;
+    }
+
+    fn act(system: *ComposerSystem, event: Event) !u64 {
         switch (event) {
             .compose => |written| {
                 const result = try system.compose(written);

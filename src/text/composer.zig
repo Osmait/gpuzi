@@ -31,13 +31,17 @@ const spaces_per_tab = 4;
 /// Answers about characters that the first font of a family lacks. They repeat a lot.
 const answers_count = 1_024;
 
+/// Fonts of the computer that cannot be used: their file is gone, or nothing can be drawn with it.
+/// A Mac has its first font for Chinese eight times for each family.
+const refused_max = 1_024;
+
 /// Who knows the fonts of the computer. A candidate is a number that only it understands, and it
 /// has to give the same answers until the end.
 pub const FontSource = struct {
     context: *anyopaque,
     /// The best font for a character, after `previous` if there is one.
     find: *const fn (context: *anyopaque, wanted: Wanted, previous: ?u32) ?u32,
-    /// The bytes have to stay. Null when the file is gone.
+    /// The bytes have to stay. Null when the file is gone, and then nobody asks for it again.
     load: *const fn (context: *anyopaque, candidate: u32) ?FontFile,
     /// What the texts of a family ask of their fonts. Null when none asks for anything.
     features: ?*const fn (context: *anyopaque, family: u8) []const Feature = null,
@@ -121,6 +125,9 @@ pub const Composer = struct {
     plain_count: u64 = 0,
     opened: []Opened,
     opened_count: u32 = 0,
+    /// The candidates that could not be opened. Each one is tried once.
+    refused: []u32,
+    refused_count: u32 = 0,
     answers: *[answers_count]Answer,
 
     pub const Error = error{ OutOfMemory, NoFont };
@@ -138,6 +145,7 @@ pub const Composer = struct {
         assert(limits.characters >= fonts_zig.piece_size_max);
         composer.source = source;
         composer.opened_count = 0;
+        composer.refused_count = 0;
         composer.avoids_plain = false;
         composer.plain_count = 0;
         try composer.fonts.init(allocator, limits.fonts);
@@ -152,6 +160,8 @@ pub const Composer = struct {
         errdefer stdx.release(allocator, composer.has_plain);
         composer.opened = try stdx.reserve(allocator, Opened, limits.fonts.fonts);
         errdefer stdx.release(allocator, composer.opened);
+        composer.refused = try stdx.reserve(allocator, u32, refused_max);
+        errdefer stdx.release(allocator, composer.refused);
         composer.answers = try allocator.create([answers_count]Answer);
         errdefer allocator.destroy(composer.answers);
         @memset(composer.answers, .{});
@@ -171,6 +181,7 @@ pub const Composer = struct {
 
     pub fn deinit(composer: *Composer, allocator: std.mem.Allocator) void {
         allocator.destroy(composer.answers);
+        stdx.release(allocator, composer.refused);
         stdx.release(allocator, composer.opened);
         stdx.release(allocator, composer.has_plain);
         stdx.release(allocator, composer.spaces);
@@ -477,16 +488,23 @@ pub const Composer = struct {
     fn open_for(composer: *Composer, wanted: FontSource.Wanted) ?FontId {
         const source = composer.source;
         var previous: ?u32 = null;
-        // A font that cannot be opened leaves its turn to the next one. There may be hundreds.
-        for (0..8) |_| {
-            const candidate = source.find(source.context, wanted, previous) orelse return null;
+        // A font that cannot be opened leaves its turn to the next one. There may be hundreds, and
+        // the right one after all of them.
+        while (source.find(source.context, wanted, previous)) |candidate| : (previous = candidate) {
             for (composer.opened[0..composer.opened_count]) |opened| {
                 if (opened.candidate == candidate) return opened.font;
             }
-            previous = candidate;
-            const file = source.load(source.context, candidate) orelse continue;
-            const font = composer.fonts.open(file) catch |failure| switch (failure) {
-                error.BadFont => continue,
+            const refused = composer.refused[0..composer.refused_count];
+            if (std.mem.findScalar(u32, refused, candidate) != null) continue;
+            // Before its file is read, which would be for nothing with each new letter.
+            if (composer.opened_count == composer.opened.len) return null;
+            if (refused.len == composer.refused.len) return null;
+            const font = composer.open_candidate(candidate) catch |failure| switch (failure) {
+                error.BadFont => {
+                    composer.refused[refused.len] = candidate;
+                    composer.refused_count += 1;
+                    continue;
+                },
                 error.TooManyFonts, error.OutOfMemory => return null,
             };
             composer.opened[composer.opened_count] = .{ .candidate = candidate, .font = font };
@@ -494,6 +512,12 @@ pub const Composer = struct {
             return font;
         }
         return null;
+    }
+
+    fn open_candidate(composer: *Composer, candidate: u32) fonts_zig.Error!FontId {
+        const source = composer.source;
+        const file = source.load(source.context, candidate) orelse return error.BadFont;
+        return composer.fonts.open(file);
     }
 };
 

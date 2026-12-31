@@ -211,3 +211,30 @@ pub const AppFonts = struct {
         return .{ .family = number >> 16, .position = number & 0xffff };
     }
 };
+
+test "mac only: the letters of other languages are seen with the fonts of the computer" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    var fonts: AppFonts = undefined;
+    try fonts.init(std.testing.allocator, .{});
+    defer fonts.deinit(std.testing.allocator);
+    // The first ones have a font of the system that nobody can draw with, several times.
+    for ([_][]const u8{
+        "这是我们今天在北京写的一句话",
+        "這是我們今天在臺北寫的一句話",
+        "今日は東京で手紙を書きました",
+        "오늘 서울에서 편지를 썼습니다",
+        "كتبت رسالة اليوم",
+        "आज मैंने पत्र लिखा",
+        "วันนี้ฉันเขียนจดหมาย",
+        "Сегодня я написал письмо",
+    }) |bytes| {
+        var room: [256]text.Glyph = undefined;
+        const written: text.Written = .{ .bytes = bytes };
+        const count = try AppFonts.compose(&fonts, written, &room);
+        for (room[0..count]) |glyph| {
+            if (glyph.name.index != 0) continue;
+            std.debug.print("a letter is missing in: {s}\n", .{bytes});
+            return error.LetterMissing;
+        }
+    }
+}

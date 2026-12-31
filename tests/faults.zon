@@ -1301,6 +1301,15 @@
         .failure = "error: LettersElsewhere",
     },
     .{
+        .name = "refused_font_opened_for_each_letter",
+        .layer = "text",
+        .file = "composer.zig",
+        .find = "composer.refused_count += 1;",
+        .replace = "",
+        .system = "composer",
+        .failure = "error: FileOpenedAgain",
+    },
+    .{
         .name = "box_from_the_last_font",
         .layer = "text",
         .file = "composer.zig",
