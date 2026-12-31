@@ -2860,6 +2860,16 @@
             .elsewhere = "The inertia also goes to whatever is under the pointer now, and not to what the fingers moved: to repair it the event has to say that it is inertia, which is a proposal. Wayland and X11 leave the inertia to the app, and gpuzi has none",
             .general = .{ .none = "what the wheel does after the fingers went away is only of a Mac, and no simulation has a trackpad" },
         },
+        .{
+            .what = "On a Mac, whole languages were boxes, as Dhivehi, Tifinagh, Santali, Manipuri, Yi and N'Ko, and so were 1,672 letters of Hong Kong, though the Mac has fonts for them",
+            .class = .platform,
+            .checks = .{
+                "mac_test.font finder: on a Mac whatever the system can write has a font that can be opened",
+                "mac_test.mac only: the letters of other languages are seen with the fonts of the computer",
+            },
+            .elsewhere = "By reading: Linux asks for a sorted list of all the fonts of the computer, without those that add no character, and Windows goes over all the families, cut at 512 and at 256. The 431 letters that are left are only in PingFang, which FreeType cannot read",
+            .general = .{ .none = "no simulation has the fonts of a computer; the test asks for one letter of each 128 and compares with what the system would use" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

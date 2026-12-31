@@ -34,6 +34,11 @@ extern fn CTFontCreateWithFontDescriptor(cf.Ref, f64, ?*const anyopaque) callcon
 extern fn CTFontCopyFontDescriptor(cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontCopyDefaultCascadeListForLanguages(cf.Ref, ?cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontCopyVariation(cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CTFontDescriptorCreateWithNameAndSize(cf.Ref, f64) callconv(.c) ?cf.Ref;
+extern fn CTFontCreateForString(cf.Ref, cf.Ref, cf.Range) callconv(.c) ?cf.Ref;
+extern fn CTFontDescriptorCreateMatchingFontDescriptors(cf.Ref, ?cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CFCharacterSetCreateWithCharactersInString(?cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CFStringGetLength(cf.Ref) callconv(.c) cf.Index;
 extern fn CFDictionaryGetValue(cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CFNumberGetValue(cf.Ref, isize, *f64) callconv(.c) u8;
 
@@ -111,7 +116,8 @@ pub const FontFinder = struct {
             if (cf.CFCharacterSetIsLongCharacterMember(characters, code) == 0) continue;
             return .{ .family = family, .position = @intCast(position) };
         }
-        return null;
+        const position = add_for(&finder.inner.lists[family], code) orelse return null;
+        return .{ .family = family, .position = position };
     }
 
     /// Null when the file is gone or cannot be read. Then the next candidate may do. Asking twice
@@ -119,22 +125,93 @@ pub const FontFinder = struct {
     pub fn open(finder: *FontFinder, candidate: Candidate) ?FoundFile {
         if (!finder.inner.has_room()) return null;
         const descriptor = finder.inner.font_of(candidate).descriptor;
-        const place = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) orelse
-            return null;
-        defer cf.CFRelease(place);
-        var path: [path_size_max]u8 = undefined;
-        if (cf.CFURLGetFileSystemRepresentation(place, 1, &path, path.len) == 0) return null;
-        var room: [name_size_max]u8 = undefined;
-        const name = name_of(descriptor, &room) orelse return null;
-        const map = files.map_file(@ptrCast(&path)) orelse return null;
-        const index = index_in(map, name) orelse return give_up(map);
-        if (!can_be_drawn(map, index)) return give_up(map);
+        const map, const index = map_font(descriptor) orelse return null;
         finder.inner.keep(map);
         const weight = weight_in_file(descriptor) orelse return .{ .bytes = map, .index = index };
         const instance = font_instances.nearest_to(map, index, weight);
         return .{ .bytes = map, .index = instance << 16 | index };
     }
 };
+
+/// Its file, and which of the fonts of it. Null for one that nobody else may read or draw.
+fn map_font(descriptor: cf.Ref) ?struct { files.Map, u32 } {
+    const place = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) orelse
+        return null;
+    defer cf.CFRelease(place);
+    var path: [path_size_max]u8 = undefined;
+    if (cf.CFURLGetFileSystemRepresentation(place, 1, &path, path.len) == 0) return null;
+    var room: [name_size_max]u8 = undefined;
+    const name = name_of(descriptor, &room) orelse return null;
+    const map = files.map_file(@ptrCast(&path)) orelse return null;
+    if (index_in(map, name)) |index| if (can_be_drawn(map, index)) return .{ map, index };
+    files.unmap_file(map);
+    return null;
+}
+
+/// The list of the system leaves out the scripts that few people write, and some letters that it
+/// only has in fonts that nobody else can draw. So once the list is over the system is asked for
+/// the letter, and what it says stays at the end. Asking for all of its fonts takes too long.
+fn add_for(list: *List, code: u21) ?u32 {
+    if (list.is_full()) return null;
+    const chosen = chosen_for(list.fonts[0].descriptor, code) orelse return null;
+    defer cf.CFRelease(chosen);
+    // Nobody has it.
+    if (is_last_resort(chosen)) return null;
+    if (add_new(list, chosen, code)) |position| return position;
+    const others = all_with(code) orelse return null;
+    defer cf.CFRelease(others);
+    for (0..@intCast(cf.CFArrayGetCount(others))) |index| {
+        const found = cf.CFArrayGetValueAtIndex(others, @intCast(index));
+        // What was found by a letter says that it has that one, and no other.
+        const name = CTFontDescriptorCopyAttribute(found, kCTFontNameAttribute) orelse continue;
+        defer cf.CFRelease(name);
+        const other = CTFontDescriptorCreateWithNameAndSize(name, 0) orelse continue;
+        defer cf.CFRelease(other);
+        if (add_new(list, other, code)) |position| return position;
+    }
+    return null;
+}
+
+/// Null for one that is there already, and for one that would not do.
+fn add_new(list: *List, descriptor: cf.Ref, code: u21) ?u32 {
+    var room: [name_size_max]u8 = undefined;
+    const name = name_of(descriptor, &room) orelse return null;
+    for (list.fonts[0..list.count]) |font| {
+        var other: [name_size_max]u8 = undefined;
+        if (std.mem.eql(u8, name, name_of(font.descriptor, &other) orelse continue)) return null;
+    }
+    const map, _ = map_font(descriptor) orelse return null;
+    files.unmap_file(map);
+    var font: Font = .{ .descriptor = cf.CFRetain(descriptor) };
+    const characters = characters_of(&font);
+    // Then who asks for the same letter again hears the same.
+    if (characters == null or cf.CFCharacterSetIsLongCharacterMember(characters.?, code) == 0) {
+        let_go(&font);
+        return null;
+    }
+    list.append(font);
+    return list.count - 1;
+}
+
+/// All the fonts of the system that have it.
+fn all_with(code: u21) ?cf.Ref {
+    const letter = string_of(code) orelse return null;
+    defer cf.CFRelease(letter);
+    const characters = CFCharacterSetCreateWithCharactersInString(null, letter) orelse return null;
+    defer cf.CFRelease(characters);
+    const attributes = cf.CFDictionaryCreate(
+        null,
+        &.{kCTFontCharacterSetAttribute},
+        &.{characters},
+        1,
+        &cf.kCFTypeDictionaryKeyCallBacks,
+        &cf.kCFTypeDictionaryValueCallBacks,
+    ) orelse return null;
+    defer cf.CFRelease(attributes);
+    const wanted = CTFontDescriptorCreateWithAttributes(attributes) orelse return null;
+    defer cf.CFRelease(wanted);
+    return CTFontDescriptorCreateMatchingFontDescriptors(wanted, null);
+}
 
 /// Of a file with all the weights, the one that CoreText means, with 16 bits after the point. Null
 /// for how the file is without choosing, and for a font with one weight.
@@ -227,17 +304,38 @@ fn fill_list(list: *List, family: Family) error{ OutOfMemory, NoFonts }!void {
     }
 }
 
+/// The font with which the system would write a letter that `base` lacks.
+fn chosen_for(base: cf.Ref, code: u21) ?cf.Ref {
+    const letter = string_of(code) orelse return null;
+    defer cf.CFRelease(letter);
+    const font = CTFontCreateWithFontDescriptor(base, 16, null) orelse return null;
+    defer cf.CFRelease(font);
+    const all: cf.Range = .{ .location = 0, .length = CFStringGetLength(letter) };
+    const chosen = CTFontCreateForString(font, letter, all) orelse return null;
+    defer cf.CFRelease(chosen);
+    return CTFontCopyFontDescriptor(chosen);
+}
+
+fn string_of(code: u21) ?cf.Ref {
+    var bytes: [5]u8 = @splat(0);
+    _ = std.unicode.utf8Encode(code, bytes[0..4]) catch return null;
+    return cf.CFStringCreateWithCString(null, @ptrCast(&bytes), cf.string_utf8);
+}
+
+/// It has a box for every character, which gpuzi draws by itself.
+fn is_last_resort(descriptor: cf.Ref) bool {
+    var room: [name_size_max]u8 = undefined;
+    return std.mem.eql(u8, name_of(descriptor, &room) orelse return true, "LastResort");
+}
+
 fn is_of(descriptor: cf.Ref, name: [:0]const u8) bool {
     var room: [name_size_max]u8 = undefined;
     const family = text_of(descriptor, kCTFontFamilyNameAttribute, &room) orelse return false;
     return files.is_same_name(name_on_mac(name), family);
 }
 
-/// The last one of the system has a box for every character, which gpuzi draws by itself.
 fn append_font(list: *List, descriptor: cf.Ref) void {
-    var room: [name_size_max]u8 = undefined;
-    const name = name_of(descriptor, &room) orelse "LastResort";
-    if (std.mem.eql(u8, name, "LastResort")) return cf.CFRelease(descriptor);
+    if (is_last_resort(descriptor)) return cf.CFRelease(descriptor);
     list.append(.{ .descriptor = descriptor });
 }
 
@@ -292,11 +390,6 @@ fn index_in(file: []const u8, name: []const u8) ?u32 {
         const names = table_of(file, start, "name") orelse continue;
         if (has_name(file, names, name)) return @intCast(index);
     }
-    return null;
-}
-
-fn give_up(map: files.Map) ?FoundFile {
-    files.unmap_file(map);
     return null;
 }
 
@@ -428,4 +521,46 @@ test "font finder: on a Mac a file with all its weights is opened with the one t
         try std.testing.expectEqual(0, instances[0]);
         try std.testing.expect(instances[1] != 0);
     }
+}
+
+test "font finder: on a Mac whatever the system can write has a font that can be opened" {
+    var finder: FontFinder = try .init(std.testing.allocator, .{
+        .families = &.{.{ .name = "sans" }},
+        .files_max = 2_000,
+    });
+    defer finder.deinit(std.testing.allocator);
+    // Letters of scripts that are in no list of the system, and of Hong Kong.
+    for ([_]u21{ 0x780, 0x2d30, 0x1c5a, 0xabc0, 0xa000, 0x7ca, 0x282e2, 0x210c1 }) |code| {
+        try expect_written(&finder, code);
+    }
+    // One font has both of the last ones, so the second one asked for no other.
+    const last = opened_for(&finder, 0x210c1) orelse return error.LetterMissing;
+    try std.testing.expectEqual(last, opened_for(&finder, 0x282e2));
+    // And some of everything else.
+    var code: u21 = 0x61;
+    while (code < 0x32000) : (code += 0x80) {
+        if (code < 0xd800 or code >= 0xf900) try expect_written(&finder, code);
+    }
+}
+
+fn expect_written(finder: *FontFinder, code: u21) !void {
+    const list = &finder.inner.lists[0];
+    const theirs = chosen_for(list.fonts[0].descriptor, code) orelse return;
+    defer cf.CFRelease(theirs);
+    if (is_last_resort(theirs)) return;
+    // Some hundreds are only in one that nobody else can draw.
+    const map, _ = map_font(theirs) orelse return;
+    files.unmap_file(map);
+    if (opened_for(finder, code) != null) return;
+    var room: [name_size_max]u8 = undefined;
+    std.debug.print("{x} is only in {s}\n", .{ code, name_of(theirs, &room) orelse "" });
+    return error.LetterMissing;
+}
+
+fn opened_for(finder: *FontFinder, code: u21) ?Candidate {
+    var found = finder.find(0, code, null);
+    while (found) |candidate| : (found = finder.find(0, code, candidate)) {
+        if (finder.open(candidate) != null) return candidate;
+    }
+    return null;
 }

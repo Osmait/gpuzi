@@ -100,6 +100,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A tooltip that the app hides or shows by itself, while the pointer waits over it, does not stop the app later.
 - `scroll_to` with a place that is not a number, and `move_rows` from after the end of the text, do not stop the app.
 - On a Mac, a key that is pressed after a flick ends its inertia, and no longer zooms or scrolls sideways with it.
+- On a Mac, languages that few people write, as Dhivehi or Yi, and the letters of Hong Kong are no longer boxes.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of

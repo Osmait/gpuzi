@@ -248,6 +248,14 @@ test "mac only: the letters of other languages are seen with the fonts of the co
         "आज मैंने पत्र लिखा",
         "วันนี้ฉันเขียนจดหมาย",
         "Сегодня я написал письмо",
+        // These are in no list of the system, which only gives them for a letter.
+        "ދިވެހިރާއްޖެ",
+        "ⵜⴰⵎⴰⵣⵉⵖⵜ",
+        "ᱥᱟᱱᱛᱟᱲᱤ",
+        "ꯃꯤꯇꯩꯂꯣꯟ",
+        "ꆈꌠꉙ",
+        "ߒߞߏ",
+        "搭𨋢上樓",
     }) |bytes| {
         var room: [256]text.Glyph = undefined;
         const written: text.Written = .{ .bytes = bytes };
