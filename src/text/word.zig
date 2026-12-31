@@ -19,6 +19,40 @@ pub const Word = struct {
     size: u32,
 };
 
+/// Whether a piece says something. Between two words there are pieces too: spaces, commas, quotes.
+pub fn is_word(piece: []const u8) bool {
+    var reader: Utf8 = .init(piece);
+    return while (reader.next()) |character| {
+        const code = character.code;
+        if (code >= 0x80) {
+            if (!is_space(code) and !is_sign(code)) break true;
+        } else if (std.ascii.isAlphanumeric(@intCast(code)) or code == '_') break true;
+    } else false;
+}
+
+/// White_Space of Unicode beyond ASCII. Text that is copied from a page often has some.
+fn is_space(code: u21) bool {
+    return switch (code) {
+        0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => true,
+        else => false,
+    };
+}
+
+/// Beyond ASCII, what opens, closes, ends or joins: quotes, `¿`, dashes and the full stops of any
+/// script. Letters, digits and emoji are in other classes of both tables.
+fn is_sign(code: u21) bool {
+    const found = unicode.lookup(code);
+    switch (found.word) {
+        // Alone they are no word, as the quotes of Hebrew.
+        .mid_letter, .mid_num, .mid_num_let, .single_quote, .double_quote => return true,
+        else => {},
+    }
+    return switch (found.line) {
+        .op, .cl, .cp, .qu, .ex, .is, .in, .sy, .b2, .ba, .bb, .hh, .hy, .gl => true,
+        else => false,
+    };
+}
+
 /// A character with what WB4 ignores after it.
 const Unit = packed struct(u64) {
     class: Class,
@@ -327,5 +361,60 @@ test "word: a long text is read from near the place, and it finds the same" {
                 try std.testing.expectEqual(each.size, found.size);
             }
         }
+    }
+}
+
+test "word: what says something is a word, in any alphabet, and a space or a sign is not" {
+    const words = [_][]const u8{
+        "one",       "x86", "_", "7",
+        "ñu",
+        "l·l",
+        "слово",
+        "שׁ״ס",
+        "كلمة",
+        "क्षि",
+        "中",
+        "カ",
+        "ไทย",
+        "한글",
+        "Ω",
+        "½",
+        "٣",
+        "👍",
+        "👩‍👧",
+        "€",
+        "🇪🇸",
+        "\u{1F600}",
+    };
+    for (words) |word| {
+        errdefer std.debug.print("{s}\n", .{word});
+        try std.testing.expect(is_word(word));
+    }
+    const others = [_][]const u8{
+        "",   " ",      ",",        "...",      "\"",
+        "“",
+        "”",
+        "„",
+        "«",
+        "»",
+        "…",
+        "—",
+        "¿",
+        "¡",
+        "。",
+        "、",
+        "「",
+        "！",
+        "،",
+        "؟",
+        "।",
+        "״",
+        "·",
+        "’",
+        "\n", "\u{a0}", "\u{2011}", "\u{3000}",
+    };
+    for (others) |other| {
+        errdefer std.debug.print("{s}\n", .{other});
+        try std.testing.expect(!is_word(other));
     }
 }

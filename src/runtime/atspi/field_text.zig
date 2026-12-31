@@ -53,8 +53,7 @@ fn word_in(paragraph: []const u8, offset: u32) Range {
     var words: text.Words = .init(paragraph);
     var start: u32 = 0;
     while (words.next()) |word| {
-        const first = paragraph[word.offset];
-        if (!std.ascii.isAlphanumeric(first) and first < 0x80) continue;
+        if (!text.is_word(paragraph[word.offset..][0..word.size])) continue;
         if (word.offset > offset) return .{ .start = start, .end = word.offset };
         start = word.offset;
     }
@@ -75,6 +74,23 @@ fn sentence_in(paragraph: []const u8, offset: u32) Range {
         start = @intCast(index);
     }
     return .{ .start = start, .end = @intCast(paragraph.len) };
+}
+
+test "field text: a sign or a space of any language belongs to the word before it" {
+    const signs = [_][]const u8{ ",", "…", "”", "»", "。", "؟", " —", "\u{a0}", "\u{2003}" };
+    for (signs) |sign| {
+        var room: [32]u8 = undefined;
+        const bytes = try std.fmt.bufPrint(&room, "one{s} two", .{sign});
+        errdefer std.debug.print("{s}\n", .{bytes});
+        for ([_]u32{ 0, 3 }) |offset| {
+            const range = piece_in(bytes, offset, .word);
+            const wanted = bytes[0 .. bytes.len - "two".len];
+            try std.testing.expectEqualStrings(wanted, bytes[range.start..range.end]);
+        }
+    }
+    // One of any other alphabet is a word, and so is a number.
+    const range = piece_in("uno ñu", 1, .word);
+    try std.testing.expectEqualStrings("uno ", "uno ñu"[range.start..range.end]);
 }
 
 test "field text: the pieces around a letter" {

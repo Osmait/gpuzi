@@ -156,7 +156,7 @@ pub const Editor = struct {
         var words: text.Words = .init(room[0 .. before.len + after.len]);
         while (words.next()) |word| {
             if (word.offset < before.len) continue;
-            return word.offset == before.len and is_word(after);
+            return word.offset == before.len and text.is_word(after);
         }
         return false;
     }
@@ -322,7 +322,7 @@ pub const Editor = struct {
             const start = from + word.offset;
             const end = start + word.size;
             // Inside of a character, it is the end of that one.
-            if (end > offset and is_word(editor.room[start..end])) {
+            if (end > offset and text.is_word(editor.room[start..end])) {
                 return editor.boundary_from(end);
             }
         }
@@ -363,30 +363,11 @@ const SearchBefore = struct {
             search.looked_count += 1;
             const start = from + word.offset;
             if (start >= search.end) break;
-            if (is_word(search.bytes[start..][0..word.size])) last = start;
+            if (text.is_word(search.bytes[start..][0..word.size])) last = start;
         }
         return last;
     }
 };
-
-/// Between two words there are pieces too: spaces, commas. Beyond ASCII all but the spaces counts.
-fn is_word(piece: []const u8) bool {
-    var reader: text.Utf8 = .init(piece);
-    return while (reader.next()) |character| {
-        const code = character.code;
-        if (code >= 0x80) {
-            if (!is_space(code)) break true;
-        } else if (std.ascii.isAlphanumeric(@intCast(code)) or code == '_') break true;
-    } else false;
-}
-
-/// White_Space of Unicode beyond ASCII. Text that is copied from a page often has some.
-fn is_space(code: u21) bool {
-    return switch (code) {
-        0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => true,
-        else => false,
-    };
-}
 
 /// Whether where its words end is known only with a dictionary. Without one each letter would be a
 /// word. Thai and Lao, Burmese, and Khmer.
@@ -651,7 +632,7 @@ test "editor: starting near a place finds the same as starting at the start" {
             var words: text.Words = .init(editor.bytes());
             while (words.next()) |word| {
                 const end = word.offset + word.size;
-                if (!is_word(editor.room[word.offset..end])) continue;
+                if (!text.is_word(editor.room[word.offset..end])) continue;
                 // Neither is inside of a character.
                 const start = places.boundary_to(editor.bytes(), word.offset);
                 if (word.offset < offset) word_back = start;
@@ -1099,5 +1080,53 @@ test "editor: what is near is enough in a long line of any language" {
         const written = room[0..end];
         try testing.expect(end - text.grapheme_start_before(written, end) <= 32);
         try testing.expect(end - text.word_start_before(written, end) <= 32);
+    }
+}
+
+test "editor: a sign of any language is between two words" {
+    const signs = [_][]const u8{
+        "\"",       "...",
+        "“",
+        "”",
+        "„",
+        "«",
+        "»",
+        "‘",
+        "…",
+        "–",
+        "—",
+        "¿",
+        "¡",
+        "。",
+        "、",
+        "，",
+        "「",
+        "」",
+        "！",
+        "،",
+        "؟",
+        "।",
+        "״",
+        "\u{2011}",
+    };
+    for (signs) |sign| {
+        var room: [32]u8 = undefined;
+        var editor: Editor = .{ .room = &room };
+        try editor.insert("one ");
+        try editor.insert(sign);
+        try editor.insert("two");
+        try editor.insert(sign);
+        try editor.insert(" six");
+        editor.move(.start, false);
+        for ([_][]const u8{ "one", "two", "six" }) |word| {
+            editor.move(.word_right, false);
+            errdefer std.debug.print("after {s}: at {d}\n", .{ sign, editor.cursor });
+            try testing.expect(std.mem.endsWith(u8, editor.bytes()[0..editor.cursor], word));
+        }
+        for ([_][]const u8{ "six", "two", "one" }) |word| {
+            editor.move(.word_left, false);
+            errdefer std.debug.print("before {s}: at {d}\n", .{ sign, editor.cursor });
+            try testing.expect(std.mem.startsWith(u8, editor.bytes()[editor.cursor..], word));
+        }
     }
 }

@@ -118,6 +118,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A box with an `aspect` that clips or scrolls keeps its shape in a row that is full, whatever is inside of it.
 - The fill of a turned box stays within its border when the sides of the border are not equal, and so do its pattern
   and the shadows inside of it.
+- The keys that go by words, or delete them, pass over quotes, dashes, `…`, `¿` and the signs of any other language, as
+  they do with a comma. Orca reads them with the word before.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of

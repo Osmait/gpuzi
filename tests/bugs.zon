@@ -3024,6 +3024,17 @@
             .elsewhere = "The shadow under a box keeps its place, since the light does not turn, and the image of an element stays upright. A dashed border and one that is seen through have the whole box under them, and one that is the same all around has the same center",
             .general = .{ .check = "simulation.frame.styles" },
         },
+        .{
+            .what = "The keys that go by words, and the ones that delete by them, stopped at each sign beyond ASCII as if it was a word: round quotes, …, dashes, ¿ and the full stops of Chinese, Hindi and Arabic. Orca took them for words too when it read word by word, and also the spaces that do not break a line",
+            .class = .missing,
+            .checks = .{
+                "test.elements.editor: a sign of any language is between two words",
+                "test.text.word: what says something is a word, in any alphabet, and a space or a sign is not",
+                "test.runtime.field text: a sign or a space of any language belongs to the word before it",
+            },
+            .elsewhere = "The editor and what Orca reads ask the same question now, and so does what starts another step of undoing. A double click takes whole pieces, and VoiceOver asks nothing by words. $, <, > and | are passed over, where AppKit stops: that is a choice",
+            .general = .{ .none = "what is a word in each language is not found at random; the test has signs and letters of each kind of alphabet, and AppKit was asked about the texts of macOS" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
