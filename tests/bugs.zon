@@ -2990,6 +2990,16 @@
             .elsewhere = "The end of a curve passes over what is shorter than a thousandth of half the line, and takes its direction from the next point; one with all its points there is drawn by its pieces",
             .general = .{ .none = "the simulation of strips does not judge what is closer to a dash than half of the line, where the disc is; the first test makes 1,000 circles at random and compares two ways to join that have to be the same" },
         },
+        .{
+            .what = "An SVG that a browser wrote again, whose styles have url(&quot;#g&quot;), was painted black where it asked for a gradient, or refused where it asked for a clip",
+            .class = .logic,
+            .checks = .{
+                "images.drawings",
+                "test.scene.svg: a style as a browser writes it",
+            },
+            .elsewhere = "&apos; in an attribute, which was black too, and a selector with &gt;, which spoke of no tag instead of being refused. The names of the properties stay as issue 456 left them",
+            .general = .{ .check = "images.drawings" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

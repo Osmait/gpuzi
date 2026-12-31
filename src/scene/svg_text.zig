@@ -75,11 +75,14 @@ pub const Tag = struct {
     }
 
     fn is_known(reference: []const u8) bool {
-        for ([_][]const u8{ "#", "amp;", "lt;", "gt;", "quot;", "apos;" }) |known| {
+        for ([_][]const u8{"#"} ++ words) |known| {
             if (std.mem.startsWith(u8, reference, known)) return true;
         }
         return false;
     }
+
+    /// The names of characters that every file may use.
+    const words = [_][]const u8{ "amp;", "lt;", "gt;", "quot;", "apos;" };
 
     /// The prefix that the first tag of a file gives to the names of SVG. Null when it is the first
     /// tag of something else. Its own name still has its prefix here.
@@ -113,6 +116,14 @@ pub const Tag = struct {
         return if (name.len > 1 and name[0] == '#') name[1..] else null;
     }
 };
+
+/// Whether the semicolon that comes after this ends the name of a character, such as `&quot;`.
+pub fn ends_word(before: []const u8) bool {
+    inline for (Tag.words) |word| {
+        if (std.mem.endsWith(u8, before, "&" ++ word[0 .. word.len - 1])) return true;
+    }
+    return false;
+}
 
 pub const Attribute = struct { name: []const u8, value: []const u8 };
 

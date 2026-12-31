@@ -421,3 +421,38 @@ test "svg: how lines are joined changes nothing in a box whose corners are all o
         }
     }
 }
+
+test "svg: a style as a browser writes it" {
+    // What `outerHTML` and `XMLSerializer` give for `style.fill = "url(#g)"`, and what the text of
+    // a sheet gives, where only `>` changes.
+    const start = "<svg width='10' height='10'><linearGradient id='g'><stop stop-color='lime'/>" ++
+        "</linearGradient><clipPath id='c'><path d='M0 0h10v10h-10z'/></clipPath>";
+    const rect = "<rect width='10' height='10' ";
+    for ([_][]const u8{
+        start ++ rect ++ "style=\"fill: url(#g);\"/></svg>",
+        start ++ rect ++ "fill=\"url(&quot;#g&quot;)\"/></svg>",
+        start ++ rect ++ "style=\"fill: url(&quot;#g&quot;);\"/></svg>",
+        start ++ rect ++ "style=\"fill: url( &quot;#g&quot; ); stroke: none;\"/></svg>",
+        start ++ rect ++ "style=\"fill: url(&apos;#g&apos;)\"/></svg>",
+        start ++ rect ++ "fill=\"url(&apos;#g&apos;)\"/></svg>",
+        start ++ rect ++ "style=\"font-family:&quot;A&quot;;fill:lime\"/></svg>",
+        start ++ rect ++ "style=\"fill:&quot;A&quot;;/*&quot;;*/fill:lime\"/></svg>",
+        start ++ rect ++ "style=\"stroke:none;&#10;fill:lime\"/></svg>",
+        start ++ "<style>rect{fill:url(&quot;#g&quot;)}</style>" ++ rect ++ "/></svg>",
+        start ++ rect ++ "fill='lime' style=\"clip-path: url(&quot;#c&quot;);\"/></svg>",
+    }) |file| {
+        errdefer std.debug.print("{s}\n", .{file[start.len..]});
+        try std.testing.expectEqual([4]u8{ 0, 255, 0, 255 }, try pixel_of(file));
+    }
+    // Cut short in the middle of a quote, what is there says nothing.
+    const cut = start ++ "<style>rect{fill:url(&quot;#g&quot</style>" ++ rect ++ "/></svg>";
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, try pixel_of(cut));
+    // One that asks for what is around is refused, however that is written.
+    for ([_][]const u8{
+        start ++ "<style>svg&gt;rect{fill:lime}</style>" ++ rect ++ "/></svg>",
+        start ++ "<style>svg>rect{fill:lime}</style>" ++ rect ++ "/></svg>",
+    }) |file| {
+        errdefer std.debug.print("{s}\n", .{file[start.len..]});
+        try std.testing.expectError(error.Unsupported, pixel_of(file));
+    }
+}

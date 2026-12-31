@@ -513,8 +513,10 @@ fn parse_url(value: []const u8) ?struct { name: []const u8, rest: []const u8 } {
     const end = std.mem.indexOfScalar(u8, value, ')') orelse return null;
     const quoted = text.trim(value["url(".len..end]);
     var inside = std.mem.trim(u8, quoted, "\"'");
-    if (std.mem.startsWith(u8, inside, "&quot;") and std.mem.endsWith(u8, inside, "&quot;")) {
-        if (inside.len >= 12) inside = inside[6 .. inside.len - 6];
+    for ([_][]const u8{ "&quot;", "&apos;" }) |quote| {
+        if (inside.len < 2 * quote.len or !std.mem.startsWith(u8, inside, quote)) continue;
+        if (!std.mem.endsWith(u8, inside, quote)) continue;
+        inside = inside[quote.len .. inside.len - quote.len];
     }
     if (inside.len < 2 or inside[0] != '#') return null;
     return .{ .name = inside[1..], .rest = text.trim(value[end + 1 ..]) };
@@ -834,7 +836,8 @@ const states: std.StaticStringMapWithEql(bool, std.ascii.eqlIgnoreCase) = .initC
 /// What asks for the tags around it is refused: leaving it out would draw something else.
 fn may_match(selector: []const u8) Error!bool {
     if (selector.len == 0) return error.Damaged;
-    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[/") != null) return error.Unsupported;
+    // Whoever writes XML again makes `&gt;` of a `>`.
+    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[/&") != null) return error.Unsupported;
     var may = true;
     var rest = selector;
     while (std.mem.indexOfScalar(u8, rest, ':')) |colon| {
@@ -869,7 +872,11 @@ const Declarations = struct {
     fn next(declarations: *Declarations) Error!?Found {
         const bytes = declarations.bytes;
         while (declarations.at < bytes.len) {
-            const end = try end_of(bytes, declarations.at, ';');
+            var end = try end_of(bytes, declarations.at, ';');
+            // A browser writes the quotes of a value so, and this one belongs to them.
+            while (end < bytes.len and text.ends_word(bytes[declarations.at..end])) {
+                end = try end_of(bytes, end + 1, ';');
+            }
             const one = bytes[declarations.at..end];
             declarations.at = @intCast(end + 1);
             const colon = try end_of(one, 0, ':');
