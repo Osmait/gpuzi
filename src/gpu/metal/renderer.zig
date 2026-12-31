@@ -102,7 +102,10 @@ const FrameResources = struct {
 pub const Renderer = struct {
     device: *const Device,
     primitives_max: u32,
+    format: Format,
     pipeline: Id = null,
+    /// The one that paints videos too. Null until the window shows one (ADR 0130).
+    pipeline_with_videos: Id = null,
     textures: std.EnumArray(Kind, Id) = .initFill(null),
     /// Null until the window shows a video.
     videos: ?VideoTextures = null,
@@ -126,9 +129,10 @@ pub const Renderer = struct {
         var renderer: Renderer = .{
             .device = device,
             .primitives_max = options.primitives_max,
+            .format = format,
         };
         errdefer renderer.deinit();
-        renderer.pipeline = try create_pipeline(device, format);
+        renderer.pipeline = try create_pipeline(device, format, "primitive_fragment");
         for (std.enums.values(Kind)) |kind| {
             const side = options.glyphs.side(kind);
             // Only what the processor writes and reads in one place is copied by it when it grows.
@@ -180,6 +184,7 @@ pub const Renderer = struct {
         if (renderer.videos) |*videos| videos.deinit();
         for (renderer.textures.values) |texture| objc.release(texture);
         objc.release(renderer.pipeline);
+        objc.release(renderer.pipeline_with_videos);
         renderer.* = undefined;
     }
 
@@ -296,6 +301,13 @@ pub const Renderer = struct {
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);
         const pool: objc.Pool = .start();
         defer pool.end();
+        if (!content.videos_named.eql(.empty) and renderer.pipeline_with_videos == null) {
+            renderer.pipeline_with_videos = try create_pipeline(
+                renderer.device,
+                renderer.format,
+                "primitive_fragment_with_videos",
+            );
+        }
         const command = send(Id, renderer.device.queue, "commandBuffer", .{}) orelse
             return error.DeviceLost;
         if (content.uploads.len > 0) {
@@ -393,7 +405,9 @@ pub const Renderer = struct {
         const encoder = send(Id, command, "renderCommandEncoderWithDescriptor:", .{pass});
         defer send(void, encoder, "endEncoding", .{});
         if (content.primitives.len == 0 and target.area == null) return;
-        send(void, encoder, "setRenderPipelineState:", .{renderer.pipeline});
+        const has_videos = !content.videos_named.eql(.empty);
+        const pipeline = if (has_videos) renderer.pipeline_with_videos else renderer.pipeline;
+        send(void, encoder, "setRenderPipelineState:", .{pipeline});
         // What the shader calls `Viewport`.
         const viewport: [4]f32 = .{
             @floatFromInt(target.size.width),
@@ -410,7 +424,7 @@ pub const Renderer = struct {
         for (renderer.textures.values, 0..) |texture, index| {
             send(void, encoder, "setFragmentTexture:atIndex:", .{ texture, index });
         }
-        renderer.give_videos(encoder, frame, &content);
+        if (has_videos) renderer.give_videos(encoder, frame, &content);
         if (target.area) |area| record_background(encoder, frame, area, content);
         if (content.primitives.len == 0) return;
         send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
@@ -644,10 +658,14 @@ fn create_stored(
         error.OutOfDeviceMemory;
 }
 
-fn create_pipeline(device: *const Device, format: Format) Device.Error!Id {
+fn create_pipeline(
+    device: *const Device,
+    format: Format,
+    comptime painter: [:0]const u8,
+) Device.Error!Id {
     const vertex = function_of(device, "primitive_vertex");
     defer objc.release(vertex);
-    const fragment = function_of(device, "primitive_fragment");
+    const fragment = function_of(device, painter);
     defer objc.release(fragment);
     const descriptor = objc.new("MTLRenderPipelineDescriptor");
     defer objc.release(descriptor);
@@ -676,7 +694,7 @@ fn create_pipeline(device: *const Device, format: Format) Device.Error!Id {
 
 fn function_of(device: *const Device, comptime name: [:0]const u8) Id {
     const function = send(Id, device.library, "newFunctionWithName:", .{objc.string(name)});
-    // The source is ours, and it has both.
+    // The source is ours, and it has them all.
     assert(function != null);
     return function;
 }

@@ -400,14 +400,12 @@ static float4 video(Shape in, thread const Videos &videos) {
     return float4(seen_color, 1.0) * in.color.a * edge;
 }
 
-static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures,
-                      thread const Videos &videos) {
+static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures) {
     if (in.kind == kind_rectangle) return rectangle(in);
     if (in.kind == kind_shadow) return shadow(in);
     if (in.kind == kind_gradient) return gradient(in);
     if (in.kind == kind_inner_shadow) return inner_shadow(in);
     if (in.kind == kind_pattern) return pattern(in);
-    if (in.kind == kind_video) return video(in, videos);
     if (in.kind < kind_letter) return frame(in);
     if (in.kind == kind_strip) return strip(in, letters);
     if (in.kind == kind_picture && in.slope.x > 31.0) return posed_picture(in, pictures);
@@ -419,12 +417,24 @@ static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictu
     return stretched_picture(in, pictures);
 }
 
+// How much of a pixel is inside of what the shape is cut with.
+static float visible(Shape in) {
+    float2 inside = min(in.position.xy - in.clip.xy, in.clip.zw - in.position.xy);
+    return coverage(-min(inside.x, inside.y));
+}
+
 // Colors arrive with straight alpha and leave multiplied by it.
 fragment float4 primitive_fragment(Shape in [[stage_in]],
                                    texture2d<float> letters [[texture(0)]],
-                                   texture2d<float> pictures [[texture(1)]],
-                                   Videos videos) {
-    float2 inside = min(in.position.xy - in.clip.xy, in.clip.zw - in.position.xy);
-    float visible = coverage(-min(inside.x, inside.y));
-    return painted(in, letters, pictures, videos) * visible;
+                                   texture2d<float> pictures [[texture(1)]]) {
+    return painted(in, letters, pictures) * visible(in);
+}
+
+// Of a scene with videos. The driver of a Mac keeps 8 MB more for whoever can paint one.
+fragment float4 primitive_fragment_with_videos(Shape in [[stage_in]],
+                                               texture2d<float> letters [[texture(0)]],
+                                               texture2d<float> pictures [[texture(1)]],
+                                               Videos videos) {
+    if (in.kind == kind_video) return video(in, videos) * visible(in);
+    return painted(in, letters, pictures) * visible(in);
 }

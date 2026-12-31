@@ -2932,6 +2932,16 @@
             .elsewhere = "Every other number of an app that becomes a whole one in core, elements, stdx and scene is looked at or bounded before, and the opacity of an element was bounded already",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "On a Mac every window kept 8 MB for painting videos, also in an app that has none, because the driver keeps memory for whatever the shader may read",
+            .class = .speed,
+            .checks = .{
+                "mac_test.metal: what paints a window without videos reads none",
+                "mac_test.metal: a video comes and goes, and what is beside it stays as it was",
+            },
+            .elsewhere = "Leaving out each other part of the shader saved nothing, or only together with what every app uses. Whether a driver of Vulkan does the same was not measured",
+            .general = .{ .none = "no check reads how much memory the driver keeps" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

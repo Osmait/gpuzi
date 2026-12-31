@@ -427,3 +427,142 @@ test "metal: the frames of a video are given back while it plays, and all of the
     }
     try std.testing.expectEqual(0, surfaces.count(&numbers));
 }
+
+/// How many textures the function of the shaders that has this name reads.
+fn count_textures(device: *const Device, comptime painter: [:0]const u8) !usize {
+    const descriptor = objc.new("MTLRenderPipelineDescriptor");
+    defer objc.release(descriptor);
+    inline for (.{
+        .{ "setVertexFunction:", "primitive_vertex" }, .{ "setFragmentFunction:", painter },
+    }) |each| {
+        const name = objc.string(each[1]);
+        const function = send(Id, device.library, "newFunctionWithName:", .{name});
+        defer objc.release(function);
+        send(void, descriptor, each[0], .{function});
+    }
+    const attachments = send(Id, descriptor, "colorAttachments", .{});
+    const attachment = send(Id, attachments, "objectAtIndexedSubscript:", .{@as(usize, 0)});
+    const rgba8: usize = 70;
+    send(void, attachment, "setPixelFormat:", .{rgba8});
+    const says_bindings: usize = 1;
+    var reflection: Id = null;
+    var failure: Id = null;
+    const pipeline = send(
+        Id,
+        device.handle,
+        "newRenderPipelineStateWithDescriptor:options:reflection:error:",
+        .{ descriptor, says_bindings, @as(*Id, &reflection), @as(*Id, &failure) },
+    ) orelse return error.ShaderRefused;
+    defer objc.release(pipeline);
+    const bindings = send(Id, reflection, "fragmentBindings", .{});
+    var count: usize = 0;
+    for (0..send(usize, bindings, "count", .{})) |index| {
+        const binding = send(Id, bindings, "objectAtIndex:", .{index});
+        const texture: isize = 2;
+        if (send(isize, binding, "type", .{}) != texture) continue;
+        if (!objc.is_yes(send(objc.Bool, binding, "isUsed", .{}))) continue;
+        count += @max(1, send(usize, binding, "arrayLength", .{}));
+    }
+    return count;
+}
+
+test "metal: what paints a window without videos reads none" {
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    // The letters and the pictures. For what else it may read the driver keeps some MB.
+    try std.testing.expectEqual(2, try count_textures(&device, "primitive_fragment"));
+    const with_videos = try count_textures(&device, "primitive_fragment_with_videos");
+    try std.testing.expectEqual(2 + 2 * stdx.videos_max, with_videos);
+}
+
+test "metal: a video comes and goes, and what is beside it stays as it was" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const width = 96;
+    const height = 32;
+    var offscreen: Offscreen = try .init(allocator, &device, .{
+        .size = .{ .width = width + side, .height = height },
+        .primitives_max = 8,
+        .glyphs = .smallest,
+    });
+    defer offscreen.deinit(allocator);
+    var content: scene.Scene = try .init(allocator, 8);
+    defer content.deinit(allocator);
+    const blue: scene.Color = .{ .red = 20, .green = 90, .blue = 200, .alpha = 190 };
+    const white: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
+    try content.add_shadow(.{
+        .bounds = .{ .x = 6, .y = 6, .width = 20, .height = 16 },
+        .color = blue,
+        .radius = 5,
+        .blur = 5,
+    });
+    try content.add_rectangle(.{
+        .bounds = .{ .x = 30.5, .y = 4, .width = 20, .height = 22 },
+        .color = blue,
+        .radius = 7,
+        .border_width = 1.5,
+        .border_color = white,
+        .turn = 0.3,
+    });
+    try content.add_rectangle(.{
+        .bounds = .{ .x = 54, .y = 4, .width = 18, .height = 22 },
+        .color = blue,
+        .radius = 4,
+        .gradient = .{ .to = white },
+    });
+    try content.add_pattern(.{
+        .bounds = .{ .x = 75, .y = 4, .width = 18, .height = 22 },
+        .radius = 3,
+        .pattern = .{ .stripes = .{ .color = blue, .width = 2, .gap = 3 } },
+    });
+    const picture: Picture = .init();
+    const room: stdx.VideoRoom = .{ .width_max = side, .height_max = side, .kind = .pixels };
+    var videos: Videos = try .init(allocator, .{ room, null, null, null });
+    defer videos.deinit(allocator);
+    try videos.show(0, .{ .width = side, .height = side, .what = picture.what(packed_kind) });
+    const shapes_count = content.items().len;
+    try content.add_video_in(.{
+        .bounds = .{ .x = width, .y = 0, .width = side, .height = side },
+        .index = 0,
+        .texels = @backingInt(videos.all[0].texels),
+        .size = .{ side, side },
+    }, .everywhere);
+
+    var first: [(width + side) * height * 4]u8 = undefined;
+    for ([_]bool{ false, true, true, false, true }, 0..) |has_video, index| {
+        const slot = offscreen.start();
+        if (has_video) {
+            offscreen.glyphs.videos = &videos;
+            offscreen.glyphs.videos_named = bit(0);
+        }
+        const shapes = content.items()[0 .. shapes_count + @intFromBool(has_video)];
+        const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
+        try offscreen.submit(slot, black, shapes);
+        const seen = try offscreen.wait(slot);
+        if (index == 0) {
+            @memcpy(&first, seen);
+            // Nobody who shows none pays for what paints them.
+            try std.testing.expectEqual(null, offscreen.renderer.pipeline_with_videos);
+        }
+        for (0..height) |row| {
+            const start = row * (width + side) * 4;
+            const beside = seen[start..][0 .. width * 4];
+            try std.testing.expectEqualSlices(u8, first[start..][0 .. width * 4], beside);
+        }
+        // In its middle.
+        const place = (8 * (width + side) + width + 8) * 4;
+        const is_seen = !std.mem.eql(u8, seen[place..][0..3], &.{ 0, 0, 0 });
+        try std.testing.expectEqual(has_video, is_seen);
+    }
+}
