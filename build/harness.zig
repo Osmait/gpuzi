@@ -363,6 +363,53 @@ pub const Harness = struct {
             if (!modules.is_macos(harness.target)) harness.add_test(step, "faults", faults_module);
             harness.add_test(step, "gpuzi", public);
         }
+        harness.add_published_tests();
+    }
+
+    /// The same tests of the layers as apps are given to people: without the checks of Zig, and
+    /// with what the compiler only does then. A mistake of it, or a value that nobody wrote, is
+    /// silent.
+    fn add_published_tests(harness: *Harness) void {
+        const b = harness.b;
+        const step = b.step("test-published", "Run the unit tests in fast and small modes");
+        // In small mode, this Zig writes over a register that is still needed on ARM, where LLVM
+        // makes one function of pieces of code that repeat. Nothing here can turn that off, and
+        // which of our functions it breaks changes with each change of the program.
+        const is_small_right = !harness.target.result.cpu.arch.isAARCH64();
+        const modes: []const Optimize = if (is_small_right) &.{ .fast, .small } else &.{.fast};
+        for (modes) |optimize| {
+            const imports = harness.create_layers(optimize, null);
+            for (imports) |layer| harness.add_published_test(step, layer.name, layer.module);
+            const simulator = harness.create_simulator(optimize, null, "");
+            harness.add_published_test(step, "simulator", simulator);
+            harness.add_published_test(step, "golden", harness.create_golden(optimize));
+            const others = harness.create_layers(optimize, null);
+            const public = harness.create_public(optimize, others);
+            harness.add_published_test(step, "gpuzi", public);
+        }
+    }
+
+    fn add_published_test(
+        harness: *Harness,
+        step: *Step,
+        name: []const u8,
+        module: *Module,
+    ) void {
+        if (!harness.has_test(step, name)) return;
+        const b = harness.b;
+        const tests = b.addTest(.{
+            .name = name,
+            .root_module = module,
+            .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
+        });
+        const run = modules.run_here(b, tests);
+        run.addArgs(&.{ "--module", name, "--ledger" });
+        // Each test is already in the one of the other modes.
+        _ = run.addOutputFileArg("tests");
+        if (harness.only) |text| run.addArgs(&.{ "--only", text });
+        const said = b.fmt("published.{s}@{t}", .{ name, module.optimize.? });
+        harness.record_step(&run.step, said);
+        step.dependOn(&run.step);
     }
 
     /// Whether `-Dmodule` leaves this one in, for a step that is made of the tests of modules.

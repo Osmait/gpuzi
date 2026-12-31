@@ -206,10 +206,11 @@ test "drawings: what is left moves together when there is no other room" {
 }
 
 test "drawings: what nobody uses yet is reserved and not written" {
+    // Only with the checks of Zig what is reserved and not written holds a byte that says so.
+    if (!std.debug.runtime_safety) return;
     const allocator = std.testing.allocator;
     var drawings: Drawings = try .init(allocator, 64, 64);
     defer drawings.deinit(allocator);
     _ = drawings.add(.{ .count = 1 }, &.{1});
-    // With the checks of Zig, what is reserved and not written holds this byte.
     try std.testing.expect(std.mem.allEqual(u8, std.mem.sliceAsBytes(drawings.entries[1..]), 0xaa));
 }

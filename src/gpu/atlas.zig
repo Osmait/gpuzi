@@ -660,10 +660,11 @@ test "atlas: the largest one is filled to its last tile" {
 }
 
 test "atlas: a slot that no glyph had is not written" {
+    // Only with the checks of Zig what is reserved and not written holds a byte that says so.
+    if (!std.debug.runtime_safety) return;
     const allocator = std.testing.allocator;
     var atlas: Atlas = try .init(allocator, .{ .side = 64, .entries_max = 100 });
     defer atlas.deinit(allocator);
-    // With the checks of Zig, what is reserved and not written holds this byte.
     const is_new = struct {
         fn all(slots: []const Slot) bool {
             return std.mem.allEqual(u8, std.mem.sliceAsBytes(slots), 0xaa);

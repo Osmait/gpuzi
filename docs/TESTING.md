@@ -67,6 +67,7 @@ the evidence that is of older code, and fails until there is none: that is 1.0.
 | Step of the build | What it proves |
 | --- | --- |
 | Unit tests, in debug and safe modes | Limits: empty, exactly full, one too many. A leak is a failure |
+| Unit tests, in fast and small modes | What the compiler does with an app that is given to people breaks none of them. Not small mode on ARM, where this Zig makes a mistake of its own |
 | Layers | 15 forbidden imports do not compile, and the allowed ones do |
 | Code of the Mac | It compiles for a Mac on any computer, with its tests and the programs that use its windows. Nothing is linked, so it needs nothing of Apple. It does not see a wrong selector, nor a wrong type in `send`: only a Mac does |
 | Panics | Breaking a rule ends the program, also in fast and small modes |

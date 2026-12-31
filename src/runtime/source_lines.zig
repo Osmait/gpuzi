@@ -77,6 +77,8 @@ noinline fn ask(count: *u32) Origin {
 }
 
 test "source lines: a call is found in its file and its line, and remembered" {
+    // A small program has none.
+    if (@import("builtin").strip_debug_info) return;
     var lines: SourceLines = .init();
     defer lines.deinit();
     var count: u32 = 0;
@@ -91,6 +93,8 @@ test "source lines: a call is found in its file and its line, and remembered" {
 }
 
 test "source lines: a call in a loop has one line, also when the compiler repeats it" {
+    // A small program has none.
+    if (@import("builtin").strip_debug_info) return;
     var lines: SourceLines = .init();
     defer lines.deinit();
     var count: u32 = 0;

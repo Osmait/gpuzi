@@ -902,6 +902,8 @@ test "ui: the pointer takes the shape of what is under it, and nothing is drawn 
 }
 
 test "ui: what nobody uses yet is reserved and not written" {
+    // Only with the checks of Zig what is reserved and not written holds a byte that says so.
+    if (!std.debug.runtime_safety) return;
     // The system gives a page when somebody writes in it, so this is what large limits cost.
     const gpa = std.testing.allocator;
     const memory = try gpa.alloc(u8, 512 << 20);
@@ -920,7 +922,6 @@ test "ui: what nobody uses yet is reserved and not written" {
     });
     defer ui.deinit(fixed.allocator());
     var written: usize = 0;
-    // With the checks of Zig, what is reserved and not written holds this byte.
     for (memory[0..fixed.end_index]) |byte| written += @intFromBool(byte != 0xaa);
     try expect(fixed.end_index > 100 << 20);
     try expect(written < 2 << 20);
