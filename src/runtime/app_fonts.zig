@@ -267,3 +267,29 @@ test "mac only: the letters of other languages are seen with the fonts of the co
         }
     }
 }
+
+test "mac only: no circle is added to a word of Marathi that is well written" {
+    if (comptime @import("builtin").os.tag != .macos) return;
+    var fonts: AppFonts = undefined;
+    try fonts.init(std.testing.allocator, .{});
+    defer fonts.deinit(std.testing.allocator);
+    var room: [16]text.Glyph = undefined;
+    // A mark without its letter has one, which is how the circle of this font is known.
+    const mark = "\u{945}";
+    try std.testing.expectEqual(2, try AppFonts.compose(&fonts, .{ .bytes = mark }, &room));
+    const circle = room[0].name;
+    for ([_]struct { []const u8, bool }{
+        .{ "\u{905}\u{945}\u{92a}", false },
+        .{ "\u{905}\u{200d}\u{945}\u{915}", false },
+        .{ "\u{915}\u{945}", false },
+        // These are mistakes, and are seen as ones.
+        .{ "\u{905}\u{93e}", true },
+        .{ "\u{90f}\u{945}", true },
+    }) |case| {
+        const count = try AppFonts.compose(&fonts, .{ .bytes = case[0] }, &room);
+        const has_circle = for (room[0..count]) |glyph| {
+            if (std.meta.eql(glyph.name, circle)) break true;
+        } else false;
+        try std.testing.expectEqual(case[1], has_circle);
+    }
+}

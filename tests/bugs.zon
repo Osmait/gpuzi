@@ -2870,6 +2870,16 @@
             .elsewhere = "By reading: Linux asks for a sorted list of all the fonts of the computer, without those that add no character, and Windows goes over all the families, cut at 512 and at 256. The 431 letters that are left are only in PingFang, which FreeType cannot read",
             .general = .{ .none = "no simulation has the fonts of a computer; the test asks for one letter of each 128 and compares with what the system would use" },
         },
+        .{
+            .what = "A word of Marathi with the 'a' of 'app', written with a letter and a mark, had a dotted circle in the middle that nobody wrote",
+            .class = .logic,
+            .checks = .{
+                "test.text.fonts: the open a of Marathi is known inside of its piece, and nowhere else",
+                "mac_test.mac only: no circle is added to a word of Marathi that is well written",
+            },
+            .elsewhere = "In 264,057 texts of macOS in all its languages, compared with CoreText, these were the only circles that nobody wrote. The ones of what is a mistake stay, as in CoreText",
+            .general = .{ .none = "HarfBuzz decides what is a mistake, and only another library that writes the same text can say that it is wrong" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

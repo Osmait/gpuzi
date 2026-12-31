@@ -560,6 +560,11 @@ pub const Fonts = struct {
             .left_to_right => c.HB_DIRECTION_LTR,
             .right_to_left => c.HB_DIRECTION_RTL,
         });
+        // It has to be said each time, because emptying it does not forget them.
+        c.hb_buffer_set_flags(buffer, if (has_open_a(piece))
+            c.HB_BUFFER_FLAG_DO_NOT_INSERT_DOTTED_CIRCLE
+        else
+            c.HB_BUFFER_FLAG_DEFAULT);
         const tag = std.mem.readInt(u32, &piece.script, .big);
         c.hb_buffer_set_script(buffer, c.hb_script_from_iso15924_tag(tag));
         const font = fonts.get(id);
@@ -841,6 +846,40 @@ pub const Shaped = struct {
         }
     }
 };
+
+/// Whether it has the "a" of "app" as Marathi writes it, with a letter and a mark. HarfBuzz takes
+/// both together for a mistake, and shows it with a circle in the middle of the word.
+fn has_open_a(piece: Piece) bool {
+    if (!std.mem.eql(u8, &piece.script, "Deva")) return false;
+    const bytes = piece.text[piece.offset..][0..piece.size];
+    // The one in the middle joins them, and is not seen.
+    for ([_][]const u8{ "\u{905}\u{945}", "\u{905}\u{200d}\u{945}" }) |written| {
+        if (std.mem.find(u8, bytes, written) != null) return true;
+    }
+    return false;
+}
+
+test "fonts: the open a of Marathi is known inside of its piece, and nowhere else" {
+    const word = "\u{905}\u{945}\u{92a}";
+    var piece: Piece = .{
+        .text = word,
+        .offset = 0,
+        .size = word.len,
+        .direction = .left_to_right,
+        .script = "Deva".*,
+    };
+    try std.testing.expect(has_open_a(piece));
+    // Only the last letter.
+    piece.offset = 6;
+    piece.size = 3;
+    try std.testing.expect(!has_open_a(piece));
+    piece.text = "\u{905}\u{200d}\u{945}";
+    piece.offset = 0;
+    piece.size = 9;
+    try std.testing.expect(has_open_a(piece));
+    piece.text = "\u{905}\u{93e}\u{945}";
+    try std.testing.expect(!has_open_a(piece));
+}
 
 fn in_em(value: c_int, units_per_em: f32) f32 {
     return @as(f32, @floatFromInt(value)) / units_per_em;
