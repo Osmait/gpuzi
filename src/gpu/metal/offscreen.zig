@@ -54,7 +54,6 @@ pub const Offscreen = struct {
         assert(size.height <= side_max);
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
         errdefer glyphs.deinit(allocator);
-        glyphs.start_small();
         var renderer: Renderer = try .init(device, .rgba8, .{
             .primitives_max = options.primitives_max,
             .glyphs = options.glyphs,

@@ -159,6 +159,9 @@ const Stage = struct {
         const slot = stage.turn % gpu.frames_in_flight;
         stage.turn += 1;
         if (stage.glyphs.slots[slot] != null) stage.glyphs.rendered(slot);
+        for (std.enums.values(gpu.GlyphKind)) |kind| {
+            if (stage.glyphs.wanted_height(kind) != null) stage.glyphs.grown(kind);
+        }
         stage.glyphs.start_frame(slot, stage.staging[slot]);
         stage.target.clear();
         const items = stage.source.items();

@@ -143,7 +143,6 @@ pub const Window = struct {
         assert(!device.is_open);
         assert(device.windows_count == 0);
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
-        glyphs.start_small();
         errdefer glyphs.deinit(allocator);
         glyphs.is_striped = options.has_stripes();
         const staging = try stdx.reserve(allocator, u8, options.glyphs.upload_bytes);

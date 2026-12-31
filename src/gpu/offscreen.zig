@@ -63,7 +63,6 @@ pub const Offscreen = struct {
             .glyphs = try .init(allocator, options.glyphs),
         };
         errdefer offscreen.deinit(allocator);
-        offscreen.glyphs.start_small();
         offscreen.glyphs.is_striped = options.smoothing == .stripes;
         offscreen.renderer = try .init(device, format, .{
             .primitives_max = options.primitives_max,

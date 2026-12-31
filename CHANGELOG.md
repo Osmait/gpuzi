@@ -95,6 +95,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A screen reader hears a long text, and a row with one, to its end. It only had the first 1,024 bytes.
 - On a Mac, the bold of a font of the computer that has all its weights in one file, as STIX Two Text, is bold.
 - The `weight` of a font that comes with the app is heard when its file has several weights. It was always drawn as the file is without choosing.
+- On Linux and Windows, a second window with more than some 2,000 different letters shows all of them.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of

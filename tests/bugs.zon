@@ -2807,6 +2807,16 @@
             .elsewhere = "What is painted without a window had it too, and `golden` looks at every pixel of it while it grows, now with Metal as well. A Mac with a graphics card that has a memory of its own keeps all the height: there was none to try it",
             .general = .{ .none = "the memory of a graphics card is of its driver, and `limits.memory` counts what the allocator of the app gives" },
         },
+        .{
+            .what = "With Vulkan, a window that opened while the app ran had a texture of 512 rows, and its letters got places in all the 2,048 that it may have. By reading: the letters after some 2,000 would be missing or wrong",
+            .class = .missing,
+            .checks = .{
+                "test.gpu.glyphs: nothing gets a place beyond the height that every texture has at first",
+                "mac_test.metal: the atlas of a window becomes taller, also of one that opens later",
+            },
+            .elsewhere = "The first window, what is painted without one and the recorder each said it on their own. Now nobody has to: it is where the glyphs are made",
+            .general = .{ .none = "the simulator of the graphics card has one window, and what a target forgets to say is no longer something to say" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -72,8 +72,7 @@ pub const Window = struct {
         options: Options,
     ) std.mem.Allocator.Error!Window {
         assert(device.windows_count == 0);
-        var glyphs: Glyphs = try .init(allocator, options.glyphs);
-        glyphs.start_small();
+        const glyphs: Glyphs = try .init(allocator, options.glyphs);
         device.windows_count = 1;
         return .{
             .device = device,
@@ -100,7 +99,6 @@ pub const Window = struct {
             .schedule = .init(options.size),
             .glyphs = glyphs,
         };
-        window.glyphs.start_small();
         try window.create_objects();
         device.windows_count += 1;
         return window;

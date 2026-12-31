@@ -93,7 +93,8 @@ const side_rule: stdx.LimitRule = .{
 };
 const entries_rule: stdx.LimitRule = .{ .most = atlas_entries_max };
 
-/// How tall the texture of a target that can make it taller is at first, in texels.
+/// How tall the texture of a target is at first, in texels. Before each frame it looks at
+/// `wanted_height`.
 pub fn first_height(limits: *const Glyphs.Limits, kind: Kind) u32 {
     return @min(limits.side(kind), height_first);
 }
@@ -209,6 +210,9 @@ pub const Glyphs = struct {
             .entries_max = limits.pictures_max,
         });
         errdefer pictures.deinit(allocator);
+        // Here and not in each target: one that forgot it would write below its texture.
+        letters.start_small(first_height(&limits, .letter));
+        pictures.start_small(first_height(&limits, .picture));
         return .{
             .atlases = .init(.{ .letter = letters, .picture = pictures }),
             .upload_list = try stdx.reserve(allocator, Upload, limits.uploads_max),
@@ -216,14 +220,6 @@ pub const Glyphs = struct {
             .staging_wanted = limits.upload_bytes,
             .id = made_count.fetchAdd(1, .monotonic) + 1,
         };
-    }
-
-    /// For a target whose textures have `first_height`, and which looks at `wanted_height` before
-    /// each frame. Those of the others have all their height from the start.
-    pub fn start_small(glyphs: *Glyphs) void {
-        for (std.enums.values(Kind)) |kind| {
-            glyphs.atlas_of(kind).start_small(first_height(&glyphs.limits, kind));
-        }
     }
 
     /// How tall a texture has to be before the next frame. `grown` or `cannot_grow` follows.
@@ -716,6 +712,20 @@ const tiny: Glyphs.Limits = .{
     .upload_bytes = 128,
     .uploads_max = 8,
 };
+
+test "glyphs: nothing gets a place beyond the height that every texture has at first" {
+    const allocator = std.testing.allocator;
+    const limits: Glyphs.Limits = .{ .letters_side = 2_048, .pictures_side = 256 };
+    var glyphs: Glyphs = try .init(allocator, limits);
+    defer glyphs.deinit(allocator);
+    // The second time as for another window, which gets the ones of a window that was closed.
+    for (0..2) |_| {
+        for (std.enums.values(Kind)) |kind| {
+            try std.testing.expectEqual(first_height(&limits, kind), glyphs.height_now(kind));
+        }
+        glyphs.forget_all();
+    }
+}
 
 test "glyphs: the pixels of a frame are exactly full and one too many" {
     const allocator = std.testing.allocator;

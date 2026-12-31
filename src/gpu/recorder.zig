@@ -121,7 +121,6 @@ pub const Recorder = struct {
         assert(primitives_max > 0);
         var glyphs: Glyphs = try .init(allocator, limits);
         errdefer glyphs.deinit(allocator);
-        glyphs.start_small();
         const staging = try stdx.reserve(allocator, u8, limits.upload_bytes * frames_in_flight);
         errdefer stdx.release(allocator, staging);
         return .{
