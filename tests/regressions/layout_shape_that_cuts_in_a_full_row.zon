@@ -1,0 +1,58 @@
+.{
+    .system = "layout",
+    .failure = "error: WrongAspect",
+    .options = .{ .capacity = 15 },
+    .events = .{
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .insert = .{ .parent = 2, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .insert = .{ .parent = 4, .position = 0 } },
+        .{ .insert = .{ .parent = 3, .position = 0 } },
+        .{ .set = .{
+            .node = 2,
+            .field = .margin_auto,
+            .choice = 1,
+        } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .insert = .{ .parent = 6, .position = 0 } },
+        .{ .set = .{
+            .node = 8,
+            .field = .direction,
+            .choice = 13,
+        } },
+        .{ .insert = .{ .parent = 2, .position = 0 } },
+        .{ .set = .{
+            .node = 8,
+            .field = .width,
+            .choice = 24,
+        } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .set = .{
+            .node = 10,
+            .field = .aspect,
+            .choice = 1,
+        } },
+        .{ .set = .{
+            .node = 10,
+            .field = .padding,
+            .choice = 29,
+        } },
+        .{ .set = .{
+            .node = 10,
+            .field = .cuts,
+            .choice = 16,
+        } },
+        .{ .move = .{
+            .node = 10,
+            .parent = 8,
+            .position = 3,
+        } },
+        .{ .set = .{
+            .node = 8,
+            .field = .height,
+            .choice = 10,
+        } },
+        .compute,
+    },
+}

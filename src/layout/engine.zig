@@ -960,11 +960,15 @@ pub const Engine = struct {
         axis: Axis,
         reference: ?f32,
     ) f32 {
-        const side: Side = .of(&tree.style_of(child), axis);
+        const style = &tree.style_of(child);
+        var side: Side = .of(style, axis);
         const max = side.limits(reference).max;
-        if (axis == .horizontal and tree.style[child].may_widen()) {
+        if (axis == .horizontal and style.aspect > 0) {
             const asked = engine.width_asked(tree, tree.parent[child], child);
-            if (asked == .points) return @max(@min(asked.points, max), side.padding);
+            const keeps = asked == .points and tree.style[child].may_widen();
+            if (keeps) return @max(@min(asked.points, max), side.padding);
+            // What cuts may shrink, but what is inside does not make it wider than its shape.
+            side.size = asked;
         }
         const content = engine.content_size(tree, child, axis).min;
         const stated = style_rules.resolve(side.size, reference) orelse content;

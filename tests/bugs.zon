@@ -3000,6 +3000,17 @@
             .elsewhere = "&apos; in an attribute, which was black too, and a selector with &gt;, which spoke of no tag instead of being refused. The names of the properties stay as issue 456 left them",
             .general = .{ .check = "images.drawings" },
         },
+        .{
+            .what = "In a row with no room for all, a box with an aspect that cuts what is inside became as wide as that, and not as its shape says",
+            .class = .logic,
+            .checks = .{
+                "test.layout.layout: what cuts keeps its shape in a row, also when there is no room for all",
+                "simulation.layout.aspect_in_row",
+                "simulation.regressions",
+            },
+            .elsewhere = "The height of what cuts in a column, which follows its shape already, a width that comes from a height in points, and what does not cut, which never shrinks",
+            .general = .{ .check = "simulation.layout.aspect_in_row" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

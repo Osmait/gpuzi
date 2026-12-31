@@ -349,6 +349,24 @@ test "layout: a box with an aspect follows what is inside when it changes, and w
     }
 }
 
+test "layout: what cuts keeps its shape in a row, also when there is no room for all" {
+    // The picture of a person, with a long name inside, beside a text that fills the row.
+    for ([_]f32{ 0, 1 }) |shrink| for ([_]f32{ 10, 52, 60, 300 }) |beside| {
+        var sample: Sample(4) = .{};
+        const root = sample.add(none, .{ .direction = .row, .height = points(48) });
+        const box = sample.add(root, .{ .direction = .row, .aspect = 1, .shrink = shrink });
+        _ = sample.add(box, .{ .content = wide, .shrink = 0 });
+        _ = sample.add(root, .{ .content = .{ .width = beside, .height = 20 }, .shrink = 0 });
+        sample.style[box] = sample.style[box].cutting(true);
+        var engine: Engine = try .init(allocator, 4);
+        defer engine.deinit(allocator);
+        engine.mark(sample.tree(), root);
+        engine.compute(sample.tree(), root, .{ .width = 100, .height = 48 });
+        errdefer std.debug.print("shrink {d}, beside {d}\n", .{ shrink, beside });
+        try expect_equal(size_of(48, 48), engine.rects[box]);
+    };
+}
+
 test "layout: a box with an aspect that says the least width that it had already is as narrow" {
     // `aspect` had written this width from `min_height`, and then what is inside counts. Said by
     // the app, it does not.
