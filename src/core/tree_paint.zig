@@ -739,7 +739,7 @@ pub const Painter = struct {
     ) error{SceneFull}!void {
         const inside = within_border(look, paint, bounds) orelse return;
         try painter.target.add_inner_shadow(.{
-            .bounds = inside.bounds,
+            .bounds = scene.carried(inside.bounds, bounds, look.turn),
             .color = painter.faded(shadow.color),
             .radius = inside.radius,
             .corners = inside.corners,
@@ -785,7 +785,7 @@ pub const Painter = struct {
         if (!look.marks.has_pattern) return;
         const inside = within_border(look, paint, bounds) orelse return;
         try painter.target.add_pattern(.{
-            .bounds = inside.bounds,
+            .bounds = scene.carried(inside.bounds, bounds, look.turn),
             .pattern = paint.pattern.?.faded(painter.opacity),
             .radius = inside.radius,
             .corners = inside.corners,

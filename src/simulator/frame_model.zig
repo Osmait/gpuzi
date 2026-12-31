@@ -530,10 +530,11 @@ fn random_element(prng: *stdx.Prng) core.Element {
         element.paint = &paints_drawn[extra.below(paints_drawn.len)];
         if (!element.paint.?.pose.is_still()) element.image = @fromBackingInt(1);
     }
+    if (extra.chance(8)) element.paint = &paints_with_sides[extra.below(paints_with_sides.len)];
     return element;
 }
 
-/// What the sides look like is in the reference images. Here it is about who has one and when.
+/// What they look like is in the reference images. Here it is about who has one, when and where.
 const paints = [_]core.Paint{
     .{ .gradient = .{ .to = .{ .red = 1, .green = 2, .blue = 3 }, .angle = 1 } },
     .{ .gradient = .{ .to = .transparent } },
@@ -579,6 +580,88 @@ const paints_drawn = [_]core.Paint{
     .{ .pose = .{ .x = 4, .y = 20, .scale = 6, .turn = 0.75 }, .fit = .contain },
     .{ .pose = .{ .scale = 0 } },
 };
+
+const paints_with_sides = [_]core.Paint{
+    .{ .sides = .{ .left = 3, .bottom = 1.5 } },
+    .{
+        .sides = .{ .top = 2, .right = 5 },
+        .gradient = .{ .to = .{ .red = 1, .green = 2, .blue = 3 }, .angle = 1 },
+        .pattern = .{ .squares = .{ .color = .{ .red = 16, .green = 17, .blue = 18 }, .side = 3 } },
+    },
+    .{
+        .sides = .{ .left = 1, .top = 4, .right = 2.5 },
+        .shadows = core.BoxShadow.several(&.{.{
+            .y = 2,
+            .blur = 3,
+            .color = .{ .red = 7, .green = 8, .blue = 9 },
+            .is_inside = true,
+        }}),
+    },
+};
+
+/// Of the left, the top, the right and the bottom.
+fn border_of(element: core.Element) [4]f32 {
+    const sides = if (element.paint) |paint| paint.sides else null;
+    const each = sides orelse return @splat(element.border_width);
+    return .{ each.left, each.top, each.right, each.bottom };
+}
+
+/// Each corner, from the top left one and as a clock goes.
+const Rounded = struct {
+    each: [4]f32,
+
+    /// Within a border the corners are rounder, by the wider of the two sides that meet there.
+    fn within(radius: f32, border: [4]f32) Rounded {
+        const left, const top, const right, const bottom = border;
+        return .{ .each = .{
+            @max(0, radius - @max(left, top)),
+            @max(0, radius - @max(right, top)),
+            @max(0, radius - @max(right, bottom)),
+            @max(0, radius - @max(left, bottom)),
+        } };
+    }
+
+    fn largest(rounded: Rounded, bounds: [4]f32) f32 {
+        var most: f32 = 0;
+        for (rounded.each) |corner| most = @max(most, limited(corner, bounds));
+        return most;
+    }
+
+    /// How much smaller than the largest one each of them is.
+    fn name(rounded: Rounded, bounds: [4]f32) u32 {
+        const most = rounded.largest(bounds);
+        if (most == 0) return 0;
+        var parts: [4]u8 = undefined;
+        for (&parts, rounded.each) |*part, corner| {
+            part.* = 255 - @as(u8, @intFromFloat(@round(255 * limited(corner, bounds) / most)));
+        }
+        return @bitCast(parts);
+    }
+};
+
+/// Of a box that says its corners one by one, a little more than what fits in it.
+fn limited(radius: f32, bounds: [4]f32) f32 {
+    return @min(radius, @min(bounds[2], bounds[3]) + 1);
+}
+
+/// What a border leaves, turned as one with the box: its center goes around the one of the box.
+fn within(bounds: [4]f32, border: [4]f32, turn: f32) [4]f32 {
+    const left, const top, const right, const bottom = border;
+    var inside: [4]f32 = .{
+        bounds[0] + left,
+        bounds[1] + top,
+        @max(0, bounds[2] - left - right),
+        @max(0, bounds[3] - top - bottom),
+    };
+    if (turn == 0) return inside;
+    const away = [2]f32{
+        inside[0] + inside[2] / 2 - bounds[0] - bounds[2] / 2,
+        inside[1] + inside[3] / 2 - bounds[1] - bounds[3] / 2,
+    };
+    inside[0] += @cos(turn) * away[0] - @sin(turn) * away[1] - away[0];
+    inside[1] += @sin(turn) * away[0] + @cos(turn) * away[1] - away[1];
+    return inside;
+}
 
 fn told_text(handler: core.Handler) core.HandlerOf(core.Typed) {
     return .{
@@ -1064,7 +1147,7 @@ pub const Picture = struct {
         });
     }
 
-    /// Within the border. None of the paints that say one also says its corners or its sides.
+    /// Within the border. None of the paints that say one also says its corners.
     fn paint_inner_shadow(
         picture: *Picture,
         clip: [4]f32,
@@ -1073,10 +1156,9 @@ pub const Picture = struct {
         opacity: f32,
         shadow: core.BoxShadow,
     ) void {
-        const border = element.border_width;
-        const width = @max(0, bounds[2] - border - border);
-        const height = @max(0, bounds[3] - border - border);
-        if (width == 0 or height == 0) return;
+        const inside = within(bounds, border_of(element), element.turn);
+        if (inside[2] == 0 or inside[3] == 0) return;
+        const radius, const name = rounded_within(element, bounds, inside);
         const cosine = @cos(element.turn);
         const sine = @sin(element.turn);
         const way: [2]f16 = .{
@@ -1084,15 +1166,26 @@ pub const Picture = struct {
             @floatCast(cosine * shadow.y - sine * shadow.x),
         };
         picture.add(clip, 0, .{
-            .bounds = .{ bounds[0] + border, bounds[1] + border, width, height },
+            .bounds = inside,
             .clip = undefined,
             .parameters = .{
-                @max(0, element.radius - border), shadow.blur, element.turn, shadow.spread,
+                radius, shadow.blur, element.turn, shadow.spread,
             },
             .color = faded(shadow.color, opacity),
             .border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&way)),
             .kind = .inner_shadow,
+            .name = name,
         });
+    }
+
+    /// The corners of what is within the border. They are said one by one when the sides are.
+    fn rounded_within(element: core.Element, bounds: [4]f32, inside: [4]f32) struct { f32, u32 } {
+        const border = border_of(element);
+        const has_sides = if (element.paint) |said| said.sides != null else false;
+        if (!has_sides) return .{ @max(0, element.radius - border[0]), 0 };
+        const most = @min(element.radius, @min(bounds[2], bounds[3]) / 2);
+        const rounded: Rounded = .within(most, border);
+        return .{ rounded.largest(inside), rounded.name(inside) };
     }
 
     /// Where a shadow inside of it would be.
@@ -1104,10 +1197,9 @@ pub const Picture = struct {
         opacity: f32,
         pattern: scene.Pattern,
     ) void {
-        const border = element.border_width;
-        const width = @max(0, bounds[2] - border - border);
-        const height = @max(0, bounds[3] - border - border);
-        if (width == 0 or height == 0) return;
+        const inside = within(bounds, border_of(element), element.turn);
+        if (inside[2] == 0 or inside[3] == 0) return;
+        const radius, const name = rounded_within(element, bounds, inside);
         const lengths: [2]f32, const way: [2]u16 = switch (pattern) {
             // None of them turns all around, nor is moved further than the next one.
             .stripes => |stripes| .{ .{ stripes.width, stripes.width + stripes.gap }, .{
@@ -1117,20 +1209,16 @@ pub const Picture = struct {
             .squares => |squares| .{ .{ squares.side, 0 }, .{ 0, 0 } },
         };
         picture.add(clip, 0, .{
-            .bounds = .{ bounds[0] + border, bounds[1] + border, width, height },
+            .bounds = inside,
             .clip = undefined,
             .parameters = .{
-                @max(0, element.radius - border), lengths[0], element.turn, lengths[1],
+                radius, lengths[0], element.turn, lengths[1],
             },
             .color = faded(pattern.color(), opacity),
             .border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&way)),
             .kind = .pattern,
+            .name = name,
         });
-    }
-
-    /// Of a box that says its corners one by one, a little more than what fits in it.
-    fn limited(radius: f32, bounds: [4]f32) f32 {
-        return @min(radius, @min(bounds[2], bounds[3]) + 1);
     }
 
     /// Returns what its children start from.
@@ -1158,9 +1246,8 @@ pub const Picture = struct {
         for (said.shadows) |shadow| if (!shadow.is_inside) {
             picture.paint_shadow(visit.clip, element, bounds, opacity, shadow);
         };
-        const gradient = said.gradient;
-        if (gradient) |to| {
-            picture.paint_gradient(visit.clip, element, to, bounds, opacity);
+        if (said.gradient != null or said.sides != null) {
+            picture.paint_in_two(visit.clip, element, bounds, opacity);
         } else if (has_box(element)) picture.add(visit.clip, 0, .{
             .bounds = bounds,
             .clip = undefined,
@@ -1206,45 +1293,56 @@ pub const Picture = struct {
     }
 
     /// The inside goes to the middle of a border that hides it, and the border is another shape.
-    fn paint_gradient(
+    fn paint_in_two(
         picture: *Picture,
         clip: [4]f32,
         element: core.Element,
-        gradient: scene.Gradient,
         bounds: [4]f32,
         opacity: f32,
     ) void {
+        const gradient = element.paint.?.gradient;
         const from = faded(element.fill, opacity);
-        const to = faded(gradient.to, opacity);
-        const border = faded(element.border_color, opacity);
-        const width = element.border_width;
-        const has_border = width > 0 and border.alpha > 0;
-        const hidden: f32 = if (has_border and border.alpha == 255) width else 0;
-        const x = @min(hidden, bounds[2]) / 2;
-        const y = @min(hidden, bounds[3]) / 2;
-        const inside = [4]f32{
-            bounds[0] + x, bounds[1] + y, bounds[2] - x - x, bounds[3] - y - y,
+        const to = if (gradient) |its| faded(its.to, opacity) else from;
+        const color = faded(element.border_color, opacity);
+        const border = border_of(element);
+        const widest = @max(border[0], border[1], border[2], border[3]);
+        const has_border = widest > 0 and color.alpha > 0;
+        const hides = has_border and color.alpha == 255;
+        var hidden: [4]f32 = @splat(0);
+        if (hides) for (&hidden, border, 0..) |*half, side, index| {
+            half.* = @min(side, bounds[2 + index % 2]) / 2;
         };
+        const inside = within(bounds, hidden, element.turn);
+        const rounded: Rounded = .within(element.radius, hidden);
         if (from.alpha > 0 or to.alpha > 0) picture.add(clip, 0, .{
             .bounds = inside,
             .clip = undefined,
             .parameters = .{
-                limited(@max(0, element.radius - @max(x, y)), inside),
+                rounded.largest(inside),
                 // Its edge is not seen, so it does not go to a whole pixel.
-                if (hidden > 0) 1 else 0,
+                if (hides) 1 else 0,
                 element.turn,
-                gradient.angle,
+                if (gradient) |its| its.angle else 0,
             },
             .color = from,
             .border_color = to,
             .kind = .gradient,
+            .name = rounded.name(inside),
         });
-        if (has_border) picture.add(clip, 0, .{
+        if (!has_border) return;
+        var parts: [4]u8 = undefined;
+        for (&parts, border) |*part, side| part.* = @intFromFloat(@round(255 * side / widest));
+        picture.add(clip, 0, .{
             .bounds = bounds,
             .clip = undefined,
-            .parameters = .{ element.radius, width, element.turn, 0 },
-            .color = border,
-            .border_color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
+            .parameters = .{ element.radius, widest, element.turn, 0 },
+            .color = color,
+            .border_color = .{
+                .red = parts[0],
+                .green = parts[1],
+                .blue = parts[2],
+                .alpha = parts[3],
+            },
             .kind = .frame,
         });
     }
@@ -1611,7 +1709,9 @@ fn has_pattern(element: core.Element) bool {
 }
 
 fn has_box(element: core.Element) bool {
-    const has_border = element.border_width > 0 and element.border_color.alpha > 0;
+    const border = border_of(element);
+    const widest = @max(border[0], border[1], border[2], border[3]);
+    const has_border = widest > 0 and element.border_color.alpha > 0;
     const paint = element.paint orelse return has_border or element.fill.alpha > 0;
     const fades_in = if (paint.gradient) |gradient| gradient.to.alpha > 0 else false;
     return has_border or fades_in or element.fill.alpha > 0;

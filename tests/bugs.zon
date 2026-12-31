@@ -3012,6 +3012,18 @@
             .elsewhere = "The height of what cuts in a column, which follows its shape already, a width that comes from a height in points, and what does not cut, which never shrinks",
             .general = .{ .check = "simulation.layout.aspect_in_row" },
         },
+        .{
+            .what = "The fill of a turned box was painted beside its border when the sides of the border are not equal, and so were its pattern and a shadow that is inside of it: each one turned around its own center, and not around the one of the box",
+            .class = .logic,
+            .checks = .{
+                "test.scene.scene: what is inside of a border turns with its box, also when its sides are not equal",
+                "simulation.frame.styles",
+                "fault.fill_that_turns_beside_its_border",
+                "fault.pattern_that_turns_beside_its_border",
+            },
+            .elsewhere = "The shadow under a box keeps its place, since the light does not turn, and the image of an element stays upright. A dashed border and one that is seen through have the whole box under them, and one that is the same all around has the same center",
+            .general = .{ .check = "simulation.frame.styles" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

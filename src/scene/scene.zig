@@ -637,7 +637,8 @@ pub const Scene = struct {
             // Under the middle of an opaque border, or the inside would be seen along the edge.
             const is_whole = has_border and !rectangle.is_dashed;
             const hides = is_whole and rectangle.border_color.alpha == 255;
-            const inner = under(rectangle, if (hides) sides else .{});
+            var inner = under(rectangle, if (hides) sides else .{});
+            inner.bounds = carried(inner.bounds, rectangle.bounds, rectangle.turn);
             const rounding: Rounding = .of(inner.radius, inner.corners, inner.bounds);
             const angle = if (rectangle.gradient) |gradient| gradient.angle else 0;
             assert(std.math.isFinite(angle));
@@ -1084,6 +1085,18 @@ const under_border: f32 = 1;
 /// In times the width of the border: three for the dash and two up to the next one.
 const dash_period: f32 = 5;
 
+/// Where a box that is inside of another one goes when both turn as one. Each shape turns around
+/// its own center, and that one goes around the center of the other.
+pub fn carried(inner: Rect, outer: Rect, turn: f32) Rect {
+    if (turn == 0) return inner;
+    const away_x = inner.x + inner.width / 2 - outer.x - outer.width / 2;
+    const away_y = inner.y + inner.height / 2 - outer.y - outer.height / 2;
+    var result = inner;
+    result.x += @cos(turn) * away_x - @sin(turn) * away_y - away_x;
+    result.y += @sin(turn) * away_x + @cos(turn) * away_y - away_y;
+    return result;
+}
+
 /// A corner and a size, with each edge on the closest whole pixel. Two boxes that touch have the
 /// same edge there, so nothing is seen between them. A thin one never disappears (ADR 0092).
 pub fn edges_in_pixels(bounds: [4]f32, scale: f32) [4]f32 {
@@ -1505,5 +1518,27 @@ test "scene: a letter is there while any of its width is inside, however wide it
             const is_far = x + advance + size < 0 or x > 100 + size;
             if (is_far and advance >= size) try std.testing.expectEqual(0, scene.count);
         }
+    }
+}
+
+test "scene: what is inside of a border turns with its box, also when its sides are not equal" {
+    const allocator = std.testing.allocator;
+    var scene: Scene = try .init(allocator, 4);
+    defer scene.deinit(allocator);
+    // Half a turn, so what was on the left is on the right.
+    for ([_]f32{ 0, std.math.pi }) |turn| {
+        scene.clear();
+        try scene.add_rectangle(.{
+            .bounds = .{ .x = 100, .y = 100, .width = 40, .height = 20 },
+            .color = white,
+            .border_color = white,
+            .sides = .{ .left = 8, .bottom = 4 },
+            .turn = turn,
+        });
+        const inside = scene.items()[0].bounds;
+        const center = [2]f32{ inside[0] + inside[2] / 2, inside[1] + inside[3] / 2 };
+        const side: f32 = if (turn == 0) 1 else -1;
+        try std.testing.expectApproxEqAbs(120 + side * 2, center[0], 0.001);
+        try std.testing.expectApproxEqAbs(110 - side * 1, center[1], 0.001);
     }
 }

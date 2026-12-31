@@ -116,6 +116,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A dashed line around a circle, an arc or a very round box has no lump where it starts or where its corners meet.
 - An SVG whose styles were written by a browser, as in `fill: url(&quot;#g&quot;)`, has its gradients and clips.
 - A box with an `aspect` that clips or scrolls keeps its shape in a row that is full, whatever is inside of it.
+- The fill of a turned box stays within its border when the sides of the border are not equal, and so do its pattern
+  and the shadows inside of it.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of
