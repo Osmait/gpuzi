@@ -27,7 +27,10 @@ pub fn gives_way(own: u32, latin: u32, held: stdx.Modifiers) bool {
 
 fn stroke_in(written: Written, held: stdx.Modifiers) struct { stdx.Stroke, u21 } {
     const own = stdx.small_of(written.alone);
-    if (written.shifted == own or stdx.small_of(written.shifted) == own) {
+    // Which small letter these have depends on the language, and here the key says it.
+    const is_turkish = (own == 'i' and written.shifted == 'İ') or
+        (own == 'ı' and written.shifted == 'I');
+    if (is_turkish or written.shifted == own or stdx.small_of(written.shifted) == own) {
         return .{ .{ .symbol = .of(own), .modifiers = held }, own };
     }
     // Shift was needed to write it, so it is not part of the shortcut: "ctrl++".
@@ -58,6 +61,14 @@ test "strokes: a stroke has the letter without its capital, and shift only when 
     const parse = stdx.Stroke.parse;
     const own: Written = .{ .alone = 'ñ', .shifted = 'Ñ' };
     try expect_equal(try parse("ctrl+shift+ñ"), stroke_of(own, null, ctrl_shift));
+    // Both letters of Turkish that look like an i, and one of Romanian.
+    for ([_]Written{
+        .{ .alone = 'i', .shifted = 'İ' },
+        .{ .alone = 'ı', .shifted = 'I' },
+        .{ .alone = 'ș', .shifted = 'Ș' },
+    }, [_][]const u8{ "ctrl+shift+i", "ctrl+shift+ı", "ctrl+shift+ș" }) |written, text| {
+        try expect_equal(try parse(text), stroke_of(written, null, ctrl_shift));
+    }
     const plus: Written = .{ .alone = '=', .shifted = '+' };
     try expect_equal(try parse("ctrl++"), stroke_of(plus, null, ctrl_shift));
     // Without a layout with Latin letters it is what it writes.

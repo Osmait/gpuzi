@@ -119,6 +119,77 @@ const AllLayouts = struct {
     }
 };
 
+/// Whether the second one is the first one with shift, as the system knows it in some language.
+fn is_capital_of(small: []const u8, capital: []const u8) bool {
+    if (small.len == 0 or std.mem.eql(u8, small, capital)) return false;
+    var ended: [20]u8 = @splat(0);
+    @memcpy(ended[0..capital.len], capital);
+    const text = objc.send(objc.Id, objc.class("NSString"), "stringWithUTF8String:", .{
+        @as([*:0]const u8, ended[0..capital.len :0]),
+    });
+    inline for (.{ "en", "tr" }) |language| {
+        const locale = objc.send(objc.Id, objc.class("NSLocale"), "localeWithLocaleIdentifier:", .{
+            objc.string(language),
+        });
+        const lower = objc.send(objc.Id, text, "lowercaseStringWithLocale:", .{locale});
+        if (std.mem.eql(u8, small, objc.bytes_of(lower))) return true;
+    }
+    return false;
+}
+
+test "mac keys: the small letter of each capital one is the one that the system knows" {
+    var known: u32 = 0;
+    for (0..std.math.maxInt(u21)) |number| {
+        const code: u21 = @intCast(number);
+        const small = stdx.small_of(code);
+        if (small == code) continue;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        var rooms: [2][4]u8 = undefined;
+        const capital = rooms[0][0..try std.unicode.utf8Encode(code, &rooms[0])];
+        errdefer std.debug.print("{x} is not {x}\n", .{ code, small });
+        const said = rooms[1][0..try std.unicode.utf8Encode(small, &rooms[1])];
+        try expect(is_capital_of(said, capital));
+        known += 1;
+    }
+    try expect(known > 500);
+}
+
+test "mac keys: in every layout a letter with shift is that letter, and shift counts" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var all: AllLayouts = .{ .list = AllLayouts.TISCreateInputSourceList(null, 1).? };
+    defer cf.CFRelease(all.list);
+    var count: u32 = 0;
+    var wrong: u32 = 0;
+    const held: stdx.Modifiers = .{ .ctrl = true, .shift = true };
+    for (0..@intCast(cf.CFArrayGetCount(all.list))) |index| {
+        if (!all.read(@intCast(index))) continue;
+        for (0..51) |place| {
+            const code: u16 = @intCast(place);
+            if (keys.key_of(code) == null) continue;
+            var rooms: [2][16]u8 = undefined;
+            const own: keys.Given = .{
+                .alone = all.given(code, 0, &rooms[0]),
+                .shifted = all.given(code, AllLayouts.shift, &rooms[1]),
+            };
+            if (!is_capital_of(own.alone, own.shifted)) continue;
+            if (try std.unicode.utf8CountCodepoints(own.alone) != 1) continue;
+            count += 1;
+            const letter = try std.unicode.utf8Decode(own.alone);
+            const wanted: stdx.Stroke = .{ .symbol = .of(letter), .modifiers = held };
+            const heard = keys.stroke_of(code, own, null, held);
+            if (std.meta.eql(@as(?stdx.Stroke, wanted), heard)) continue;
+            wrong += 1;
+            std.debug.print("{s}: {s} and {s}\n", .{
+                std.mem.sliceTo(&all.name, 0), own.alone, own.shifted,
+            });
+        }
+    }
+    try expect_equal(0, wrong);
+    try expect(count > 1_000);
+}
+
 test "mac keys: in every layout a key with command is the one of the system" {
     const pool: objc.Pool = .start();
     defer pool.end();

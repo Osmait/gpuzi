@@ -140,9 +140,9 @@ pub const Stroke = struct {
     }
 };
 
-/// The small letter of a capital one, or the same. Of Latin, Greek, Cyrillic and Armenian, which
-/// are the alphabets with capitals that keyboards have. Not of the I with a dot, whose small one
-/// is another in Turkish.
+/// The small letter of a capital one, or the same. Of Latin, Greek, Cyrillic, Armenian, Adlam and
+/// Osage, which are the alphabets with capitals that keyboards have. Not of the I with a dot,
+/// whose small one is another in Turkish.
 pub fn small_of(code: u21) u21 {
     return switch (code) {
         'A'...'Z', 0xc0...0xd6, 0xd8...0xde => code + 0x20,
@@ -159,6 +159,30 @@ pub fn small_of(code: u21) u21 {
         // And where it is odd.
         0x139...0x148, 0x179...0x17e, 0x4c1...0x4ce => code + code % 2,
         0x178 => 0xff,
+        // Of Vietnamese, Romanian, Sami and languages of Africa.
+        0x1a0...0x1a5, 0x1de...0x1ef, 0x1f8...0x21f, 0x222...0x233, 0x246...0x24f => code | 1,
+        0x1e00...0x1e95, 0x1ea0...0x1eff => code | 1,
+        0x1af...0x1b0, 0x1b3...0x1b6, 0x1cd...0x1dc => code + code % 2,
+        // Whose small one is among the letters of phonetics.
+        0x181 => 0x253,
+        0x186 => 0x254,
+        0x189...0x18a => code + 0xcd,
+        0x18e => 0x1dd,
+        0x18f => 0x259,
+        0x190 => 0x25b,
+        0x193 => 0x260,
+        0x194 => 0x263,
+        0x196 => 0x269,
+        0x197 => 0x268,
+        0x19d => 0x272,
+        0x19f => 0x275,
+        0x1a9 => 0x283,
+        0x1b1...0x1b2 => code + 0xd9,
+        0x1b7 => 0x292,
+        0x244 => 0x289,
+        0x245 => 0x28c,
+        0x1e900...0x1e921 => code + 0x22,
+        0x104b0...0x104d3 => code + 0x28,
         else => code,
     };
 }
