@@ -123,6 +123,10 @@ pub const Popups = struct {
         box: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
         /// Where it was asked for, which also depends on where the window ends.
         place: [2]i32 = .{ 0, 0 },
+        /// The same, of what the compositor was told last.
+        told: [2]i32 = .{ 0, 0 },
+        /// How far from there the compositor put it, so that the screen has all of it.
+        moved: [2]i32 = .{ 0, 0 },
         /// What was said of the surface, which stays from one popup to the next.
         takes_input: bool = true,
         queue: ?*EventQueue = null,
@@ -174,6 +178,8 @@ pub const Popups = struct {
             if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
             slot.box = box;
             slot.place = box.touching(parent.window);
+            slot.told = slot.place;
+            slot.moved = .{ 0, 0 };
             try slot.tell_input(parent, box.takes_input);
             slot.surface.?.commit();
         }
@@ -198,6 +204,7 @@ pub const Popups = struct {
                 defer positioner.destroy();
                 // Nobody asks which one of the answers it is: the last one counts.
                 role.popup.reposition(positioner, 0);
+                slot.told = box.touching(parent.window);
             }
             slot.box = box;
             slot.place = box.touching(parent.window);
@@ -275,11 +282,14 @@ pub const Popups = struct {
             }
         }
 
-        /// Where the compositor put it does not matter: its input is turned back into the
-        /// coordinates of the window from its box, so it is clicked where the frame placed it.
+        /// Where the compositor put it matters only to an input method. What is pressed is turned
+        /// back into the coordinates of the window from its box, so it is where the frame has it.
         fn on_popup(_: *xdg.Popup, event: xdg.Popup.Event, slot: *Slot) void {
             switch (event) {
-                .configure, .repositioned => {},
+                .configure => |given| {
+                    slot.moved = .{ given.x -| slot.told[0], given.y -| slot.told[1] };
+                },
+                .repositioned => {},
                 // Its float is drawn in the window again, until it is asked for somewhere else.
                 .popup_done => {
                     const role = &(slot.role orelse return);
@@ -325,6 +335,24 @@ pub const Popups = struct {
             index -= 1;
             popups.slots[index].close();
         }
+    }
+
+    /// How far from where the window has it something is seen, because it is in a popup that the
+    /// compositor moved. A tooltip over a field does not have what is written in it.
+    pub fn moved(popups: *const Popups, at: [2]i32) [2]i32 {
+        const point: Point = .{ .x = @floatFromInt(at[0]), .y = @floatFromInt(at[1]) };
+        var index = popups.slots.len;
+        while (index > 0) {
+            index -= 1;
+            const slot = &popups.slots[index];
+            const role = slot.role orelse continue;
+            if (role.step == .dismissed or !slot.box.takes_input) continue;
+            const box = slot.box;
+            const is_beside = point.x < box.x or point.x >= box.x + box.width;
+            const is_over = point.y < box.y or point.y >= box.y + box.height;
+            if (!is_beside and !is_over) return slot.moved;
+        }
+        return .{ 0, 0 };
     }
 
     /// What may be done with a popup now.

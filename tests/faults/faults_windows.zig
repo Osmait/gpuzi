@@ -1849,3 +1849,60 @@ test "faults: a window is blurred while it is open, and takes the screen that it
     }
     try expect_clean();
 }
+
+/// Where the input method was told that the caret is, from the corner of the window.
+fn told_caret(window: *platform.Window, x: i32, y: i32) ![4]i32 {
+    window.tell_writing(.{
+        .session = 1,
+        .place = .{ .x = x, .y = y, .width = 2, .height = 10 },
+    });
+    try window.wait(.{});
+    return fake_typist.typist.method.place;
+}
+
+test "faults: the words to choose from go to the caret of a field in a popup that was moved" {
+    start_again();
+    const desk = &fake_popups.desk;
+    desk.pointer = .{ 80, 5 };
+    // The menu would end at 60.
+    desk.bottom = 40;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "menus",
+        .app_id = "dev.gpuzi.menus",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        try std.testing.expect(try is_told_size(&window));
+        const input = fake_wayland.find("zwp_text_input_v3").?;
+        const surface = fake_wayland.find("wl_surface").?;
+        fake_wayland.send(input, 0, &.{.{ .pointer = surface }});
+        fake_typist.typist.method.has_focus = true;
+        const menu: platform.PopupBox = .{ .x = 5, .y = 30, .width = 30, .height = 30 };
+        for (0..2) |_| try show_in_popups(&window, .main, &.{menu});
+        try std.testing.expectEqual([2]i32{ 5, 10 }, desk.open_one(0).?.place);
+        try std.testing.expectEqual([4]i32{ 12, 25, 2, 10 }, try told_caret(&window, 12, 45));
+        // In a field of the window, next to the menu.
+        try std.testing.expectEqual([4]i32{ 60, 45, 2, 10 }, try told_caret(&window, 60, 45));
+        // The screen ends lower now, and nothing else changed.
+        desk.bottom = 50;
+        for (0..3) |_| try show_in_popups(&window, .main, &.{menu});
+        try std.testing.expectEqual([2]i32{ 5, 20 }, desk.open_one(0).?.place);
+        try std.testing.expectEqual([4]i32{ 12, 35, 2, 10 }, try told_caret(&window, 12, 45));
+        // The app asks for it where there is room.
+        var higher = menu;
+        higher.y = 15;
+        for (0..3) |_| try show_in_popups(&window, .main, &.{higher});
+        try std.testing.expectEqual([4]i32{ 12, 30, 2, 10 }, try told_caret(&window, 12, 30));
+        // And once it is closed, the same place is one of the window.
+        for (0..3) |_| try show_in_popups(&window, .main, &.{menu});
+        try window.show_popups(.main, &.{});
+        try std.testing.expectEqual([4]i32{ 12, 45, 2, 10 }, try told_caret(&window, 12, 45));
+        try std.testing.expect(!fake_typist.typist.method.spoke_to_nobody);
+    }
+    try std.testing.expectEqual(null, calls.misuse);
+}

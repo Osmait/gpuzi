@@ -416,7 +416,15 @@ pub const WaylandWindow = struct {
 
     /// Where somebody writes, for the input method. Null when nobody does.
     pub fn tell_writing(window: *WaylandWindow, writing: ?Writing) void {
-        if (window.method) |*method| method.tell(writing);
+        const method = if (window.method) |*some| some else return;
+        var seen = writing orelse return method.tell(null);
+        const focused = window.queue.state.focus_window;
+        if (window.surfaces[focused.index()]) |*surface| {
+            const moved = surface.popups.moved(.{ seen.place.x, seen.place.y });
+            seen.place.x +|= moved[0];
+            seen.place.y +|= moved[1];
+        }
+        method.tell(seen);
     }
 
     /// To the front and with the focus. Compositors believe it only with a word that they gave to
