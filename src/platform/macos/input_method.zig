@@ -162,8 +162,8 @@ pub const InputMethod = struct {
 
     fn compose(method: *InputMethod, text: []const u8, selected: Range) void {
         if (method.told == null) return;
+        if (method.says_nothing(text)) return;
         method.note(.other);
-        if (text.len == 0 and !method.is_composing()) return;
         const start = byte_at(text, selected.location);
         const finish = byte_at(text, selected.location +| selected.length);
         const composed: Composed = .of(text, start, finish);
@@ -183,6 +183,7 @@ pub const InputMethod = struct {
                 return;
             }
         }
+        if (method.says_nothing(text)) return;
         method.note(.other);
         const is_too_long = text.len > written_max;
         // Half of a text looks right and is not. It may be a secret, so the message says nothing
@@ -190,8 +191,7 @@ pub const InputMethod = struct {
         if (is_too_long) {
             stdx.log.warn("an input method wrote too much, and it is left out", .{});
         }
-        var pieces: KeyText.Pieces = .{ .rest = if (is_too_long) "" else text };
-        while (pieces.next()) |piece| method.push(.{ .input = .{ .text_written = piece } });
+        if (!is_too_long) method.push_written(text);
         if (!method.is_composing()) return;
         method.marked = .{};
         method.push_composed();
@@ -206,8 +206,22 @@ pub const InputMethod = struct {
         method.write(bytes[0..size]);
     }
 
+    /// It leaves all clean where nothing was, and the key is still like any other.
+    fn says_nothing(method: *const InputMethod, text: []const u8) bool {
+        return text.len == 0 and !method.is_composing();
+    }
+
     fn note(method: *InputMethod, meaning: Meaning) void {
-        if (method.key) |*key| key.meaning = meaning;
+        const key = if (method.key) |*key| key else return;
+        const was_left_for_key = key.meaning == .same and meaning == .other;
+        key.meaning = meaning;
+        // The key says more than its own text, which does not arrive with it any more.
+        if (was_left_for_key) method.push_written(key.text);
+    }
+
+    fn push_written(method: *InputMethod, text: []const u8) void {
+        var pieces: KeyText.Pieces = .{ .rest = text };
+        while (pieces.next()) |piece| method.push(.{ .input = .{ .text_written = piece } });
     }
 
     fn push_composed(method: *InputMethod) void {

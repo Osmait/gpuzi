@@ -2953,6 +2953,16 @@
             .elsewhere = "Linux asks xkbcommon for the small letter, and what that says of the I with a dot was not looked at. Greek, Cyrillic and Armenian were whole, as the system says now for each letter",
             .general = .{ .none = "the simulations send strokes that are made already; the test goes through every layout that the system has" },
         },
+        .{
+            .what = "On a Mac, a key whose letter was already said lost it when the system said something more before the key ended: another text, something to compose, or that nothing is composed",
+            .class = .logic,
+            .checks = .{
+                "mac_test.input method: a letter is not lost when more is said during the same key",
+                "mac_test.input method: whatever the system says during a key, each text arrives once",
+            },
+            .elsewhere = "Wayland gives the texts of an input method apart from the keys, and Windows writes all that comes behind a key, so neither keeps a letter for later",
+            .general = .{ .check = "mac_test.input method: whatever the system says during a key, each text arrives once" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

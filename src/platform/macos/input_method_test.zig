@@ -388,3 +388,124 @@ test "input method: what is written without a key ends the wait" {
     case.insert(objc.string("b"));
     try expect(!case.window.is_woken);
 }
+
+test "input method: a letter is not lost when more is said during the same key" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var case: Case = undefined;
+    try case.init(usual);
+    defer case.deinit();
+    const method = case.method();
+    // Nothing was being composed, and to say so again changes nothing.
+    method.start_key("a");
+    case.insert(objc.string("a"));
+    case.compose("", 0, 0);
+    try expect_equal(.whole, method.end_key(true));
+    method.start_key("a");
+    case.compose("", 0, 0);
+    try expect_equal(.whole, method.end_key(false));
+    method.start_key("a");
+    case.insert(objc.string(""));
+    try expect_equal(.whole, method.end_key(false));
+    try case.expect_nothing();
+    // Two texts with one key, and one that is followed by what is composed.
+    method.start_key("(");
+    case.insert(objc.string("("));
+    case.insert(objc.string(")"));
+    try expect_equal(.none, method.end_key(true));
+    try case.expect_written("(");
+    try case.expect_written(")");
+    method.start_key(".");
+    case.insert(objc.string("."));
+    case.compose("か", 1, 0);
+    try expect_equal(.none, method.end_key(true));
+    try case.expect_written(".");
+    try case.expect_composed("か", 3, 3);
+    try case.expect_nothing();
+}
+
+/// What whoever writes sees after each key, worked out from what the system said and nothing else.
+const Model = struct {
+    written: [64]u8 = undefined,
+    size: u32 = 0,
+    marked: []const u8 = "",
+    is_command: bool = false,
+    /// It wrote or composed something, so the key is not for the app any more.
+    is_said: bool = false,
+
+    fn add(model: *Model, text: []const u8) void {
+        @memcpy(model.written[model.size..][0..text.len], text);
+        model.size += @intCast(text.len);
+    }
+
+    fn write(model: *Model, text: []const u8) void {
+        if (text.len == 0 and model.marked.len == 0) return;
+        model.add(text);
+        model.marked = "";
+        model.is_said = true;
+    }
+
+    fn compose(model: *Model, text: []const u8) void {
+        if (text.len == 0 and model.marked.len == 0) return;
+        model.marked = text;
+        model.is_said = true;
+    }
+
+    fn say(model: *Model, case: *Case, random: std.Random) void {
+        const texts = [_][]const u8{ "", "a", "b", "か" };
+        const text = texts[random.uintLessThan(usize, texts.len)];
+        switch (random.uintLessThan(u8, 4)) {
+            0 => {
+                case.insert(objc.text_of(text));
+                model.write(text);
+            },
+            1 => {
+                case.compose(text, 0, 0);
+                model.compose(text);
+            },
+            2 => {
+                send(void, case.view(), "unmarkText", .{});
+                if (model.marked.len > 0) model.write(model.marked);
+            },
+            else => {
+                case.command("moveLeft:");
+                model.is_command = true;
+            },
+        }
+    }
+};
+
+test "input method: whatever the system says during a key, each text arrives once" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var case: Case = undefined;
+    try case.init(usual);
+    defer case.deinit();
+    var prng: std.Random.DefaultPrng = .init(1);
+    const random = prng.random();
+    var model: Model = .{};
+    for (0..5_000) |_| {
+        model = .{ .marked = model.marked };
+        const key = if (random.boolean()) "a" else "";
+        case.method().start_key(key);
+        for (0..random.uintLessThan(usize, 5)) |_| model.say(&case, random);
+        const is_taken = random.boolean();
+        const rest = case.method().end_key(is_taken);
+        // Nobody wanted it, or it is a command: then it does what it always does.
+        if (!model.is_said and (!is_taken or model.is_command)) model.add(key);
+        var seen: [64]u8 = undefined;
+        var size: usize = 0;
+        while (case.queue.pop()) |queued| {
+            if (queued.event != .input) continue;
+            const piece = queued.event.input.text_written.slice();
+            @memcpy(seen[size..][0..piece.len], piece);
+            size += piece.len;
+        }
+        if (rest == .whole) {
+            @memcpy(seen[size..][0..key.len], key);
+            size += key.len;
+        }
+        try expect_text(model.written[0..model.size], seen[0..size]);
+        try expect_text(model.marked, case.method().marked.text);
+    }
+}
