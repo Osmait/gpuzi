@@ -105,6 +105,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A dashed line with points that are far too large to be placed is not drawn, instead of stopping the app.
 - Asking to see a row of a list whose rows are numbered near the last number that there is does not stop the app.
 - On a Mac, command goes by the letters that the layout has with it, as in Dvorak - QWERTY ⌘ or in Devanagari.
+- On a Mac, a rare Chinese letter that no font can draw no longer stops the app for some ms each time.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of

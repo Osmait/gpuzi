@@ -2910,6 +2910,13 @@
             .elsewhere = "On Windows a key that writes two letters or none, as the B of Arabic, had no shortcut in a layout without Latin letters, and it is repaired too. In xkbcommon a dead key of such a layout has none either, by reading, and that is left",
             .general = .{ .none = "the simulations send strokes that are made already; the test goes through every layout that the system has" },
         },
+        .{
+            .what = "On a Mac a letter that only PingFang has, which FreeType cannot read, took 6 ms and more to be given up, and again each time that its answer was forgotten; and the font of a rare letter depended on what was written before",
+            .class = .speed,
+            .checks = .{"mac_test.font finder: on a Mac whatever the system can write has a font that can be opened"},
+            .elsewhere = "Linux and Windows ask the system for nothing after the start, so there a letter that nobody has costs a walk over a list",
+            .general = .{ .none = "only CoreText is asked for one letter at a time, and no simulation has it; the test counts how often all the fonts are looked through" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

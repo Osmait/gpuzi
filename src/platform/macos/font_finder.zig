@@ -38,6 +38,7 @@ extern fn CTFontDescriptorCreateWithNameAndSize(cf.Ref, f64) callconv(.c) ?cf.Re
 extern fn CTFontCreateForString(cf.Ref, cf.Ref, cf.Range) callconv(.c) ?cf.Ref;
 extern fn CTFontDescriptorCreateMatchingFontDescriptors(cf.Ref, ?cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CFCharacterSetCreateWithCharactersInString(?cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CFEqual(cf.Ref, cf.Ref) callconv(.c) u8;
 extern fn CFStringGetLength(cf.Ref) callconv(.c) cf.Index;
 extern fn CFDictionaryGetValue(cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CFNumberGetValue(cf.Ref, isize, *f64) callconv(.c) u8;
@@ -70,6 +71,19 @@ const Font = struct {
     descriptor: cf.Ref,
     /// Asked for when a character is looked for, because it reads the file.
     characters: union(enum) { unknown, none, known: cf.Ref } = .unknown,
+    /// The name that no other font has. Asked for when somebody looks for it.
+    name: ?cf.Ref = null,
+    use: Use = .listed,
+
+    const Use = enum {
+        /// For every letter that it has.
+        listed,
+        /// For the letters that the system says, one by one. If it took the others that it has, the
+        /// font of a letter would depend on what was written before.
+        asked,
+        /// And for those that the system has in a font that nobody else can draw.
+        spare,
+    };
 };
 
 const Lists = FontLists(Font, let_go);
@@ -77,6 +91,7 @@ const List = Lists.List;
 
 fn let_go(font: *Font) void {
     cf.CFRelease(font.descriptor);
+    if (font.name) |name| cf.CFRelease(name);
     if (font.characters == .known) cf.CFRelease(font.characters.known);
 }
 
@@ -111,13 +126,14 @@ pub const FontFinder = struct {
         previous: ?Candidate,
     ) ?Candidate {
         const rest = finder.inner.after(family, previous);
-        for (rest.fonts, rest.first..) |*font, position| {
-            const characters = characters_of(font) orelse continue;
-            if (cf.CFCharacterSetIsLongCharacterMember(characters, code) == 0) continue;
-            return .{ .family = family, .position = @intCast(position) };
-        }
-        const position = add_for(&finder.inner.lists[family], code) orelse return null;
-        return .{ .family = family, .position = position };
+        const list = &finder.inner.lists[family];
+        const last: Font.Use = if (previous) |found| finder.inner.font_of(found).use else .listed;
+        const position = switch (last) {
+            .listed => find_in(list, code, rest.first, .listed) orelse find_asked(list, code),
+            .asked => find_in(list, code, 0, .spare),
+            .spare => find_in(list, code, rest.first, .spare),
+        };
+        return .{ .family = family, .position = position orelse return null };
     }
 
     /// Null when the file is gone or cannot be read. Then the next candidate may do. Asking twice
@@ -148,17 +164,38 @@ fn map_font(descriptor: cf.Ref) ?struct { files.Map, u32 } {
     return null;
 }
 
+fn find_in(list: *List, code: u21, first: u32, use: Font.Use) ?u32 {
+    for (list.fonts[first..list.count], first..) |*font, position| {
+        if (font.use == use and has_character(font, code)) return @intCast(position);
+    }
+    return null;
+}
+
 /// The list of the system leaves out the scripts that few people write, and some letters that it
 /// only has in fonts that nobody else can draw. So once the list is over the system is asked for
 /// the letter, and what it says stays at the end. Asking for all of its fonts takes too long.
-fn add_for(list: *List, code: u21) ?u32 {
-    if (list.is_full()) return null;
+fn find_asked(list: *List, code: u21) ?u32 {
     const chosen = chosen_for(list.fonts[0].descriptor, code) orelse return null;
     defer cf.CFRelease(chosen);
     // Nobody has it.
     if (is_last_resort(chosen)) return null;
-    if (add_new(list, chosen, code)) |position| return position;
-    const others = all_with(code) orelse return null;
+    const known = place_of(list, chosen);
+    if (known orelse add_new(list, chosen, code, .asked)) |position| {
+        const font = &list.fonts[position];
+        // One of the list had its turn already.
+        if (font.use != .listed and has_character(font, code)) return position;
+    }
+    // It is one that nobody else can draw. The fonts of Chinese are such ones, and to look through
+    // all of the others for each letter takes some ms, so it is done once for all the letters.
+    if (list.searches == 0) add_spares(list);
+    return find_in(list, code, 0, .spare);
+}
+
+fn add_spares(list: *List) void {
+    list.searches += 1;
+    // The number one, which every font of Chinese has.
+    const code = 0x4e00;
+    const others = all_with(code) orelse return;
     defer cf.CFRelease(others);
     for (0..@intCast(cf.CFArrayGetCount(others))) |index| {
         const found = cf.CFArrayGetValueAtIndex(others, @intCast(index));
@@ -167,25 +204,33 @@ fn add_for(list: *List, code: u21) ?u32 {
         defer cf.CFRelease(name);
         const other = CTFontDescriptorCreateWithNameAndSize(name, 0) orelse continue;
         defer cf.CFRelease(other);
-        if (add_new(list, other, code)) |position| return position;
+        if (place_of(list, other)) |position| {
+            const font = &list.fonts[position];
+            if (font.use == .asked) font.use = .spare;
+        } else _ = add_new(list, other, code, .spare);
+    }
+}
+
+fn place_of(list: *List, descriptor: cf.Ref) ?u32 {
+    const name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) orelse
+        return null;
+    defer cf.CFRelease(name);
+    for (list.fonts[0..list.count], 0..) |*font, position| {
+        if (font.name == null) {
+            font.name = CTFontDescriptorCopyAttribute(font.descriptor, kCTFontNameAttribute);
+        }
+        if (CFEqual(font.name orelse continue, name) != 0) return @intCast(position);
     }
     return null;
 }
 
-/// Null for one that is there already, and for one that would not do.
-fn add_new(list: *List, descriptor: cf.Ref, code: u21) ?u32 {
-    var room: [name_size_max]u8 = undefined;
-    const name = name_of(descriptor, &room) orelse return null;
-    for (list.fonts[0..list.count]) |font| {
-        var other: [name_size_max]u8 = undefined;
-        if (std.mem.eql(u8, name, name_of(font.descriptor, &other) orelse continue)) return null;
-    }
+/// Null for one that would not do.
+fn add_new(list: *List, descriptor: cf.Ref, code: u21, use: Font.Use) ?u32 {
+    if (list.is_full()) return null;
     const map, _ = map_font(descriptor) orelse return null;
     files.unmap_file(map);
-    var font: Font = .{ .descriptor = cf.CFRetain(descriptor) };
-    const characters = characters_of(&font);
-    // Then who asks for the same letter again hears the same.
-    if (characters == null or cf.CFCharacterSetIsLongCharacterMember(characters.?, code) == 0) {
+    var font: Font = .{ .descriptor = cf.CFRetain(descriptor), .use = use };
+    if (!has_character(&font, code)) {
         let_go(&font);
         return null;
     }
@@ -229,6 +274,11 @@ fn weight_in_file(descriptor: cf.Ref) ?i64 {
     if (CFNumberGetValue(value, cf.number_f64, &weight) == 0) return null;
     const largest = std.math.maxInt(i16);
     return @intFromFloat(@round(std.math.clamp(weight, -largest, largest) * (1 << 16)));
+}
+
+fn has_character(font: *Font, code: u21) bool {
+    const characters = characters_of(font) orelse return false;
+    return cf.CFCharacterSetIsLongCharacterMember(characters, code) != 0;
 }
 
 fn characters_of(font: *Font) ?cf.Ref {
@@ -536,6 +586,12 @@ test "font finder: on a Mac whatever the system can write has a font that can be
     // One font has both of the last ones, so the second one asked for no other.
     const last = opened_for(&finder, 0x210c1) orelse return error.LetterMissing;
     try std.testing.expectEqual(last, opened_for(&finder, 0x282e2));
+    // Of what nobody else can draw, all the fonts are looked through once, whoever asks.
+    for ([_]u21{ 0x1f210, 0x31e1, 0x1f211, 0x1f210 }) |code| _ = opened_for(&finder, code);
+    try std.testing.expectEqual(1, finder.inner.lists[0].searches);
+    // What was found for a letter takes no other that the system has somewhere else, as these of
+    // Mongolian and of Lisu, which are in fonts that are in the list by now.
+    for ([_]u21{ 0x1d2b, 0x2c7c, 0x1820, 0xa4d0 }) |code| try expect_same_font(&finder, code);
     // And some of everything else.
     var code: u21 = 0x61;
     while (code < 0x32000) : (code += 0x80) {
@@ -555,6 +611,18 @@ fn expect_written(finder: *FontFinder, code: u21) !void {
     var room: [name_size_max]u8 = undefined;
     std.debug.print("{x} is only in {s}\n", .{ code, name_of(theirs, &room) orelse "" });
     return error.LetterMissing;
+}
+
+fn expect_same_font(finder: *FontFinder, code: u21) !void {
+    const list = &finder.inner.lists[0];
+    const theirs = chosen_for(list.fonts[0].descriptor, code) orelse return error.LetterMissing;
+    defer cf.CFRelease(theirs);
+    const ours = opened_for(finder, code) orelse return error.LetterMissing;
+    var rooms: [2][name_size_max]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        name_of(theirs, &rooms[0]).?,
+        name_of(finder.inner.font_of(ours).descriptor, &rooms[1]).?,
+    );
 }
 
 fn opened_for(finder: *FontFinder, code: u21) ?Candidate {

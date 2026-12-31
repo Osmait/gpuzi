@@ -43,6 +43,8 @@ pub fn FontLists(comptime Font: type, comptime let_go: fn (*Font) void) type {
         pub const List = struct {
             fonts: []Font,
             count: u32 = 0,
+            /// How often all the fonts of the system were looked through for it, which takes long.
+            searches: u32 = 0,
 
             pub fn is_full(list: *const List) bool {
                 return list.count == list.fonts.len;
