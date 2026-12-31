@@ -193,6 +193,9 @@ const Painter = struct {
         const uploads_before = painter.glyphs.uploads().len;
         const first = target.count;
         painter.waits = false;
+        const holds = frames[0] != frames[1] and painter.keep_frame(&placed, frames[1]);
+        painter.glyphs.spare_shown(holds);
+        defer painter.glyphs.spare_shown(false);
         // One that moves stays in this frame until all that is seen of it has arrived. Otherwise
         // the next one would come before, and its last pieces would never be seen.
         defer if (painter.waits) images.wait(id);
@@ -211,25 +214,25 @@ const Painter = struct {
                 key.frame = frames[1];
                 break :late painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
             };
-            try target.add_glyph_in(.{
-                .bounds = box,
-                .source = entry.source(),
-                // Of an image, the color is its tint, and how clear it is.
-                .color = untinted(primitive.color),
-                .is_picture = true,
-                .posed = placed.posed(part),
-                .tint = primitive.color,
-            }, placed.clip);
+            try placed.add_piece(part, box, entry, primitive.color, target);
         }
         const frame = painter.glyphs.frame;
         if (seen_count == 0) return;
         if (late_count == 0) return painter.whole_images.remember(&placed.shown, frame);
-        const old = painter.whole_images.find(primitive.name, frame) orelse return;
-        if (placed.turned == null) {
-            painter.stand_in(&old.shown, &placed, frames[1], primitive.color, target);
-        } else painter.stand_in_turned(&old.shown, &placed, primitive.color, first, target);
         const has_progress = painter.glyphs.uploads().len > uploads_before or
             painter.glyphs.lacks_staging;
+        const old = painter.whole_images.find(primitive.name, frame) orelse {
+            // Otherwise one that moves would go on before its frame was seen.
+            if (painter.whole_images.is_freeing(primitive.name)) painter.waits = true;
+            return painter.whole_images.note_freed(primitive.name, has_progress);
+        };
+        if (placed.turned == null) {
+            if (holds) {
+                target.count = first;
+                try painter.hold_frame(&placed, frames[1], primitive.color, target);
+            }
+            painter.stand_in(&old.shown, &placed, frames[1], primitive.color, target);
+        } else painter.stand_in_turned(&old.shown, &placed, primitive.color, first, target);
         old.note_progress(has_progress);
     }
 
@@ -293,6 +296,64 @@ const Painter = struct {
         }, scene.clip_in_pixels(primitive.clip, scale));
     }
 
+    /// Of one that moves: while its new frame is on its way, the pieces of the one before it are
+    /// used before any new piece looks for room, so that they do not leave for it. False when it is
+    /// all there, and when there is no room for both: then the old pieces leave one after another.
+    fn keep_frame(painter: *Painter, placed: *const Placed, number: u16) bool {
+        var is_whole = true;
+        var seen_count: u32 = 0;
+        for (0..placed.pieces.count()) |index| {
+            const part = placed.pieces.at(@intCast(index));
+            if (placed.box_of(part) == null) continue;
+            const key = placed.key_of(@intCast(index), part);
+            is_whole = is_whole and painter.glyphs.has(.picture, @bitCast(key));
+            seen_count += 1;
+        }
+        if (is_whole) return false;
+        const side = placed.shown.piece_side;
+        if (!painter.glyphs.may_hold_pieces(2 * seen_count, side)) return false;
+        // What others show takes room too. That is known when nothing more arrives, and then only
+        // the pieces whose new one is there may leave, while that helps.
+        const name = placed.shown.name;
+        const holds = painter.whole_images.find(name, painter.glyphs.frame) != null;
+        if (!holds and !painter.whole_images.is_freeing(name)) return false;
+        for (0..placed.pieces.count()) |index| {
+            const part = placed.pieces.at(@intCast(index));
+            if (placed.box_of(part) == null) continue;
+            var key = placed.key_of(@intCast(index), part);
+            if (!holds and painter.glyphs.has(.picture, @bitCast(key))) continue;
+            key.frame = number;
+            _ = painter.glyphs.find(.picture, @bitCast(key));
+        }
+        return holds;
+    }
+
+    /// Of one that moves, each frame is seen when all of it is there, and until then the one before
+    /// it. Otherwise a person would see parts of two frames at once. A piece that was not seen in
+    /// the frame before, as when a list goes down, is the one of the new frame.
+    fn hold_frame(
+        painter: *Painter,
+        placed: *const Placed,
+        number: u16,
+        tint: scene.Color,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        for (0..placed.pieces.count()) |index| {
+            const part = placed.pieces.at(@intCast(index));
+            const box = placed.box_of(part) orelse continue;
+            const key = placed.key_of(@intCast(index), part);
+            var key_before = key;
+            key_before.frame = number;
+            const entry = painter.glyphs.find(.picture, @bitCast(key_before)) orelse
+                painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
+            try placed.add_piece(part, box, entry, tint, target);
+        }
+        // It takes the room that the new one may need, so somebody has to look again, and the frame
+        // after the new one has to wait too.
+        painter.glyphs.has_stand_in = true;
+        painter.waits = true;
+    }
+
     /// Where a piece is missing, what the image was the last time that it was whole. Only there, so
     /// that a clear one is not painted twice.
     fn stand_in(
@@ -350,14 +411,8 @@ const Painter = struct {
             const part = before.pieces.at(@intCast(index));
             const box = before.box_of(part) orelse continue;
             const key = before.key_of(@intCast(index), part);
-            target.add_glyph_in(.{
-                .bounds = box,
-                .source = painter.glyphs.find(.picture, @bitCast(key)).?.source(),
-                .color = untinted(tint),
-                .is_picture = true,
-                .posed = before.posed(part),
-                .tint = tint,
-            }, before.clip) catch unreachable;
+            const entry = painter.glyphs.find(.picture, @bitCast(key)).?;
+            before.add_piece(part, box, entry, tint, target) catch unreachable;
         }
         painter.glyphs.has_stand_in = true;
     }
@@ -902,6 +957,25 @@ const Placed = struct {
             .height = @floatFromInt(part.height),
         };
         return if (scene.Clip.from(box).intersect(placed.clip).is_empty()) null else box;
+    }
+
+    fn add_piece(
+        placed: *const Placed,
+        part: Part,
+        box: scene.Rect,
+        entry: gpu.Glyph,
+        tint: scene.Color,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        try target.add_glyph_in(.{
+            .bounds = box,
+            .source = entry.source(),
+            // Of an image, the color is its tint, and how clear it is.
+            .color = untinted(tint),
+            .is_picture = true,
+            .posed = placed.posed(part),
+            .tint = tint,
+        }, placed.clip);
     }
 
     fn key_of(placed: *const Placed, index: u32, part: Part) Key {

@@ -3047,6 +3047,17 @@
             .general = .{ .none = "what each question means is in the documents of each system; a text view of AppKit was asked the same about eight texts" },
         },
         .{
+            .what = "An image that moves was seen in parts of two frames at once when its pieces did not all arrive in one frame of the screen, as on a busy computer: the new ones took their place as they came, and the others were still of the frame before. In 8 of 42 captures of a chat with a GIF",
+            .class = .logic,
+            .checks = .{
+                "test.runtime.images: the pieces of one that moves change all at once",
+                "test.runtime.images: one that moves goes on when others take the room of its next frame",
+                "test.gpu.atlas: what the last frame used stays when it is asked for",
+            },
+            .elsewhere = "One that is turned was already the frame before until all of the new one was there. One so large that the pictures have no room for two of its frames still changes piece by piece: `pictures_side` gives more. A video goes to its texture whole. An image that does not move and arrives in pieces shows no two moments, and a piece that comes in sight while a frame arrives may be the new one, since nobody has the old one",
+            .general = .{ .none = "the simulation of what is painted invents its images; the test looks at 200 frames of one in 20 pieces, and all of them have to change together" },
+        },
+        .{
             .what = "On a computer that cannot count the instructions of the processor, as those of GitHub, `zig build ci` failed at its end: the limits compared only the memory and did not say that the instructions were left to another computer, so the verifier took them for a check that nobody ran",
             .class = .missing,
             .checks = .{

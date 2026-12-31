@@ -124,6 +124,9 @@ app of photos asks for more in `App.Options.limits.glyphs`:
 
 It ends there: `pictures_side` is a multiple of 8, up to 4,096.
 
+A GIF needs room for two of its frames: the one that is seen, and the next one while it arrives. Without it, parts of
+both are seen for a moment. In the usual atlas a GIF may have some 1,024 by 512 pixels of the screen.
+
 These are pixels of the screen: a photo of 640 by 480 units is 1,280 by 960 pixels on a screen with a scale of
 two. The other windows have an atlas of their own, of 512 by 512 pixels, which `App.Options.other_glyphs`
 changes.

@@ -455,6 +455,20 @@ pub const Glyphs = struct {
         return width * kind.bytes_per_texel() * height <= glyphs.limits.upload_bytes;
     }
 
+    /// Whether the pictures that come now may only take room that the frame before did not use.
+    /// What it showed and this one has not asked for yet would leave otherwise.
+    pub fn spare_shown(glyphs: *Glyphs, is_spared: bool) void {
+        assert(glyphs.is_building);
+        const all = std.math.maxInt(u64);
+        glyphs.atlas_of(.picture).spared_from = if (is_spared) glyphs.frame - 1 else all;
+    }
+
+    /// Whether so many pieces of an image have room when nothing else is there.
+    pub fn may_hold_pieces(glyphs: *const Glyphs, count: u32, side: u32) bool {
+        const atlas = glyphs.atlases.getPtrConst(.picture);
+        return (atlas.side / side) * (atlas.height_most() / side) >= count;
+    }
+
     fn upload(glyphs: *Glyphs, kind: Kind, key: u128, entry: Entry, bitmap: Bitmap) void {
         const row_bytes = bitmap.width * kind.bytes_per_texel();
         const start = glyphs.staging_used;

@@ -81,6 +81,8 @@ pub const WholeImages = struct {
         late_frame: u64 = 0,
         /// In how many frames in a row no piece of the new size found room.
         stuck_count: u32 = 0,
+        /// Since the old pieces had to go for that, in how many frames nothing arrived either.
+        freed_count: u32 = 0,
 
         /// The old pieces may take all the room that the new ones need. Then they have to go, and
         /// `find` does not give them any more.
@@ -114,11 +116,27 @@ pub const WholeImages = struct {
         const entry = images.place_of(name);
         if (!entry.is_used or entry.shown.name != name) return null;
         // All that is seen of it was whole in the last frame, so there may be room now.
-        if (entry.late_frame + 1 < frame) entry.stuck_count = 0;
+        if (entry.late_frame + 1 < frame) {
+            entry.stuck_count = 0;
+            entry.freed_count = 0;
+        }
         entry.late_frame = frame;
         if (entry.stuck_count == stuck_max) return null;
         entry.frame = frame;
         return entry;
+    }
+
+    /// After `find` gave nothing: whether the room of the old pieces may still be on its way, since
+    /// the GPU reads them until it ends.
+    pub fn is_freeing(images: *WholeImages, name: u32) bool {
+        const entry = images.place_of(name);
+        if (!entry.is_used or entry.shown.name != name) return false;
+        return entry.stuck_count == stuck_max and entry.freed_count < stuck_max;
+    }
+
+    pub fn note_freed(images: *WholeImages, name: u32, has_progress: bool) void {
+        if (has_progress or !images.is_freeing(name)) return;
+        images.place_of(name).freed_count += 1;
     }
 
     /// All that is seen of it was painted in this frame. When an image is in several places of a
@@ -169,6 +187,14 @@ test "whole images: the largest one is remembered while it is seen, and then the
     try std.testing.expect(images.find(1, 6) != null);
     entry.note_progress(false);
     try std.testing.expectEqual(null, images.find(1, 7));
+    // Its room comes back in as many frames, and one that never finds it does not wait for ever.
+    for (0..WholeImages.stuck_max) |_| {
+        try std.testing.expect(images.is_freeing(1));
+        images.note_freed(1, true);
+        images.note_freed(1, false);
+    }
+    try std.testing.expect(!images.is_freeing(1));
+    try std.testing.expect(!images.is_freeing(2));
     // A small one that is there in each frame does not bring it back, until the other one is whole.
     for (7..12) |frame| {
         images.remember(&sample(1, 100, 100), frame);

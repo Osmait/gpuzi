@@ -122,6 +122,8 @@ pub const Atlas = struct {
     life_last: u64 = 0,
     /// Since the start, for measuring.
     evicted_count: u64 = 0,
+    /// What this frame or a later one used does not leave.
+    spared_from: u64 = std.math.maxInt(u64),
 
     pub const Options = struct { side: u32, entries_max: u32 };
 
@@ -394,6 +396,7 @@ pub const Atlas = struct {
         if (atlas.oldest == none) return null;
         const slot = atlas.slots[atlas.oldest];
         if (slot.used > atlas.finished) return null;
+        if (slot.used >= atlas.spared_from) return null;
         const is_recent = slot.used + recent_frames > atlas.finished;
         if (lacks_place and is_recent and slot.used > slot.born) atlas.want_more(0);
         atlas.remove(atlas.oldest);
@@ -555,6 +558,25 @@ test "atlas: as many glyphs as it was told, and one too many" {
     _ = try atlas.reserve(3, square(1), 2);
     try std.testing.expect(!atlas.contains(0));
     try std.testing.expect(atlas.contains(1));
+}
+
+test "atlas: what the last frame used stays when it is asked for" {
+    const allocator = std.testing.allocator;
+    var atlas: Atlas = try .init(allocator, .{ .side = 16, .entries_max = 8 });
+    defer atlas.deinit(allocator);
+    const tile: Shape = .{ .width = tile_side, .height = tile_side };
+    for (0..4) |key| _ = try atlas.reserve(key, tile, 1);
+    for (1..4) |key| _ = atlas.find(key, 2).?;
+    atlas.frame_finished(2);
+    atlas.spared_from = 2;
+    // Nobody saw this one in the last frame.
+    _ = try atlas.reserve(4, tile, 3);
+    try std.testing.expect(!atlas.contains(0));
+    try std.testing.expectError(error.AtlasFull, atlas.reserve(5, tile, 3));
+    for (1..5) |key| try std.testing.expect(atlas.contains(key));
+    atlas.spared_from = std.math.maxInt(u64);
+    _ = try atlas.reserve(5, tile, 3);
+    try std.testing.expect(!atlas.contains(1));
 }
 
 test "atlas: what leaves is what was used longest ago, and never what a frame may read" {

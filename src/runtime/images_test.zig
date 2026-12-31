@@ -568,13 +568,27 @@ test "images: one that turns or grows keeps its pieces, and one that moves is sh
 const Film = struct {
     const Context = core.Context(Film);
 
-    state: struct { image: core.Image },
+    state: struct {
+        image: core.Image,
+        size: [2]f32 = .{ 480, 270 },
+        /// One that does not move, and takes room.
+        beside: ?core.Image = null,
+    },
 
     pub fn describe(it: *const Film, _: *const Context, builder: *core.Builder) !void {
         try builder.open(.{ .style = .{ .align_items = .start } });
+        const width, const height = it.state.size;
         try builder.leaf(.{
-            .style = .{ .width = .{ .points = 480 }, .height = .{ .points = 270 }, .shrink = 0 },
+            .style = .{
+                .width = .{ .points = width },
+                .height = .{ .points = height },
+                .shrink = 0,
+            },
             .image = it.state.image,
+        });
+        if (it.state.beside) |image| try builder.leaf(.{
+            .style = .{ .width = .{ .points = 320 }, .height = .{ .points = 384 }, .shrink = 0 },
+            .image = image,
         });
         var pen = try builder.open_drawing(.{
             .style = .{ .width = .{ .points = 200 }, .height = .{ .points = 20 }, .shrink = 0 },
@@ -646,6 +660,100 @@ test "images: a large one that moves is seen whole, and leaves room for what com
     }
     // It goes on, although not as fast as it wants.
     try std.testing.expect(changes_count >= 8);
+}
+
+test "images: the pieces of one that moves change all at once" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Film, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.images.load(blinking);
+    ui.show(try ui.store.create(Film, .{ .state = .{ .image = image, .size = .{ 320, 240 } } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 640, .height = 600 },
+        .scale_120 = 240,
+        .primitives_max = 256,
+    });
+    defer app.deinit(allocator);
+    // Two frames of it have room at the same time, and one is more than what a frame brings.
+    var keys: [5 * 4]u128 = @splat(0);
+    var changes_count: u32 = 0;
+    var is_whole = false;
+    for (0..200) |step| {
+        const shown = try draws(&app, &ui, 1 + step * 16 * std.time.ns_per_ms);
+        var count: u32 = 0;
+        var changed_count: u32 = 0;
+        for (shown) |item| {
+            if (item.kind != .picture) continue;
+            const key = try key_at(&app.target.glyphs, item.parameters[0..2].*);
+            changed_count += @intFromBool(key != keys[count]);
+            keys[count] = key;
+            count += 1;
+        }
+        if (is_whole) {
+            try expect_equal(keys.len, count);
+            if (changed_count > 0) try expect_equal(keys.len, changed_count);
+            changes_count += @intFromBool(changed_count > 0);
+        }
+        is_whole = count == keys.len;
+    }
+    // One lasts 50 ms and the other one 200, and to arrive takes some more.
+    try std.testing.expect(changes_count >= 16);
+}
+
+test "images: one that moves goes on when others take the room of its next frame" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Film, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 2, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.images.load(blinking);
+    const beside = try ui.images.load_rgba(&@as([16]u8, @splat(200)), 2, 2);
+    ui.show(try ui.store.create(Film, .{
+        .state = .{ .image = image, .size = .{ 320, 240 }, .beside = beside },
+    }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 640, .height = 1_300 },
+        .scale_120 = 240,
+        .primitives_max = 256,
+    });
+    defer app.deinit(allocator);
+    // Of the 64 that have room, 30 are of the other one. 14 are left for the next 20.
+    const pieces_count = 20;
+    var last: u32 = 0;
+    var changes_count: u32 = 0;
+    var keys: [pieces_count]u128 = @splat(0);
+    var keys_before = keys;
+    var is_whole = false;
+    for (0..400) |step| {
+        const shown = try draws(&app, &ui, 1 + step * 16 * std.time.ns_per_ms);
+        const now = ui.images.moving[0].movie.frame_count;
+        if (now != last and step > 0) {
+            changes_count += 1;
+            // Every piece of the frame before was seen.
+            for (keys, keys_before) |key, before| try std.testing.expect(key != before);
+            keys_before = keys;
+        }
+        last = now;
+        var count: u32 = 0;
+        for (shown) |item| {
+            if (item.kind != .picture) continue;
+            if (count < pieces_count) {
+                keys[count] = try key_at(&app.target.glyphs, item.parameters[0..2].*);
+            }
+            count += 1;
+        }
+        // Once both are there, nothing is missing on the way.
+        if (is_whole) try expect_equal(pieces_count + 30, count);
+        is_whole = count == pieces_count + 30;
+    }
+    try std.testing.expect(is_whole);
+    try std.testing.expect(changes_count >= 16);
 }
 
 /// One of 1000 by 1000 for a printer, in four inks. There is nothing in its blocks, which takes one
