@@ -27,6 +27,15 @@ pub fn piece_at(
     return piece_in(bytes, offset, piece);
 }
 
+/// The byte of a field where the letter under a point of the window starts. `Reading.offset_at` is
+/// for a caret, and in the right half of a letter it says the next one.
+pub fn letter_under(reading: *const core.Reading, field: core.Thing, x: f32, y: f32) u32 {
+    const frame = reading.frame;
+    const slot = frame.tree.nodes.items(.text)[field.node];
+    stdx.assert(slot != std.math.maxInt(u32));
+    return frame.tree.texts.letter_at(slot, frame.text_box_of(field.node, slot), x, y);
+}
+
 fn piece_in(bytes: []const u8, offset: u32, piece: Piece) Range {
     const size: u32 = @intCast(bytes.len);
     if (piece == .letter) {

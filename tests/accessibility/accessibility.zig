@@ -731,17 +731,21 @@ fn expect_places(case: *Case, area: []const u8) !void {
     }, "iiii");
     const left = try last.number(i32);
     const top = try last.number(i32);
+    const width = try last.number(i32);
     const middle: [2]i32 = .{
-        left + @divTrunc(try last.number(i32), 2) - 1,
+        left + @divTrunc(width, 2) - 1,
         top + @divTrunc(try last.number(i32), 2),
     };
     try expect(left > x and top > y, "a letter of the second row is inside");
-    var offset = try case.get(area, atspi ++ "Text", "GetOffsetAtPoint", .{
-        middle[0],
-        middle[1],
-        in_window,
-    }, "i");
-    try std.testing.expectEqual(16, try offset.number(i32));
+    // Also in its right half, where a click would put the caret after it.
+    for ([_]i32{ middle[0], left + @divTrunc(3 * width, 4) }) |across| {
+        var offset = try case.get(area, atspi ++ "Text", "GetOffsetAtPoint", .{
+            across,
+            middle[1],
+            in_window,
+        }, "i");
+        try std.testing.expectEqual(16, try offset.number(i32));
+    }
     var found = try case.get(area, component, "GetAccessibleAtPoint", .{
         middle[0],
         middle[1],

@@ -798,3 +798,57 @@ test "voice over: what is chosen ends with the text, also in a field that says m
         send(Range, field, "accessibilitySelectedTextRange", .{}),
     );
 }
+
+test "voice over: the letter at a place is all that is seen as one" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    // Each one with where its letters start, in the units of the system.
+    const cases = .{
+        .{ "ab", [_]u64{ 0, 1, 2 } },
+        .{ "e\u{301}x", [_]u64{ 0, 2, 3 } },
+        .{ "\u{1F44D}x", [_]u64{ 0, 2, 3 } },
+        .{ "\u{1F469}\u{200D}\u{1F467}x", [_]u64{ 0, 5, 6 } },
+        .{ "\u{915}\u{94D}\u{937}x", [_]u64{ 0, 3, 4 } },
+        .{ "\u{1F1EA}\u{1F1F8}\u{1F1EB}\u{1F1F7}", [_]u64{ 0, 4, 8 } },
+    };
+    inline for (cases) |case| {
+        const bytes, const starts = case;
+        var shown: Shown(Note, 1) = undefined;
+        try shown.init(.{ .data = .{ .bytes = bytes } });
+        defer shown.deinit();
+        const field = send(Id, shown.inside(.main), "objectAtIndex:", .{@as(usize, 0)});
+        for (starts[0 .. starts.len - 1], starts[1..]) |start, end| for (start..end) |index| {
+            const range = send(Range, field, "accessibilityRangeForIndex:", .{index});
+            errdefer std.debug.print("{s}: {d} of {any}\n", .{ bytes, index, range });
+            try expect_equal(Range{ .location = start, .length = end - start }, range);
+        };
+    }
+}
+
+test "voice over: the letter under a point is the one that is seen there" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    for ([_][]const u8{ "mimic", "e\u{301}m\u{1F44D}x", "\u{5D0}\u{5D1}\u{5D2}" }) |bytes| {
+        var shown: Shown(Note, 1) = undefined;
+        try shown.init(.{ .data = .{ .bytes = bytes } });
+        defer shown.deinit();
+        const field = send(Id, shown.inside(.main), "objectAtIndex:", .{@as(usize, 0)});
+        const size: u64 = @intCast(send(isize, field, "accessibilityNumberOfCharacters", .{}));
+        var at: u64 = 0;
+        while (at < size) {
+            const letter = send(Range, field, "accessibilityRangeForIndex:", .{at});
+            const box = send(objc.Rect, field, "accessibilityFrameForRange:", .{letter});
+            for ([_]f64{ 0.1, 0.4, 0.6, 0.9 }) |part| {
+                const found = send(Range, field, "accessibilityRangeForPosition:", .{objc.Point{
+                    .x = box.origin.x + part * box.size.width,
+                    .y = box.origin.y + box.size.height / 2,
+                }});
+                errdefer std.debug.print("{s}: at {d} of {any} there is {any}\n", .{
+                    bytes, part, letter, found,
+                });
+                try expect_equal(letter, found);
+            }
+            at += letter.length;
+        }
+    }
+}

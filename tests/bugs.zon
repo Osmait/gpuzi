@@ -3035,6 +3035,17 @@
             .elsewhere = "The editor and what Orca reads ask the same question now, and so does what starts another step of undoing. A double click takes whole pieces, and VoiceOver asks nothing by words. $, <, > and | are passed over, where AppKit stops: that is a choice",
             .general = .{ .none = "what is a word in each language is not found at random; the test has signs and letters of each kind of alphabet, and AppKit was asked about the texts of macOS" },
         },
+        .{
+            .what = "A screen reader that asks for the letter at a point got the next one in the right half of each letter, with VoiceOver and with Orca. VoiceOver got only a piece of a letter with an accent, of an emoji made of several and of the letters of India that are seen as one, and in the middle of an emoji the letter after it",
+            .class = .logic,
+            .checks = .{
+                "mac_test.voice over: the letter under a point is the one that is seen there",
+                "mac_test.voice over: the letter at a place is all that is seen as one",
+                "accessibility.gallery",
+            },
+            .elsewhere = "Nobody else asks for a letter by the place of a caret: a double click already took the one that is there. Orca counts by code points, as AT-SPI says",
+            .general = .{ .none = "what each question means is in the documents of each system; a text view of AppKit was asked the same about eight texts" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

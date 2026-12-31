@@ -8,6 +8,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const text = @import("text");
 const Alerts = @import("alerts.zig").Alerts;
 const Room = @import("screen_reader.zig").Room;
 const Seen = @import("atspi/answers.zig").Seen;
@@ -979,7 +980,11 @@ fn range_for_line(object: Id, _: Selector, line: isize) callconv(.c) Range {
 fn range_for_index(object: Id, _: Selector, index: isize) callconv(.c) Range {
     const of = VoiceOver.of(object) orelse return no_range;
     const bytes = (of.written() orelse return no_range).bytes;
-    return letter_at(bytes, @intCast(byte_at_unit(bytes, @intCast(@max(0, index)))));
+    const unit: u64 = @intCast(@max(0, index));
+    var at: u32 = @intCast(byte_at_unit(bytes, unit));
+    // Inside of a letter of two units, it is that one.
+    if (units_of(bytes[0..at]) > unit) at -= 1;
+    return letter_at(bytes, at);
 }
 
 fn range_at(object: Id, _: Selector, place: objc.Point) callconv(.c) Range {
@@ -987,14 +992,23 @@ fn range_at(object: Id, _: Selector, place: objc.Point) callconv(.c) Range {
     const written = of.written() orelse return no_range;
     const point = of.in_window(place);
     const reading = &of.seen.reading;
-    const offset = reading.offset_at(of.thing, @floatCast(point.x), @floatCast(point.y));
+    const x: f32 = @floatCast(point.x);
+    const offset = field_text.letter_under(reading, of.thing, x, @floatCast(point.y));
     return letter_at(written.bytes, @min(offset, @as(u32, @intCast(written.bytes.len))));
 }
 
+/// All that is seen as one letter around that byte, with its accents.
 fn letter_at(bytes: []const u8, offset: u32) Range {
-    var letters: stdx.Letters = .{ .bytes = bytes, .at = offset };
-    _ = letters.next();
-    return range_of(bytes, offset, letters.at);
+    const size: u32 = @intCast(bytes.len);
+    if (offset >= size) return range_of(bytes, size, size);
+    const from = if (offset == 0) 0 else text.grapheme_start_before(bytes, offset + 1);
+    var graphemes: text.Graphemes = .init(bytes[from..]);
+    while (graphemes.next()) |grapheme| {
+        const start = from + grapheme.offset;
+        const end = start + grapheme.size;
+        if (end > offset) return range_of(bytes, start, end);
+    }
+    unreachable;
 }
 
 fn frame_for_range(object: Id, _: Selector, range: Range) callconv(.c) objc.Rect {

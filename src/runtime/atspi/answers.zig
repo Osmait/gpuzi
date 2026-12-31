@@ -849,7 +849,7 @@ pub const Answers = struct {
             const y: f32 = @floatFromInt(try number_in(&arguments));
             const corner = try start_of(of, &arguments);
             // An empty field shows a hint, and that is not written in it.
-            const offset = reading.offset_at(of.thing, x + corner[0], y + corner[1]);
+            const offset = field_text.letter_under(reading, of.thing, x + corner[0], y + corner[1]);
             var draft = answers.bus.reply(&message.head, "i");
             draft.values.number(i32, index_of(bytes, @min(offset, @as(u32, @intCast(bytes.len)))));
             _ = try draft.send();
