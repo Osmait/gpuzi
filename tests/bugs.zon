@@ -2719,6 +2719,15 @@
             .elsewhere = "The notices, whose tickets every system takes from the same place, and Windows, which has no dialog yet",
             .general = .{ .none = "the tests of a Mac find it, and they run only when somebody has one free" },
         },
+        .{
+            .what = "On a Mac the first start of each app took 0.16 s more than it has to, to compile the shader",
+            .class = .speed,
+            .checks = .{
+                "mac_test.metal: a shader is not compiled as the newest version of the language",
+            },
+            .elsewhere = "No other source is compiled while an app runs: the shaders of Vulkan are compiled with gpuzi",
+            .general = .{ .none = "the system compiles in a program of its own, whose work nobody counts" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

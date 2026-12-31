@@ -149,11 +149,14 @@ fn read_decisions(repository: Repository) ![]const plan_rules.Decision {
 }
 
 fn append_away(repository: Repository, names: *std.ArrayList([]const u8)) !void {
-    const systems = [_][2][]const u8{ .{ "windows", "windows_test" }, .{ "macos", "mac_test" } };
+    const systems = [_][2][]const u8{
+        .{ "src/platform/windows", "windows_test" },
+        .{ "src/platform/macos", "mac_test" },
+        .{ "src/gpu/metal", "mac_test" },
+    };
     for (systems) |system| {
         var paths: std.ArrayList([]const u8) = .empty;
-        const root = try std.fmt.allocPrint(repository.arena, "src/platform/{s}", .{system[0]});
-        try append_files(repository, root, &paths);
+        try append_files(repository, system[0], &paths);
         for (paths.items) |path| {
             if (!std.mem.endsWith(u8, path, ".zig")) continue;
             var lines = std.mem.tokenizeScalar(u8, try repository.read(path), '\n');

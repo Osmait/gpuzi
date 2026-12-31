@@ -18,6 +18,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 **Faster**
 
 - A `safe` build takes the memory that it uses and not the one of its limits. RexBots went from 585 to 74 MB.
+- On a Mac the first start of an app takes 0.16 s less: its shader is no longer compiled as the newest version of the
+  language, which takes the system twice as long.
 - An app is seen sooner: the fonts of the computer are looked for while the window opens, and on a Mac the first
   frame is drawn before the system does its own work.
 - While something moves, the main thread wakes up for what happens and not each millisecond.

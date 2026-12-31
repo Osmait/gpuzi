@@ -9,6 +9,22 @@ const assert = stdx.assert;
 
 extern fn MTLCreateSystemDefaultDevice() callconv(.c) Id;
 
+/// The version 3.2 of the language. Nobody needs it to draw: the system takes its newest one when
+/// it is told none, and in an app that it does not know that one takes twice as long to compile.
+const language: usize = 3 << 16 | 2;
+/// The first macOS that knows it.
+const language_since: SystemVersion = .{ .major = 15, .minor = 0, .patch = 0 };
+
+const SystemVersion = extern struct { major: isize, minor: isize, patch: isize };
+
+fn knows_language() bool {
+    const process = send(Id, objc.class("NSProcessInfo"), "processInfo", .{});
+    const is_known = send(objc.Bool, process, "isOperatingSystemAtLeastVersion:", .{
+        language_since,
+    });
+    return objc.is_yes(is_known);
+}
+
 /// Of Vulkan. Metal is part of the system, so nobody looks for it, and whoever gives one is
 /// not heard.
 pub const Loader = *const fn () callconv(.c) void;
@@ -81,20 +97,23 @@ pub const Device = struct {
         @memcpy(device.name[0..size], name[0..size]);
         device.queue = send(Id, device.handle, "newCommandQueue", .{}) orelse
             return error.OutOfDeviceMemory;
-        device.library = try device.compile();
+        device.library = try device.compile(@embedFile("primitive.metal"));
         device.is_open = true;
     }
 
     /// The system compiles the source and keeps the result, so only the first start of an app
     /// pays for it, and nobody needs Xcode to build one.
-    fn compile(device: *const Device) Error!Id {
-        const source = objc.string(@embedFile("primitive.metal"));
+    fn compile(device: *const Device, comptime text: [:0]const u8) Error!Id {
+        const source = objc.string(text);
+        const options = objc.new("MTLCompileOptions");
+        defer objc.release(options);
+        if (knows_language()) send(void, options, "setLanguageVersion:", .{language});
         var failure: Id = null;
         const library = send(
             Id,
             device.handle,
             "newLibraryWithSource:options:error:",
-            .{ source, @as(Id, null), @as(*Id, &failure) },
+            .{ source, options, @as(*Id, &failure) },
         );
         if (library != null) return library;
         const reason = send(Id, failure, "localizedDescription", .{});
@@ -124,3 +143,22 @@ pub const Buffer = struct {
         buffer.* = .{};
     }
 };
+
+fn nobody() callconv(.c) void {}
+
+test "metal: a shader is not compiled as the newest version of the language" {
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    // A Mac that does not know this one has an older one as its newest.
+    const library = try device.compile(
+        \\#include <metal_stdlib>
+        \\static_assert(__METAL_VERSION__ <= 320, "a newer version");
+    );
+    objc.release(library);
+}
