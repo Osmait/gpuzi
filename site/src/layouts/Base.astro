@@ -1,8 +1,8 @@
 ---
-import '@fontsource-variable/figtree/wght.css';
+import '@fontsource-variable/schibsted-grotesk/wght.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
 import '../styles/global.css';
-import figtree from '@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2?url';
+import letters from '@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2?url';
 
 interface Props {
   title: string;
@@ -23,7 +23,7 @@ const here = new URL(Astro.url.pathname, Astro.site);
     <meta name="theme-color" content="#05070f" />
     <link rel="canonical" href={here} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href={figtree} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={letters} as="font" type="font/woff2" crossorigin />
     {markdown && <link rel="alternate" type="text/markdown" href={markdown} />}
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />

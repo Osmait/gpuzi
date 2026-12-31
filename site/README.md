@@ -17,6 +17,10 @@ npm run build    # writes dist
   [docs/guide/README.md](../docs/guide/README.md), and the versions from `build.zig.zon`.
 - The code of the first page is a part of [examples/guide/first.zig](../examples/guide/first.zig). The build fails
   when that program no longer has one of its lines.
+- `src/films` has real windows of the examples, on Linux at twice the size. A film is the first picture, a second
+  image with only the parts that changed in each step, and a `.json` that says where each part goes. The one of
+  the menus has a step for each line of its test in
+  [examples/guide/menus.zig](../examples/guide/menus.zig), and the build fails when their numbers differ.
 
 ## For programs that read it
 

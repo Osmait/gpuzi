@@ -11,7 +11,7 @@
   --code-word: #ff9d8c;
   --peach: #ffd9c2;
   --side: clamp(16px, 4vw, 56px);
-  --sans: 'Figtree Variable', 'Segoe UI', sans-serif;
+  --sans: 'Schibsted Grotesk Variable', 'Segoe UI', sans-serif;
   --mono: 'JetBrains Mono Variable', ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
@@ -32,7 +32,7 @@ a:hover { color: var(--white); }
 ::selection { background: var(--coral); color: #1a0a1c; }
 :focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; }
 button { font: inherit; cursor: pointer; }
-h1, h2, h3 { color: var(--white); font-weight: 500; text-wrap: balance; }
+h1, h2, h3 { color: var(--white); font-weight: 600; text-wrap: balance; }
 code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .skip:not(:focus) { position: absolute; clip-path: inset(50%); }
@@ -50,3 +50,15 @@ code, pre { font-family: var(--mono); font-variant-ligatures: none; }
 .about p { margin: 0 auto; padding: 28px var(--side) 48px; max-width: var(--page, 1240px); }
 .about strong { font-weight: 600; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* From one page to another only the text changes. The bar and the list of pages stay where they are. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .bar { view-transition-name: bar; }
+  #pages { view-transition-name: pages; }
+  ::view-transition-old(root) { animation: 0.12s ease-in both leave; }
+  ::view-transition-new(root) { animation: 0.28s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both come; }
+  ::view-transition-group(bar), ::view-transition-group(pages) { animation-duration: 0.2s; }
+}
+@keyframes leave { to { opacity: 0; } }
+@keyframes come { from { opacity: 0; } }

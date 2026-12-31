@@ -1,15 +1,28 @@
 ---
 import { Code } from 'astro:components';
 import About from '../components/About.astro';
+import Film from '../components/Film.astro';
 import Links from '../components/Links.astro';
+import chat from '../films/chat.webp';
+import gallery from '../films/gallery.webp';
+import menus_film from '../films/menus.json';
+import menus_parts from '../films/menus-parts.webp';
+import menus from '../films/menus.webp';
+import notes_film from '../films/notes.json';
+import notes_parts from '../films/notes-parts.webp';
+import notes from '../films/notes.webp';
+import scripts from '../films/scripts.webp';
+import spring_film from '../films/spring.json';
+import spring_parts from '../films/spring-parts.webp';
+import spring from '../films/spring.webp';
 import Base from '../layouts/Base.astro';
 import { address, github, guide_docs, read } from '../lib/docs';
 import { night } from '../lib/night';
 
-const about = 'A native UI framework for Zig, drawn by the graphics card, and only where something changed.';
+const about = 'A native UI framework for Zig, drawn by the graphics card. Say what changed, and the rest stays as it is.';
 const fetch_it = `zig fetch --save git+${github}`;
 
-// What the button of the sketch does in `examples/guide/first.zig`. Only the text is painted again.
+// What the button of the sketch does in `examples/guide/first.zig`. Only the text looks different after it.
 const press = `pub fn press(counter: *Counter, context: *Context) void {
     counter.state.count += 1;
     context.notify();
@@ -32,20 +45,43 @@ for (const line of `${press}\n${describe}`.split('\n')) {
   if (!program.includes(squeeze(line))) throw new Error(`first.zig no longer has: ${line}`);
 }
 
-const has = [
-  ['Text', 'Any script, also from right to left, selected and copied'],
-  ['Controls', 'Fields, menus, dialogs, sliders, with the keyboard and a screen reader'],
-  ['Content', 'Lists of any length, photos, videos, SVG and drawings of your own'],
-  ['Desktop', 'Several windows, notifications, the tray, touch and dragging'],
-  ['Tools', 'An inspector, code that loads again in an open window, tests without a screen'],
+// The steps of a test, one line for each part of its film.
+const test_name = 'test "menus: the question closes with a press outside of it, or does what it says" {';
+const menus_program = read('examples/guide/menus.zig');
+const test_at = menus_program.indexOf(test_name);
+if (test_at < 0) throw new Error('menus.zig no longer has the test of the question');
+const test_lines = menus_program
+  .slice(test_at, menus_program.indexOf('\n}', test_at))
+  .split('\n')
+  .slice(1)
+  .map((line) => line.trim())
+  .filter((line) => line.startsWith('try person.clicks') || line.startsWith('try expect('));
+if (test_lines.length !== menus_film.parts.length) throw new Error('the film of the menus has other steps');
+
+const blob = `${github}/blob/main`;
+const has: [string, string][] = [
+  ['Layout', 'Rows, columns and grids, in units that follow the scale of each screen.'],
+  ['Text', 'Any script, also from right to left, with parts of different looks, selected and copied.'],
+  ['Controls', 'Fields and areas with undo and input methods, buttons, switches, sliders, menus, dialogs and tooltips.'],
+  ['Access', 'All of the controls work with the keyboard alone and with a screen reader.'],
+  ['Content', 'Lists of any length with rows of any height, photos, videos, SVG, and drawings of your own.'],
+  ['Motion', 'Springs that can change their mind halfway, images that turn, patterns that move.'],
+  ['Desktop', 'Several windows, popups, bars, file dialogs, notifications, the tray, touch, and dragging between programs.'],
+];
+const lacks: [string, string][] = [
+  ['A stable API', 'It is before 1.0. A new version may break something, and says what to change.'],
+  ['Many users', 'It is young. Nearly all the apps made with it are by its author.'],
+  ['Boxes from right to left', 'The text does it. The boxes around it go only from left to right.'],
+  ['Every system', 'It is made for Linux with Wayland. X11 and macOS are being tried, and Windows has only run in wine.'],
 ];
 ---
 <Base title="gpuzi: a native UI framework for Zig" about={about} markdown="/llms.txt">
   <div class="hero">
+    <i class="dawn" aria-hidden="true"></i>
     <header class="top"><a class="name" href="/">gpuzi</a><Links /></header>
     <main id="content">
       <div class="say">
-        <h1>Say what changed, and only that is drawn</h1>
+        <h1><span>Say what changed.</span> <span>The rest stays as&nbsp;it&nbsp;is.</span></h1>
         <p>gpuzi is a native UI framework for Zig, drawn by the graphics card.</p>
         <div class="go">
           <a class="first" href="/docs/start/">Make a first app</a>
@@ -64,37 +100,117 @@ const has = [
           <Code code={describe} lang="zig" theme={night} />
         </div>
         <p>
-          A sketch in this page, of <a href={`${github}/blob/main/examples/guide/first.zig`}>first.zig</a>. The code
-          that runs again lights up, and so does what is painted.
+          A sketch in this page, of <a href={`${blob}/examples/guide/first.zig`}>first.zig</a>. The code that runs
+          again lights up, and so does what it changes.
         </p>
       </div>
     </main>
   </div>
-  <div class="rest">
-    <section>
-      <h2>What it has</h2>
-      <dl>{has.map(([name, what]) => <div><dt>{name}</dt><dd>{what}</dd></div>)}</dl>
-    </section>
-    <section>
-      <h2>Guide</h2>
-      <ul>
+
+  <section class="changes">
+    <div class="words">
+      <h2>One picture, and then only what changed</h2>
+      <p>
+        This is <a href={`${blob}/examples/notes.zig`}>an editor of notes</a> made with gpuzi. The page has one
+        picture of its window. For each step after it, it has only the parts that became different.
+      </p>
+      <p>
+        gpuzi thinks in the same way. A view is described again when it says that it changed. The layout, the letters
+        and the shapes of all the others are kept, and nothing works them out again. When nothing changes, the app
+        sleeps. <a href="/docs/model/#when-a-view-is-described-again">When a view is described again</a>
+      </p>
+    </div>
+    <Film film={notes_film} picture={notes} parts={notes_parts} pace={620} about="An editor of notes, with a list of three notes and a text with titles, bold words and a link" />
+  </section>
+
+  <section class="tests">
+    <div class="words">
+      <h2>A test does what a person does</h2>
+      <p>
+        It finds things by the names that a screen reader says, and presses them where they are seen. It needs no
+        window, no desktop and no graphics card, and it never waits for a clock.
+      </p>
+    </div>
+    <div class="script">
+      <ol>
         {
-          guide_docs.map((doc) => (
-            <li><a href={address(doc.slug, 'page')}><strong>{doc.label}</strong> <span>{doc.about}</span></a></li>
+          test_lines.map((line, index) => (
+            <li>
+              <button type="button" data-step={index + 1}><Code code={line} lang="zig" theme={night} inline /></button>
+            </li>
           ))
         }
-      </ul>
-    </section>
-  </div>
-  <About />
+      </ol>
+      <Film film={menus_film} picture={menus} parts={menus_parts} pace={1300} about="A window with a menu called File, a file called report.pdf, and a line that says what was chosen" />
+    </div>
+    <p class="note">
+      From <a href={`${blob}/examples/guide/menus.zig`}>menus.zig</a>. The pictures are of the same steps in a real
+      window. <a href="/docs/tools/">More about tests</a>
+    </p>
+  </section>
+
+  <section class="seen">
+    <h2>Drawn by gpuzi</h2>
+    <div class="side">
+    <figure class="chat">
+      <img src={chat.src} width={chat.width} height={chat.height} loading="lazy" decoding="async" alt="A chat with long messages, photos of hills and a chart of the kilometers of a year" />
+      <figcaption><a href={`${blob}/examples/chat.zig`}>chat.zig</a> Messages of any height, photos, and a chart that the app draws itself.</figcaption>
+    </figure>
+    <figure class="spring">
+      <Film film={spring_film} picture={spring} parts={spring_parts} pace={16} is_quiet about="A drawer with a star, and a bar of stripes under it" />
+      <figcaption>
+        <a href={`${blob}/examples/guide/motion.zig`}>motion.zig</a> A spring goes a little over its place and comes
+        back. Pull the handle to see each frame.
+      </figcaption>
+    </figure>
+    </div>
+    <div class="side">
+    <figure class="scripts">
+      <img src={scripts.src} width={scripts.width} height={scripts.height} loading="lazy" decoding="async" alt="A counter with texts in Vietnamese and Arabic, and a line that mixes both with an emoji" />
+      <figcaption><a href={`${blob}/examples/counter.zig`}>counter.zig</a> Two scripts, two directions and an emoji, in one line.</figcaption>
+    </figure>
+    <figure class="gallery">
+      <img src={gallery.src} width={gallery.width} height={gallery.height} loading="lazy" decoding="async" alt="Buttons, check boxes, switches, sliders, a list to choose from and text fields" />
+      <figcaption><a href={`${blob}/examples/gallery.zig`}>gallery.zig</a> The controls that come with it.</figcaption>
+    </figure>
+    </div>
+  </section>
+
+  <section class="facts">
+    <div>
+      <h2>What it has</h2>
+      <dl>{has.map(([name, what]) => <div><dt>{name}</dt><dd>{what}</dd></div>)}</dl>
+    </div>
+    <div>
+      <h2>What it does not have yet</h2>
+      <dl>{lacks.map(([name, what]) => <div><dt>{name}</dt><dd>{what}</dd></div>)}</dl>
+    </div>
+  </section>
+
+  <i class="sunrise" aria-hidden="true"></i>
+  <div class="day"><section class="guide">
+    <h2>From an empty folder to a package</h2>
+    <ol>
+      {
+        guide_docs.map((doc) => (
+          <li><a href={address(doc.slug, 'page')}><strong>{doc.label}</strong> <span>{doc.about}</span></a></li>
+        ))
+      }
+    </ol>
+  </section>
+  <About /></div>
 </Base>
 
 <script>
-  const sketch = document.querySelector<HTMLElement>('.sketch')!;
+  const hero = document.querySelector<HTMLElement>('.hero')!;
+  const sketch = hero.querySelector<HTMLElement>('.sketch')!;
   const count = sketch.querySelector('.said span')!;
   let timer = 0;
   sketch.querySelector('button')!.addEventListener('click', () => {
-    count.textContent = String(Number(count.textContent) + 1);
+    const pressed = Number(count.textContent) + 1;
+    count.textContent = String(pressed);
+    // Each press brings the day a little nearer. After twelve, the sun stays there.
+    hero.style.setProperty('--day', String(Math.min(pressed, 12) / 12));
     sketch.classList.add('lit');
     clearTimeout(timer);
     timer = window.setTimeout(() => sketch.classList.remove('lit'), 700);
@@ -120,20 +236,47 @@ const has = [
       answer.textContent = '';
     }, 1600);
   });
+
+  const script = document.querySelector<HTMLElement>('.script')!;
+  const film = script.querySelector('.film')!;
+  const lines = [...script.querySelectorAll<HTMLButtonElement>('ol button')];
+  for (const line of lines) {
+    line.addEventListener('click', () => {
+      film.dispatchEvent(new CustomEvent('film:go', { detail: Number(line.dataset.step) }));
+    });
+  }
+  const mark = (step: number) => {
+    lines.forEach((line, index) => {
+      if (index + 1 === step) line.setAttribute('aria-current', 'step');
+      else line.removeAttribute('aria-current');
+    });
+  };
+  film.addEventListener('film:step', (event) => mark((event as CustomEvent<number>).detail));
 </script>
 
 <style>
   .hero {
-    min-height: 820px; display: flex; flex-direction: column;
-    background: linear-gradient(to top, var(--coral) 0, var(--coral) 2px, #7a3557 3px, #1a2358 34px, #0a0f2a 120px, var(--night) 260px);
+    position: relative; isolation: isolate; overflow: clip; min-height: min(860px, 100svh); display: flex;
+    flex-direction: column;
   }
-  .hero .top, main, .rest { width: 100%; max-width: 1240px; margin: 0 auto; }
+  /* The light before the sun. It is as tall as the page has been pressed. */
+  .dawn {
+    position: absolute; z-index: -1; inset: auto 0 0; height: 620px; transform-origin: bottom;
+    transform: scaleY(calc(0.42 + 0.58 * var(--day, 0)));
+    background: linear-gradient(to top, #7a3557 0, #3b2a5e 8%, #1a2358 20%, #0a0f2a 52%, var(--night) 100%);
+    transition: transform 1.1s cubic-bezier(0.16, 1, 0.3, 1);
+    animation: rise 1.6s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .hero::after { content: ''; height: 2px; background: var(--coral); }
+  @keyframes rise { from { transform: scaleY(0.08); } }
+  .hero .top, main, section { width: 100%; max-width: 1240px; margin: 0 auto; }
   main {
     flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 48px 72px;
-    align-items: center; padding: 40px var(--side) 130px;
+    align-items: center; padding: 40px var(--side) 110px;
   }
   .say { display: flex; flex-direction: column; align-items: flex-start; gap: 26px; }
-  h1 { margin: 0; font-size: clamp(36px, 4.6vw, 62px); line-height: 1.06; letter-spacing: -0.035em; }
+  h1 span { display: block; text-wrap: wrap; }
+  h1 { margin: 0; font-size: clamp(36px, 4.7vw, 62px); line-height: 1.02; letter-spacing: -0.035em; }
   .say p { margin: 0; font-size: 20px; line-height: 1.45; max-width: 38ch; }
   .go { display: flex; flex-wrap: wrap; gap: 12px; }
   .first {
@@ -142,7 +285,7 @@ const has = [
   }
   .first:hover { background: var(--peach); color: var(--night); }
   .fetch {
-    position: relative; border: 1px solid #3b4570; border-radius: 999px; background: transparent; color: var(--ink);
+    position: relative; border: 1px solid #4a5588; border-radius: 999px; background: transparent; color: var(--ink);
     padding: 13px 20px; text-align: left;
   }
   .fetch:hover { border-color: var(--ink); color: var(--white); }
@@ -152,36 +295,86 @@ const has = [
 
   .sketch { min-width: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--night); }
   .window {
-    display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 34px 32px 36px;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 30px 32px 32px;
     background: #181825; color: #cdd6f4;
   }
   .window button {
     border: 0; border-radius: 8px; background: #313244; color: #cdd6f4; padding: 11px 18px; font-weight: 500;
   }
   .window button:hover { background: #45475a; }
+  .window button:active { transform: translateY(1px); }
   .said { padding: 3px 8px; margin: -3px -8px; border-radius: 4px; font-variant-numeric: tabular-nums; }
-  .code { overflow-x: auto; padding: 22px 0; }
+  .code { overflow-x: auto; padding: 20px 0; }
   .code :global(pre) {
     margin: 0; padding: 0 24px; width: max-content; min-width: 100%; overflow: visible !important;
-    background: transparent !important; font-size: 13px; line-height: 1.7;
+    background: transparent !important; font-size: 13px; line-height: 1.65;
   }
-  .code :global(pre + pre) { margin-top: 22px; }
+  .code :global(pre + pre) { margin-top: 20px; }
   .said, .code :global(pre) { transition: background-color 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
   .lit .said, .lit .code :global(pre) { transition: none; }
   .lit .said { background: rgb(247 116 95 / 0.42); }
   .lit .code :global(pre) { background: rgb(247 116 95 / 0.16) !important; }
   .sketch > p { margin: 0; border-top: 1px solid var(--line); padding: 12px 24px; font-size: 15px; color: var(--quiet); }
 
-  .rest {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 72px 88px;
-    padding: clamp(56px, 7vw, 96px) var(--side);
+  section { padding: clamp(72px, 9vw, 136px) var(--side) 0; }
+  h2 { margin: 0; font-size: clamp(28px, 3.4vw, 44px); line-height: 1.08; letter-spacing: -0.03em; }
+  .words p { margin: 18px 0 0; max-width: 62ch; }
+
+  .changes .words { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 56px; margin-bottom: 44px; }
+  .changes h2 { grid-row: span 2; }
+  .changes .words p:first-of-type { margin-top: 4px; }
+  /* All of the window and its hand are seen at once. */
+  .changes :global(.film) { width: min(100%, max(520px, (100svh - 150px) * 1.535)); margin: 0 auto; }
+
+  .script { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 32px 56px; margin-top: 40px; align-items: start; }
+  .script ol { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+  .script li { border-bottom: 1px solid var(--line); }
+  .script li button {
+    display: block; width: 100%; min-height: 44px; border: 0; background: transparent; padding: 10px 14px;
+    text-align: left; color: inherit; transition: background-color 0.6s cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .rest h2 { margin: 0 0 18px; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
-  dl, ul { margin: 0; padding: 0; list-style: none; }
-  dl div, li a { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 20px; border-top: 1px solid var(--line); padding: 11px 0; }
-  dt, li strong { font-weight: 500; color: var(--white); }
-  dd, li span { margin: 0; color: var(--quiet); }
-  li a { text-decoration: none; }
-  li a:hover strong { text-decoration: underline; }
-  li a:hover span { color: var(--ink); }
+  .script li button:focus-visible { outline-offset: -3px; }
+  .script li button:hover { background: var(--panel); }
+  .script li button[aria-current] { background: rgb(247 116 95 / 0.2); transition: none; }
+  .script :global(code) { font-size: 14px; background: transparent !important; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note { margin: 24px 0 0; color: var(--quiet); }
+
+  .seen { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px 56px; align-items: start; }
+  .seen h2 { grid-column: 1 / -1; }
+  .side { display: grid; gap: 48px; align-content: start; }
+  figure { margin: 0; }
+  figure img { display: block; width: 100%; height: auto; border-radius: 10px; }
+  figcaption { padding-top: 12px; color: var(--quiet); }
+  figcaption a { color: var(--ink); font: 500 15px var(--mono); margin-right: 8px; }
+
+  .facts { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 72px 56px; }
+  dl { margin: 28px 0 0; }
+  dl div { padding: 13px 0; border-top: 1px solid var(--line); }
+  dt { font-weight: 600; color: var(--white); }
+  dd { margin: 0; color: var(--ink); max-width: 60ch; }
+  .facts > div:first-child dl div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 0 20px; }
+
+  .sunrise {
+    display: block; height: clamp(260px, 34vw, 460px); margin-top: 40px;
+    background: linear-gradient(to bottom, var(--night) 0, #0a0f2a 22%, #1a2358 46%, #5a3566 66%, #c45a5c 84%, #f7a184 95%, var(--peach) 100%);
+  }
+  .day { --ink: #2b1a2e; --quiet: #6a4756; --line: #e2ae97; --white: #180b1c; background: var(--peach); color: var(--ink); }
+  .day ::selection { background: #7a3557; color: #fff; }
+  .day :focus-visible { outline-color: #7a3557; }
+  .guide { padding-top: clamp(20px, 3vw, 48px); padding-bottom: clamp(72px, 9vw, 136px); }
+  .guide ol { margin: 28px 0 0; padding: 0; list-style: none; columns: 2; column-gap: 56px; }
+  .guide li { break-inside: avoid; }
+  .guide li a { display: block; padding: 14px 0; border-top: 1px solid var(--line); text-decoration: none; }
+  .guide strong { display: block; font-size: 22px; font-weight: 600; color: var(--white); letter-spacing: -0.02em; }
+  .guide li span { color: var(--quiet); }
+  .guide li a:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+  .guide li a:hover span { color: var(--ink); }
+
+  @media (max-width: 860px) {
+    .changes .words, .script, .seen, .facts { grid-template-columns: minmax(0, 1fr); }
+    .guide ol { columns: 1; }
+    .changes .words p:first-of-type { margin-top: 18px; }
+  }
+  @media (max-width: 480px) { .facts > div:first-child dl div { display: block; } }
+  @media (prefers-reduced-motion: reduce) { .dawn { animation: none; } }
 </style>
