@@ -22,6 +22,9 @@ What an app may notice:
 - In Linux, `app.run` waits for the desktop to take what the app asked for right before it ended, one second at most.
   In a test, that is only when the app closes its first window, and not when the script ends.
 - A screen reader says every `.alert` and `.status` of a window that changes, and not only the last one of each.
+- A font that comes with the app and has all its weights in one file is drawn with the `weight` of its family, which is
+  400 when the app says none. Before, it was drawn as the file is without choosing, whatever the app said. When that is
+  another weight, as 100, and it is the one that the app wants, it has to say so.
 - With a layout without Latin letters, a shortcut of an app now has the Latin letter also on Windows and on a Mac, as
   on Linux. One that was bound to a letter of Russian or of Greek is not heard there any more.
 - What hears `on_drag` or `on_pinch` hears `.cancel` when the button or the fingers go up after its element went away.

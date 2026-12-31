@@ -5,6 +5,7 @@
 
 const system = @import("system.zig");
 
+pub const font_instances = @import("font_instances.zig");
 pub const ChannelEnd = @import("channel_end.zig").ChannelEnd;
 pub const ChannelIndex = @import("message.zig").ChannelIndex;
 pub const ChannelNews = @import("message.zig").ChannelNews;

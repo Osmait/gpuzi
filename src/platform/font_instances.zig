@@ -5,7 +5,8 @@
 const std = @import("std");
 
 /// The one whose weight is the nearest. Of several with it the first, which is the usual one in the
-/// other axes. Zero for a font that is not variable, that has no weights, or whose table is wrong.
+/// other axes. Zero for a font that is not variable, that has no weights, or whose table is wrong,
+/// and when the file has that weight without choosing.
 pub fn nearest(bytes: []const u8, face: u32, weight: u32) u32 {
     return nearest_to(bytes, face, @as(i64, weight) << 16);
 }
@@ -27,6 +28,9 @@ fn find(bytes: []const u8, face: u32, wanted: i64) ?u32 {
         const name = number(u32, table, axes_at + index * axis_size) orelse return null;
         if (name == comptime std.mem.readInt(u32, "wght", .big)) break index;
     } else return null;
+    // Its name and the least go before it.
+    const usual = number(i32, table, axes_at + axis * axis_size + 8) orelse return null;
+    if (usual == wanted) return null;
     const first = axes_at + @as(usize, axis_count) * axis_size;
     var best: ?u32 = null;
     var best_far: u64 = std.math.maxInt(u64);
@@ -65,7 +69,8 @@ fn number(comptime T: type, bytes: []const u8, at: usize) ?T {
 }
 
 /// A file with nothing but the table: the axes of size and weight, and three weights in two sizes.
-fn sample(room: *[256]u8) []const u8 {
+/// For tests, also those of who opens such a file.
+pub fn sample(room: *[256]u8, usual_weight: u32) []const u8 {
     var writer: std.Io.Writer = .fixed(room);
     const put = struct {
         fn put(out: *std.Io.Writer, comptime T: type, values: []const T) void {
@@ -78,9 +83,9 @@ fn sample(room: *[256]u8) []const u8 {
     writer.writeAll("fvar") catch unreachable;
     put(&writer, u32, &.{ 0, 28, table_size });
     put(&writer, u16, &.{ 1, 0, 16, 2, 2, 20, 6, 12 });
-    for ([_]*const [4]u8{ "opsz", "wght" }) |name| {
+    for ([_]*const [4]u8{ "opsz", "wght" }, [_]u32{ 14, usual_weight }) |name, usual| {
         writer.writeAll(name) catch unreachable;
-        put(&writer, u32, &.{ 0, 0, 0, 0 });
+        put(&writer, u32, &.{ 0, usual << 16, 0, 0 });
     }
     for ([_]u32{ 8, 32 }) |points| for ([_]u32{ 300, 400, 700 }) |weight| {
         put(&writer, u32, &.{ 0, points << 16, weight << 16 });
@@ -90,7 +95,7 @@ fn sample(room: *[256]u8) []const u8 {
 
 test "font instances: the weight that is asked for is found, or the nearest one" {
     var room: [256]u8 = undefined;
-    const file = sample(&room);
+    const file = sample(&room, 100);
     try std.testing.expectEqual(1, nearest(file, 0, 300));
     try std.testing.expectEqual(2, nearest(file, 0, 400));
     try std.testing.expectEqual(3, nearest(file, 0, 700));
@@ -100,9 +105,16 @@ test "font instances: the weight that is asked for is found, or the nearest one"
     try std.testing.expectEqual(3, nearest_to(file, 0, (550 << 16) + 0x8000));
 }
 
+test "font instances: the weight that the file has without choosing needs no choice" {
+    var room: [256]u8 = undefined;
+    // The first one with this weight is for small letters, and nobody asked for those.
+    try std.testing.expectEqual(0, nearest(sample(&room, 400), 0, 400));
+    try std.testing.expectEqual(3, nearest(sample(&room, 400), 0, 700));
+}
+
 test "font instances: a file that is cut or is something else has none" {
     var room: [256]u8 = undefined;
-    const file = sample(&room);
+    const file = sample(&room, 100);
     try std.testing.expectEqual(0, nearest(file, 1, 400));
     for (0..file.len) |size| try std.testing.expectEqual(0, nearest(file[0..size], 0, 400));
     // Any byte may be wrong, and what is found is still one that a table could have.

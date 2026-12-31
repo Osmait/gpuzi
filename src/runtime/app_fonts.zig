@@ -12,7 +12,8 @@ const assert = stdx.assert;
 pub const Family = struct {
     /// As Fontconfig knows it. Also says which fonts of the computer go best with `bytes`.
     name: [:0]const u8,
-    /// From 100, thin, to 900, black. 400 is the usual one.
+    /// From 100, thin, to 900, black. 400 is the usual one. Also of `bytes`, when that file has
+    /// several weights.
     weight: u16 = 400,
     is_italic: bool = false,
     /// A font that comes with the app, such as `@embedFile("inter.ttf")`. They have to stay. The
@@ -60,6 +61,7 @@ pub const AppFonts = struct {
     /// What came with the app for each family.
     const Own = struct {
         bytes: ?[]const u8,
+        weight: u16,
         is_open: bool = false,
         features: []const text.FontFeature,
     };
@@ -79,7 +81,11 @@ pub const AppFonts = struct {
         var all_have_bytes = true;
         for (options.families, fonts.families) |family, *own| {
             assert(family.features.len <= text.font_features_max);
-            own.* = .{ .bytes = family.bytes, .features = family.features };
+            own.* = .{
+                .bytes = family.bytes,
+                .weight = family.weight,
+                .features = family.features,
+            };
             all_have_bytes = all_have_bytes and family.bytes != null;
         }
         fonts.search = null;
@@ -197,7 +203,8 @@ pub const AppFonts = struct {
         if (number >= own_first) {
             const own = &fonts.families[number - own_first];
             own.is_open = true;
-            return .{ .bytes = own.bytes.? };
+            const instance = platform.font_instances.nearest(own.bytes.?, 0, own.weight);
+            return .{ .bytes = own.bytes.?, .index = instance << 16 };
         }
         const file = fonts.search.?.wait().?.open(unpack(number)) orelse return null;
         return .{ .bytes = file.bytes, .index = file.index };
@@ -211,6 +218,20 @@ pub const AppFonts = struct {
         return .{ .family = number >> 16, .position = number & 0xffff };
     }
 };
+
+test "app fonts: a file of the app with all the weights is opened with the one that it says" {
+    var room: [256]u8 = undefined;
+    const bytes = platform.font_instances.sample(&room, 400);
+    var own: [3]AppFonts.Own = undefined;
+    for (&own, [_]u16{ 300, 400, 700 }) |*one, weight| {
+        one.* = .{ .bytes = bytes, .weight = weight, .features = &.{} };
+    }
+    var fonts: AppFonts = .{ .composer = undefined, .search = null, .families = &own };
+    for ([_]u32{ 1, 0, 3 }, 0..) |instance, family| {
+        const file = AppFonts.load(&fonts, AppFonts.own_first + @as(u32, @intCast(family))).?;
+        try std.testing.expectEqual(instance << 16, file.index);
+    }
+}
 
 test "mac only: the letters of other languages are seen with the fonts of the computer" {
     if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
