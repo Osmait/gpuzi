@@ -3046,6 +3046,15 @@
             .elsewhere = "Nobody else asks for a letter by the place of a caret: a double click already took the one that is there. Orca counts by code points, as AT-SPI says",
             .general = .{ .none = "what each question means is in the documents of each system; a text view of AppKit was asked the same about eight texts" },
         },
+        .{
+            .what = "On a computer that cannot count the instructions of the processor, as those of GitHub, `zig build ci` failed at its end: the limits compared only the memory and did not say that the instructions were left to another computer, so the verifier took them for a check that nobody ran",
+            .class = .missing,
+            .checks = .{
+                "test.ledger.ledger: a check that this computer cannot do is said, and not left out",
+            },
+            .elsewhere = "The check of what grows with the content, which counts too, already said it. The tests of Windows and of a Mac are found by where they are",
+            .general = .{ .none = "each check knows what it needs; the job of GitHub without counters fails when one does not say it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

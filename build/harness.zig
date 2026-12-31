@@ -342,7 +342,7 @@ pub const Harness = struct {
             for ([_][]const u8{
                 "tidy",        "comments", "plan",    "mutate",            "guide",
                 "taffy_cases", "bundle",   "allowed", "counted_allocator", "instructions",
-                "mutants",
+                "mutants",     "ledger",
             }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));

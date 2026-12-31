@@ -72,8 +72,10 @@ pub fn main(init: std.process.Init) !void {
         return error.OutOfLimits;
     }
     if (words.len == 1) return std.debug.print("limits: nothing costs more than before\n", .{});
-    const checks: []const []const u8 = &.{ "limits.memory", "limits.instructions" };
-    try ledger.write(init.io, words[2], checks[0..if (counter == null) 1 else 2]);
+    try ledger.write(init.io, words[2], &.{
+        "limits.memory",
+        ledger.line_of("limits.instructions", counter != null),
+    });
 }
 
 fn is_within(counted: Limits, has_instructions: bool) bool {
