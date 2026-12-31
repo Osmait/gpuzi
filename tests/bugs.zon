@@ -2843,6 +2843,16 @@
             .elsewhere = "A list with rows of one height works its rows out from the number of them, and ends where they do",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "An app that asked to scroll to a place that is no number was stopped, as when the center of a canvas is divided by a size of zero",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.asked by an app: no number is no place to scroll to, and rows are counted from inside",
+                "fault.scroll_to_what_is_no_number",
+            },
+            .elsewhere = "`move_rows` stopped it with a caret after the end of the text, and now it is brought to the end. No other call of an app looks at a number that way. The absurd values only tried what a view describes and 5 of the 13 controls: now they try all, their functions, and 21 kinds of calls",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

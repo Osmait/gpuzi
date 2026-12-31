@@ -98,6 +98,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On Linux and Windows, a second window with more than some 2,000 different letters shows all of them.
 - No `marks` that an app says of its text stop it: not with a press in it, and not with a screen reader on a Mac.
 - A tooltip that the app hides or shows by itself, while the pointer waits over it, does not stop the app later.
+- `scroll_to` with a place that is not a number, and `move_rows` from after the end of the text, do not stop the app.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of

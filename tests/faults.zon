@@ -3551,6 +3551,15 @@
         .failure = "misuse: to do it again",
     },
     .{
+        .name = "scroll_to_what_is_no_number",
+        .layer = "core",
+        .file = "entity.zig",
+        .find = "for (offset) |each| if (!std.math.isFinite(each)) return;",
+        .replace = "for (offset) |each| assert(std.math.isFinite(each));",
+        .system = "misuse",
+        .failure = "misuse: to do it again",
+    },
+    .{
         .name = "composed_part_as_the_app_says",
         .layer = "core",
         .file = "frame.zig",

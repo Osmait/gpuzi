@@ -1,0 +1,90 @@
+//! What an app may ask for from one of its functions, with values that make no sense. The desktop
+//! is the one of a script, so nothing real is opened, copied or shown.
+
+const std = @import("std");
+const gpuzi = @import("gpuzi");
+const Generator = @import("absurd.zig").Generator;
+
+/// An element that is there or not: the keys of `Making` start above ten.
+const keys_max = 60;
+
+/// One of them. `Asker` has the functions that the answers go to.
+pub fn ask(comptime Asker: type, context: *gpuzi.Context(Asker), absurd: Generator) void {
+    const prng = absurd.prng;
+    const key = 1 + prng.uintLessThan(u64, keys_max);
+    const words = absurd.any([]const u8);
+    switch (prng.enumValue(Call)) {
+        .reveal_row => context.reveal_row(key, absurd.any(u32)),
+        .reveal => context.reveal(key),
+        .scroll_to => context.scroll_to(key, absurd.any([2]f64)),
+        .move_rows => context.move_rows(key, absurd.any(gpuzi.RowsAsked)),
+        .ask_focus => context.ask_focus(key),
+        .look => {
+            _ = context.size_of(key);
+            _ = context.scroll_of(key);
+            _ = context.row_place(key);
+        },
+        // Without a timer free nobody waits.
+        .wait => _ = context.timers().after(context.on(.nothing), absurd.any(u64)) catch {},
+        .copy => _ = context.try_copy(words),
+        .search => _ = context.keep_search(words),
+        .drag => _ = context.start_drag(absurd.any(gpuzi.Dragging)),
+        .command => ask_window(Asker, context, absurd.any(gpuzi.WindowCommand)),
+        .load_pixels => {
+            const image = context.load_pixels(absurd.any(gpuzi.Pixels)) catch return;
+            context.forget_image(image);
+        },
+        .load_image => {
+            const loaded = context.load_image(words) catch return;
+            context.forget_image(loaded.image);
+        },
+        .notice => {
+            const told = context.on(.told_notice);
+            context.close_notice(context.show_notice(absurd.any(gpuzi.Notice), told));
+        },
+        .files => context.choose_files(absurd.any(gpuzi.FilesAsked), context.on(.told_files)),
+        .secret => context.find_secret(words, context.on(.told_secret)),
+        .link => context.open_link(words),
+        .folder => context.show_in_folder(words),
+        .preview => context.preview_file(words),
+        .document => context.tell_document(words),
+        .recent => context.add_recent_file(words),
+    }
+}
+
+const Call = enum {
+    reveal_row,
+    reveal,
+    scroll_to,
+    move_rows,
+    ask_focus,
+    look,
+    wait,
+    copy,
+    search,
+    drag,
+    command,
+    load_pixels,
+    load_image,
+    notice,
+    files,
+    secret,
+    link,
+    folder,
+    preview,
+    document,
+    recent,
+};
+
+fn ask_window(
+    comptime Asker: type,
+    context: *gpuzi.Context(Asker),
+    command: gpuzi.WindowCommand,
+) void {
+    switch (command) {
+        // After these the right view looks different, as it has to.
+        .size, .size_min, .maximize, .full_screen, .minimize, .hide => {},
+        .close, .display, .tab, .pull, .move, .layer => {},
+        else => context.ask_window(command),
+    }
+}

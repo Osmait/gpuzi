@@ -219,3 +219,39 @@ test "marks of an app: a press and a reader get a place of the text, whatever th
         try expect(ui.store.read(page).?.state.told.? <= marked_text.len);
     }
 }
+
+test "asked by an app: no number is no place to scroll to, and rows are counted from inside" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Page, 1), .of(Marked, 1) },
+        .limits = .{ .nodes = 8, .text_size = 256, .glyphs = 256, .keys = 4, .scrolls = 2 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = @import("test_fonts").latin }} },
+    });
+    defer ui.deinit(allocator);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 60 } });
+    defer app.deinit(allocator);
+    const page = try ui.store.create(Page, .{});
+    ui.show(page);
+    const id: core.ElementId = .{ .view = page.handle, .key = Page.page_key };
+    // As the center of a canvas that has no size yet.
+    const nothing = std.math.nan(f64);
+    for ([_][2]f64{
+        .{ 0, 40 }, .{ 0, nothing }, .{ nothing, 7 }, .{ 0, std.math.inf(f64) },
+    }, 0..) |place, turn| {
+        ui.store.scroll_to(page, Page.page_key, place);
+        try app.run(ui.view(), &.{ .{ .time_ns = 10 * turn + 1 }, .{ .time_ns = 10 * turn + 2 } });
+        try expect_equal(40, ui.frame_of(.main).tree.scrolls.find(id).?.distance().?[1]);
+    }
+
+    const marked = try ui.store.create(Marked, .{});
+    ui.show(marked);
+    try app.run(ui.view(), &.{ .{ .time_ns = 100 }, .{ .time_ns = 101 } });
+    ui.store.move_rows(marked, 1, .{
+        .to = .end,
+        .extends = false,
+        .from = 99,
+        .bytes = marked_text,
+    });
+    _ = ui.look();
+    try expect_equal(marked_text.len, ui.store.read(marked).?.state.told.?);
+}

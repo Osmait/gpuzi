@@ -11,7 +11,9 @@ const std = @import("std");
 const gpuzi = @import("gpuzi");
 const ledger = @import("ledger");
 const files = @import("test_fonts");
+const Controls = @import("controls.zig").Controls;
 const Generator = @import("absurd.zig").Generator;
+const ask = @import("calls.zig").ask;
 
 /// Every wrong value is told. Here they are thousands, and all are on purpose.
 pub const std_options: std.Options = .{ .logFn = keep_quiet };
@@ -59,9 +61,44 @@ const Wild = struct {
         wild.* = undefined;
     }
 
-    pub fn hear(wild: *Wild, _: *Context) void {
-        wild.state.heard +%= 1;
+    /// Whatever happens to it, it asks for some things, and for something of a control.
+    pub fn hear(wild: *Wild, context: *Context) void {
+        wild.answer(context, true);
     }
+
+    /// What a control tells. One that would be asked for something again would tell it again, and
+    /// two that tell each other without end are a mistake of the code.
+    pub fn hear_control(wild: *Wild, context: *Context) void {
+        wild.answer(context, false);
+    }
+
+    fn answer(wild: *Wild, context: *Context, asks_controls: bool) void {
+        wild.state.heard +%= 1;
+        const seed = wild.state.seed orelse return;
+        var source: std.Random.DefaultPrng = .init(seed +% wild.state.heard);
+        const prng = source.random();
+        // What is asked for is copied, so nothing of it may be read later: it goes back to the
+        // system at once.
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const absurd: Generator = .{
+            .prng = prng,
+            .arena = arena.allocator(),
+            .odds = 3,
+            .handler = context.on(.nothing),
+            .image = wild.state.image,
+        };
+        for (0..3) |_| ask(Wild, context, absurd);
+        if (asks_controls) if (wild.state.controls) |controls| {
+            controls.act(context, seed % Controls.count, absurd);
+        };
+    }
+
+    // What was asked for may be answered after it says something else.
+    pub fn nothing(_: *Wild, _: *Context) void {}
+    pub fn told_notice(_: *Wild, _: *Context, _: gpuzi.NoticeNews) void {}
+    pub fn told_files(_: *Wild, _: *Context, _: gpuzi.FilesAnswer) void {}
+    pub fn told_secret(_: *Wild, _: *Context, _: gpuzi.SecretAnswer) void {}
 
     pub fn describe(wild: *const Wild, context: *const Context, builder: *gpuzi.Builder) !void {
         const seed = wild.state.seed orelse return describe_right(wild, builder);
@@ -86,8 +123,7 @@ const Wild = struct {
         var key: u64 = 10;
         for (0..1 + prng.uintLessThan(u32, 5)) |_| try making.add(&key, 0);
         if (wild.state.controls) |controls| {
-            const views = controls.views();
-            try builder.leaf(.{ .view = views[prng.uintLessThan(usize, views.len)] });
+            try builder.leaf(.{ .view = controls.views()[seed % Controls.count] });
         }
         builder.close();
     }
@@ -264,50 +300,6 @@ const Making = struct {
     }
 };
 
-/// One of each. What they are given is changed while they are shown.
-const Controls = struct {
-    button: gpuzi.Entity(gpuzi.Button),
-    check_box: gpuzi.Entity(gpuzi.CheckBox),
-    radio: gpuzi.Entity(gpuzi.RadioGroup),
-    select: gpuzi.Entity(gpuzi.Select),
-    slider: gpuzi.Entity(gpuzi.Slider),
-
-    const names = @typeInfo(Controls).@"struct".field_names;
-
-    fn views(controls: Controls) [names.len]@FieldType(gpuzi.ElementId, "view") {
-        var all: [names.len]@FieldType(gpuzi.ElementId, "view") = undefined;
-        inline for (names, &all) |name, *each| each.* = @field(controls, name).view();
-        return all;
-    }
-
-    fn put_in(ui: *gpuzi.Ui) !Controls {
-        return .{
-            .button = try ui.create(gpuzi.Button, .{ .data = .{ .label = "One" } }),
-            .check_box = try ui.create(gpuzi.CheckBox, .{ .data = .{ .label = "Two" } }),
-            .radio = try ui.create(gpuzi.RadioGroup, .{ .data = .{ .options = &.{"a"} } }),
-            .select = try ui.create(gpuzi.Select, .{ .data = .{ .options = &.{"a"} } }),
-            .slider = try ui.create(gpuzi.Slider, .{}),
-        };
-    }
-
-    /// Everything that an app may write in them, but what they keep for themselves.
-    fn change(controls: Controls, ui: *gpuzi.Ui, absurd: Generator) void {
-        inline for (names) |name| {
-            const entity = @field(controls, name);
-            var lease = ui.lease(entity).?;
-            defer lease.release();
-            const T = @TypeOf(entity).Target;
-            if (@hasField(T, "state")) {
-                const before = lease.value.state;
-                lease.value.state = absurd.any(@FieldType(T, "state"));
-                if (@hasField(@FieldType(T, "state"), "list")) lease.value.state.list = before.list;
-            }
-            lease.value.data = absurd.any(@FieldType(T, "data"));
-            lease.context.notify();
-        }
-    }
-};
-
 const Case = struct {
     ui: gpuzi.Ui,
     app: gpuzi.testing.HeadlessApp,
@@ -321,13 +313,10 @@ const Case = struct {
         const arenas = try gpa.create([3]std.heap.ArenaAllocator);
         for (arenas) |*arena| arena.* = .init(gpa);
         var ui: gpuzi.Ui = try .init(gpa, .{
-            .entities = &.{
-                .of(Wild, 2),             .of(gpuzi.Button, 1), .of(gpuzi.CheckBox, 1),
-                .of(gpuzi.RadioGroup, 1), .of(gpuzi.Select, 1), .of(gpuzi.SelectList, 1),
-                .of(gpuzi.Slider, 1),
-            },
+            .entities = &([_]@TypeOf(Controls.kinds[0]){.of(Wild, 2)} ++ Controls.kinds),
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
-            .images = .{ .count_max = 1, .drawings_bytes_max = 4 << 10 },
+            .images = .{ .count_max = 2, .drawings_bytes_max = 4 << 10 },
+            .sources = .{ .desktop = .{ .name = "Absurd" }, .is_scripted = true },
         });
         errdefer ui.deinit(gpa);
         const image = (try ui.load_image(dot)).image;
@@ -341,7 +330,7 @@ const Case = struct {
         });
         ui.show(root);
         return .{
-            .controls = try Controls.put_in(&ui),
+            .controls = try Controls.put_in(gpa, &ui),
             .ui = ui,
             .app = try .init(gpa, .{ .size = size }),
             .root = root,
@@ -396,17 +385,36 @@ const Case = struct {
         const wheel: gpuzi.testing.Point = .{ .x = 0, .y = prng.floatNorm(f32) * 200 };
         const key: gpuzi.testing.Key = @fromBackingInt(15);
         const strokes = [_]gpuzi.testing.Stroke{
-            gpuzi.testing.stroke("tab"),  gpuzi.testing.stroke("space"),
-            gpuzi.testing.stroke("down"), gpuzi.testing.stroke("end"),
+            gpuzi.testing.stroke("tab"),   gpuzi.testing.stroke("space"),
+            gpuzi.testing.stroke("down"),  gpuzi.testing.stroke("end"),
+            gpuzi.testing.stroke("enter"), gpuzi.testing.stroke("escape"),
+            gpuzi.testing.stroke("right"), gpuzi.testing.stroke("backspace"),
+            gpuzi.testing.stroke("a"),
         };
         const stroke = strokes[prng.uintLessThan(usize, strokes.len)];
+        const presses_left = prng.uintLessThan(u32, 4) > 0;
+        const button: gpuzi.testing.MouseButton = if (presses_left) .left else .right;
         try case.run(&.{
             .{ .focus_gained = {} },
             .{ .pointer_entered = place },
-            .{ .button_pressed = .left },
+            .{ .button_pressed = button },
             .{ .pointer_moved = .{ .x = place.x + 9, .y = place.y } },
-            .{ .button_released = .left },
+            .{ .button_released = button },
             .{ .scrolled = wheel },
+            .{ .key_pressed = .{ .key = key, .stroke = stroke } },
+            .{ .key_released = key },
+        });
+        if (prng.boolean()) {
+            // A timer does it too, and what it opens is used below.
+            var lease = case.ui.lease(case.root).?;
+            defer lease.release();
+            // Without a timer free nobody does.
+            _ = lease.context.timers().after(lease.context.on(.hear), 1) catch {};
+        }
+        try case.run(&.{});
+        try case.run(&.{
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
             .{ .key_pressed = .{ .key = key, .stroke = stroke } },
             .{ .key_released = key },
         });
@@ -444,7 +452,14 @@ const Case = struct {
         case.say(case.root, null);
         case.say(case.inner, null);
         try case.run(&.{ .pointer_left, .focus_lost });
-        return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(case.app.shown()));
+        var hasher: std.hash.Wyhash = .init(0);
+        for (case.app.shown()) |shown| {
+            var seen = shown;
+            // One that left the atlas and came back is in another place of it, and looks the same.
+            if (seen.kind == .letter or seen.kind == .picture) seen.parameters[0..2].* = @splat(0);
+            hasher.update(std.mem.asBytes(&seen));
+        }
+        return hasher.final();
     }
 };
 
@@ -459,12 +474,12 @@ fn run_seed(gpa: std.mem.Allocator, seed: u64) !void {
         case.say(case.root, prng.int(u64));
         if (prng.boolean()) case.say(case.inner, prng.int(u64));
         if (prng.boolean()) {
-            _ = case.arenas[2].reset(.retain_capacity);
+            // What it was given before stays: its list or its menu may be open.
             case.controls.change(&case.ui, .{
                 .prng = prng,
                 .arena = case.arenas[2].allocator(),
                 .odds = 3,
-                .handler = case.root.on(.hear),
+                .handler = case.root.on(.hear_control),
                 .image = .none,
             });
         }

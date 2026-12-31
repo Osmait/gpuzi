@@ -372,7 +372,7 @@ pub fn Context(comptime T: type) type {
         /// What scrolls in the element of this view with that key goes to that place, across and
         /// down from its start, as `scroll_of` says it, or as close as there is content. Now, or in
         /// the first frame that has it. A list with rows of any height has `reveal_row` for this,
-        /// and stays where it is.
+        /// and stays where it is. So does everything when one of both is not a number.
         pub fn scroll_to(context: *Self, key: u64, offset: [2]f64) void {
             context.inner.scroll_to(context.entity, key, offset);
         }
@@ -1350,10 +1350,11 @@ pub const Store = struct {
         store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .is_whole = true });
     }
 
-    /// An element of `entity` is scrolled that far, across and down.
+    /// An element of `entity` is scrolled that far, across and down. What is not a number, as what
+    /// comes out of a division by nothing, is no place, and it stays where it is.
     pub fn scroll_to(store: *Store, entity: anytype, key: u64, offset: [2]f64) void {
         comptime require_view(@TypeOf(entity).Target);
-        for (offset) |each| assert(std.math.isFinite(each));
+        for (offset) |each| if (!std.math.isFinite(each)) return;
         store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .offset = offset });
     }
 
@@ -1362,17 +1363,17 @@ pub const Store = struct {
     /// caret. The last wish counts.
     pub fn move_rows(store: *Store, entity: anytype, key: u64, move: RowsAsked) void {
         comptime require_view(@TypeOf(entity).Target);
-        assert(move.from <= move.bytes.len);
+        const size: u32 = @intCast(move.bytes.len);
         store.row_move = .{
             .id = .{ .view = entity.handle, .key = key },
             .to = move.to,
             .rows = move.rows,
             .extends = move.extends,
-            .from = move.from,
+            .from = @min(move.from, size),
             .is_new_column = move.is_new_column,
             .tag = move.tag,
             .text_hash = Fingerprint.hash_of(move.bytes),
-            .text_size = @intCast(move.bytes.len),
+            .text_size = size,
         };
     }
 

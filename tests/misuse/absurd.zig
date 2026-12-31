@@ -59,6 +59,12 @@ pub const Generator = struct {
         if (T == gpuzi.Image) return if (prng.boolean()) generator.image else .none;
         if (T == f32) return generator.number(usual);
         if (T == []const u8) return texts[prng.uintLessThan(usize, texts.len)];
+        if (T == [:0]const u8) {
+            const words = generator.any([]const u8);
+            const room = generator.arena.allocSentinel(u8, words.len, 0) catch unreachable;
+            @memcpy(room, words);
+            return room;
+        }
         // One that gets something. Whatever it is, the function takes nothing.
         if (comptime is_handler(T)) return .{
             .function = generator.handler.function,
