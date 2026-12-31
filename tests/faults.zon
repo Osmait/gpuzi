@@ -2990,6 +2990,15 @@
         .failure = "error: MovedIsAnother",
     },
     .{
+        .name = "steep_edge_loses_its_far_part",
+        .layer = "scene",
+        .file = "strips.zig",
+        .find = "const far = @select(f32, crosses, per_part * (right - middle), none_at_all);",
+        .replace = "const far = none_at_all;",
+        .system = "strips",
+        .failure = "error: LineTooWide",
+    },
+    .{
         .name = "strip_goes_over_the_next_one",
         .layer = "scene",
         .file = "strips.zig",

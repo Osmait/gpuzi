@@ -658,8 +658,13 @@ gpuzi.Pen: struct, used through its functions
   fn arc(*Pen, [2]f32, [2]f32, f32, f32) error{DescriptionFull}!void
   fn ellipse(*Pen, [2]f32, [2]f32) error{DescriptionFull}!void
   fn rectangle(*Pen, [2]f32, [2]f32) error{DescriptionFull}!void
+  fn box(*Pen, [2]f32, [2]f32, DrawingBoxLook) error{DescriptionFull}!void
   fn close(*Pen) error{DescriptionFull}!void
   fn paint(*Pen, DrawingLook) error{DescriptionFull}!void
+
+gpuzi.DrawingBoxLook: struct
+  color: Color
+  radius: f32
 
 gpuzi.DrawingLook: struct
   fill: ?DrawingFill
@@ -2014,6 +2019,7 @@ gpuzi.low.Scene: struct, used through its functions
   fn add_inner_shadow(*low.Scene, low.InnerShadow) error{SceneFull}!void
   fn add_pattern(*low.Scene, low.PatternedBox) error{SceneFull}!void
   fn add_video_in(*low.Scene, low.Video, low.Clip) error{SceneFull}!void
+  fn add_box_in(*low.Scene, Rect, f32, Color, low.Clip) error{SceneFull}!void
   fn add_scaled(*low.Scene, []const testing.Primitive, f32) error{SceneFull}!void
 
 gpuzi.low.Rectangle: struct

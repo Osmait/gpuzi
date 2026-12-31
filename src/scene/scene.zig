@@ -909,6 +909,26 @@ pub const Scene = struct {
         });
     }
 
+    /// A box of one color in this clip, and not in the ones of this scene.
+    pub fn add_box_in(
+        scene: *Scene,
+        bounds: Rect,
+        radius: f32,
+        color: Color,
+        clip: Clip,
+    ) error{SceneFull}!void {
+        bounds.check();
+        assert(radius >= 0 and std.math.isFinite(radius));
+        try scene.add(.from(bounds), .{
+            .bounds = corner_and_size(bounds),
+            .clip = clip,
+            .parameters = .{ radius, 0, 0, 0 },
+            .color = color,
+            .border_color = .transparent,
+            .kind = .rectangle,
+        });
+    }
+
     /// Adds what another scene holds, in the pixels of a screen that has `scale` of them for each
     /// unit. The clips of this one do not cut it.
     pub fn add_scaled(scene: *Scene, others: []const Primitive, scale: f32) error{SceneFull}!void {

@@ -329,7 +329,8 @@ pub const StripsSystem = struct {
     ) !u64 {
         if (writer.is_wrong) return error.TakenForWrong;
         var shapes: drawing.Shapes = .{ .words = writer.words[0..writer.count] };
-        const shape = shapes.next() orelse return error.ShapeLost;
+        const next = shapes.next() orelse return error.ShapeLost;
+        const shape = next.shape;
         if (shapes.next() != null) return error.TwoShapes;
         const outline: strips.Outline = .{
             .words = shape.outline,

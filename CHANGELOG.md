@@ -10,6 +10,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 **Added**
 
 - The guide has a whole window without a strip for its title, with the three buttons of a Mac inside of its side bar.
+- `Pen.box` paints a box of one color in a drawing, for thousands of them (ADR 0156). A heat map of 14,400 tiles takes
+  0.7 ms for a frame, and 3.1 with an element for each one.
 - `reserve`, `reserve_aligned` and `release`: what an app reserves for its own limits takes memory only when it is
   used, also in a `safe` build.
 
@@ -43,6 +45,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Where somebody writes is looked for when something changed, and not in each turn of the loop.
 - A shape that moves inside of its drawing is not worked out again, and each one costs what it takes and not what the
   drawing does (ADR 0155). Moving a map of 3,000 curves takes 0.3 ms for a frame instead of 7.8.
+- The edges of a shape that go down more than across are worked out four pixels at a time. Twelve charts of 1,300 points
+  that change in each frame take 6.2 ms instead of 11.
 
 **Fixed**
 

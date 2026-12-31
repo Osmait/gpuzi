@@ -115,7 +115,14 @@ pub const Drawings = struct {
             .is_full = is_full,
         };
         var rest = shapes;
-        while (rest.next()) |shape| {
+        while (rest.next()) |next| {
+            const shape = switch (next) {
+                .shape => |shape| shape,
+                .boxes => |boxes| {
+                    try add_boxes(boxes, place, target);
+                    continue;
+                },
+            };
             if (shape.fill) |fill| {
                 const outline = outline_of(&shape, place, null);
                 const look: Look = .of(fill.color, fill.gradient, place);
@@ -129,6 +136,43 @@ pub const Drawings = struct {
             }
         }
         if (painter.is_missing) return error.UploadsFull;
+    }
+
+    /// Their edges are on whole pixels, as those of an element.
+    fn add_boxes(
+        boxes: []const drawing.Box,
+        place: Place,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        const clip = place.seen();
+        const before = place.before;
+        const stretch = [2]f64{ before.a, before.d };
+        const start = [2]f64{ before.e, before.f };
+        for (boxes) |box| {
+            const color = faded(box.color, place.opacity);
+            if (color.alpha == 0 or box.size[0] == 0 or box.size[1] == 0) continue;
+            var edges: [4]f32 = undefined;
+            for (0..2) |axis| {
+                const near = start[axis] + box.corner[axis] * stretch[axis];
+                const far = near + box.size[axis] * stretch[axis];
+                edges[axis] = place.corner[axis] + whole_pixel(near * place.scale);
+                const end = place.corner[axis] + whole_pixel(far * place.scale);
+                edges[axis + 2] = @max(end - edges[axis], 1);
+            }
+            try target.add_box_in(.{
+                .x = edges[0],
+                .y = edges[1],
+                .width = edges[2],
+                .height = edges[3],
+            }, @min(box.radius * place.scale, far_away), color, clip);
+        }
+    }
+
+    /// Further than any screen, and a place that a number can still say to the pixel.
+    const far_away = 1 << 22;
+
+    fn whole_pixel(place: f64) f32 {
+        return @floatCast(@round(std.math.clamp(place, -far_away, far_away)));
     }
 
     /// What is worked out of a shape, in pixels from the corner of the drawing. A small one is

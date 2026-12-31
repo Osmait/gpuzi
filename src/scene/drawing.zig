@@ -48,6 +48,23 @@ pub const Look = struct {
     line: ?Line = null,
 };
 
+/// Of a box that is only one color. It is the fast way to draw thousands of them.
+pub const BoxLook = struct {
+    color: scene.Color,
+    /// In points, however much the drawing is stretched.
+    radius: f32 = 0,
+};
+
+/// A box as it travels.
+pub const Box = extern struct {
+    corner: [2]f32,
+    size: [2]f32,
+    radius: f32,
+    color: scene.Color,
+
+    const words = @divExact(@sizeOf(Box), @sizeOf(u32));
+};
+
 /// More points than this would not be a pattern that anybody sees.
 pub const dashes_max = 16;
 
@@ -83,12 +100,19 @@ const Head = extern struct {
     const size = @divExact(@sizeOf(Head), @sizeOf(u32));
 };
 
+/// Before the boxes that go one after the other are this mark and how many they are. No outline is
+/// as long as the mark says.
+const boxes_head_size = 2;
+const boxes_mark = std.math.maxInt(u32);
+
 /// Writes shapes one after the other: first an outline and then how it looks.
 pub const Writer = struct {
     words: []u32,
     count: u32 = 0,
     /// Where the outline that is being written starts.
     outline: ?u32 = null,
+    /// Where the boxes start, when the last thing that was written is one.
+    boxes: ?u32 = null,
     /// Where the pen is.
     at: [2]f32 = .{ 0, 0 },
     is_open: bool = false,
@@ -166,6 +190,33 @@ pub const Writer = struct {
         try writer.close();
     }
 
+    /// A whole shape, over what is before it. An outline that nobody painted is left out.
+    pub fn box(writer: *Writer, corner: [2]f32, size: [2]f32, look: BoxLook) Error!void {
+        writer.finish();
+        const head_size: u32 = if (writer.boxes == null) boxes_head_size else 0;
+        if (writer.words.len - writer.count < head_size + Box.words) return error.NoRoom;
+        const first = writer.boxes orelse writer.count;
+        if (writer.boxes == null) {
+            writer.words[first..][0..boxes_head_size].* = .{ boxes_mark, 0 };
+            writer.boxes = first;
+            writer.count += boxes_head_size;
+        }
+        const drawn: Box = .{
+            .corner = corner,
+            .size = size,
+            .radius = look.radius,
+            .color = look.color,
+        };
+        for ([_]f32{ corner[0], corner[1], size[0], size[1], look.radius }, 0..) |number, index| {
+            const is_right = std.math.isFinite(number) and (index < 2 or number >= 0);
+            if (!is_right) writer.is_wrong = true;
+        }
+        const target = writer.words[writer.count..][0..Box.words];
+        @memcpy(std.mem.sliceAsBytes(target), std.mem.asBytes(&drawn));
+        writer.count += Box.words;
+        writer.words[first + 1] += 1;
+    }
+
     /// Back to where this part of the outline started, which ends it. The next one starts wherever
     /// it says.
     pub fn close(writer: *Writer) Error!void {
@@ -208,6 +259,7 @@ pub const Writer = struct {
         const outline = writer.outline orelse return;
         writer.count = outline - Head.size;
         writer.outline = null;
+        writer.is_open = false;
     }
 
     fn refuse(writer: *Writer) void {
@@ -219,6 +271,7 @@ pub const Writer = struct {
             if (writer.words.len - writer.count < Head.size) return error.NoRoom;
             writer.count += Head.size;
             writer.outline = writer.count;
+            writer.boxes = null;
         }
         const size: u32 = @intCast(1 + 2 * points.len);
         if (writer.words.len - writer.count < size) return error.NoRoom;
@@ -321,13 +374,25 @@ pub const Shape = struct {
     }
 };
 
+/// What a `Writer` wrote, in its order.
 pub const Shapes = struct {
     words: []const u32,
     at: u32 = 0,
 
-    pub fn next(shapes: *Shapes) ?Shape {
+    pub const Next = union(enum) { shape: Shape, boxes: []const Box };
+
+    pub fn next(shapes: *Shapes) ?Next {
         if (shapes.at == shapes.words.len) return null;
         const words = shapes.words[shapes.at..];
+        if (words[0] == boxes_mark) {
+            const size = words[1] * Box.words;
+            shapes.at += boxes_head_size + size;
+            return .{ .boxes = @ptrCast(words[boxes_head_size..][0..size]) };
+        }
+        return .{ .shape = shapes.next_shape(words) };
+    }
+
+    fn next_shape(shapes: *Shapes, words: []const u32) Shape {
         const head = std.mem.bytesToValue(Head, std.mem.sliceAsBytes(words[0..Head.size]));
         const size = Head.size + head.outline_size + head.dashes_count;
         assert(size <= words.len);
@@ -374,16 +439,62 @@ test "drawing: what was written comes out, one shape after the other" {
     writer.finish();
     try std.testing.expect(!writer.is_wrong);
     var shapes: Shapes = .{ .words = words[0..writer.count] };
-    const first = shapes.next().?;
+    const first = shapes.next().?.shape;
     try std.testing.expectEqual(null, first.fill);
     try std.testing.expectEqual(3, first.line.?.width);
     try std.testing.expectEqual(.round, first.line.?.cap);
     try std.testing.expectEqual(2, first.dashes.len);
     try std.testing.expectEqual(6, first.outline.len);
-    const second = shapes.next().?;
+    const second = shapes.next().?.shape;
     try std.testing.expectEqual(.evenodd, second.fill.?.rule);
     try std.testing.expectEqual(null, second.line);
     try std.testing.expectEqual(null, shapes.next());
+}
+
+test "drawing: boxes that follow each other travel together, and in their order" {
+    var words: [100]u32 = undefined;
+    var writer: Writer = .{ .words = &words };
+    const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
+    try writer.box(.{ 1, 2 }, .{ 3, 4 }, .{ .color = red, .radius = 5 });
+    // Nobody painted this one, so it does not come between them.
+    try writer.line(.{ 9, 9 });
+    try writer.box(.{ 6, 7 }, .{ 8, 0 }, .{ .color = red });
+    try writer.rectangle(.{ 0, 0 }, .{ 1, 1 });
+    try writer.paint(.{ .fill = .{ .color = red } });
+    try writer.box(.{ -1, 0 }, .{ 1, 1 }, .{ .color = red });
+    try std.testing.expect(!writer.is_wrong);
+    var shapes: Shapes = .{ .words = words[0..writer.count] };
+    var boxes = shapes.next().?.boxes;
+    // The outline that was left out ended the first ones.
+    try std.testing.expectEqual(1, boxes.len);
+    try std.testing.expectEqual([2]f32{ 1, 2 }, boxes[0].corner);
+    try std.testing.expectEqual([2]f32{ 3, 4 }, boxes[0].size);
+    try std.testing.expectEqual(5, boxes[0].radius);
+    try std.testing.expectEqual(red, boxes[0].color);
+    boxes = shapes.next().?.boxes;
+    try std.testing.expectEqual(1, boxes.len);
+    try std.testing.expectEqual([2]f32{ 6, 7 }, boxes[0].corner);
+    try std.testing.expect(shapes.next().? == .shape);
+    try std.testing.expectEqual(1, shapes.next().?.boxes.len);
+    try std.testing.expectEqual(null, shapes.next());
+}
+
+test "drawing: many boxes take one head, and one that makes no sense is noticed" {
+    var words: [boxes_head_size + 3 * Box.words]u32 = undefined;
+    var writer: Writer = .{ .words = &words };
+    const look: BoxLook = .{ .color = .transparent };
+    for (0..3) |_| try writer.box(.{ 0, 0 }, .{ 1, 1 }, look);
+    try std.testing.expectError(error.NoRoom, writer.box(.{ 0, 0 }, .{ 1, 1 }, look));
+    var shapes: Shapes = .{ .words = &words };
+    try std.testing.expectEqual(3, shapes.next().?.boxes.len);
+    try std.testing.expectEqual(null, shapes.next());
+    const nan = std.math.nan(f32);
+    for ([_][5]f32{ .{ nan, 0, 1, 1, 0 }, .{ 0, 0, -1, 1, 0 }, .{ 0, 0, 1, 1, -1 } }) |wrong| {
+        writer = .{ .words = &words };
+        const size = wrong[2..4].*;
+        try writer.box(wrong[0..2].*, size, .{ .color = .transparent, .radius = wrong[4] });
+        try std.testing.expect(writer.is_wrong);
+    }
 }
 
 test "drawing: a number that is not one is noticed, and so is the end of the room" {
@@ -416,7 +527,7 @@ test "drawing: an arc of any number of turns stays on its circle and ends where 
         try writer.paint(.{ .fill = .{ .color = .transparent } });
         try std.testing.expect(!writer.is_wrong);
         var shapes: Shapes = .{ .words = words[0..writer.count] };
-        const outline = shapes.next().?.outline;
+        const outline = shapes.next().?.shape.outline;
         // A move, and then only curves.
         var at: path.Point = .{ .x = @bitCast(outline[1]), .y = @bitCast(outline[2]) };
         var turned: f64 = 0;

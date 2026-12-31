@@ -363,6 +363,7 @@ See [limits.md](limits.md).
 ## What is not here
 
 `Builder.open_drawing` draws lines and curves of your own. [chat_view.zig](../../examples/chat_view.zig) makes
-a chart with it. `shadow`, `opacity`, `turn` and `clips` are fields of `Element`, with a comment for each one
+a chart with it. For thousands of plain boxes, such as a heat map, `Pen.box` costs much less than an element or an
+outline for each one. They take six `drawing_words` each, and nobody can point at one of them. `shadow`, `opacity`, `turn` and `clips` are fields of `Element`, with a comment for each one
 in [element.zig](../../src/core/element.zig). With `shadow_spread`, in
 `paint`, a shadow without blur is a ring around its box.

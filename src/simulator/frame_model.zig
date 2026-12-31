@@ -668,11 +668,18 @@ pub fn space_of(seed: u32) ?[2]f32 {
 
 /// From none to three shapes of some lines each.
 pub fn draw_with(pen: anytype, seed: u32) !void {
+    const color: scene.Color = .{ .red = 7, .green = @intCast(seed), .blue = 0 };
     for (0..seed % 4) |shape| {
+        if ((seed + shape) % 5 == 0) {
+            const side: f32 = @floatFromInt(seed % 9);
+            for (0..1 + seed % 3) |index| {
+                try pen.box(.{ @floatFromInt(index), side }, .{ side, 2 }, .{ .color = color });
+            }
+            continue;
+        }
         for (0..2 + (seed + shape) % 3) |index| {
             try pen.line(.{ @floatFromInt(index), @floatFromInt(seed % 7) });
         }
-        const color: scene.Color = .{ .red = 7, .green = @intCast(seed), .blue = 0 };
         try pen.paint(if (shape == 1)
             .{ .line = .{ .color = color, .dashes = &.{ 1, 2 } } }
         else

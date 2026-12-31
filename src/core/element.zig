@@ -313,6 +313,19 @@ pub const Pen = struct {
         pen.keep();
     }
 
+    /// A box of one color, over what is before it. This is the fast way to draw thousands of them:
+    /// it is no outline, and one that was not painted yet is left out.
+    pub fn box(
+        pen: *Pen,
+        corner: [2]f32,
+        size: [2]f32,
+        look: scene.drawing.BoxLook,
+    ) Error!void {
+        pen.writer.box(corner, size, look) catch return pen.refuse();
+        pen.keep();
+        pen.end_shape();
+    }
+
     /// Back to where this part of the outline started, which ends it. The next one starts wherever
     /// it says.
     pub fn close(pen: *Pen) Error!void {
@@ -324,6 +337,11 @@ pub const Pen = struct {
     pub fn paint(pen: *Pen, look: scene.drawing.Look) Error!void {
         pen.writer.paint(look) catch return pen.refuse();
         pen.keep();
+        pen.end_shape();
+    }
+
+    /// What is written until here belongs to the drawing.
+    fn end_shape(pen: *Pen) void {
         const drawing = &pen.builder.drawings[pen.index];
         drawing.count = pen.writer.count;
         drawing.is_wrong = pen.writer.is_wrong;

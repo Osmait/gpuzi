@@ -201,6 +201,10 @@ const Making = struct {
                     else => try pen.rectangle(absurd.any(Place), absurd.any(Place)),
                 }
             }
+            if (making.prng.uintLessThan(u32, 5) == 0) {
+                const look = absurd.any(gpuzi.DrawingBoxLook);
+                try pen.box(absurd.any([2]f32), absurd.any([2]f32), look);
+            }
             if (making.prng.boolean()) try pen.close();
             try pen.paint(absurd.any(gpuzi.DrawingLook));
         }

@@ -94,7 +94,7 @@ fn measure_line(arena: std.mem.Allocator, noise: f32) !u64 {
         .join = .round,
     } });
     var shapes: scene.drawing.Shapes = .{ .words = writer.words[0..writer.count] };
-    const shape = shapes.next().?;
+    const shape = shapes.next().?.shape;
     const outline: scene.strips.Outline = .{
         .words = shape.outline,
         .line = shape.line_of(),

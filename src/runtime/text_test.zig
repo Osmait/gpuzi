@@ -370,7 +370,7 @@ test "text: the outline of a letter covers what its picture does" {
         const width: u32 = @intFromFloat(@ceil(reach.right * size) - left);
         const height: u32 = @intFromFloat(@ceil(reach.bottom * size) - top);
         const outline: scene.strips.Outline = .{
-            .words = shapes.next().?.outline,
+            .words = shapes.next().?.shape.outline,
             .line = null,
             .before = .{ .a = size, .d = size, .e = -left, .f = -top },
             .matrix = .{},

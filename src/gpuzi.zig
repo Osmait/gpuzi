@@ -148,6 +148,8 @@ pub const SpringFeel = core.SpringFeel;
 pub const Drawing = core.Drawing;
 /// Draws lines and shapes: `Builder.open_drawing` gives it.
 pub const Pen = core.Pen;
+/// The color of `Pen.box`.
+pub const DrawingBoxLook = scene.drawing.BoxLook;
 /// How `Pen.paint` paints a shape.
 pub const DrawingLook = scene.drawing.Look;
 pub const DrawingFill = scene.drawing.Fill;

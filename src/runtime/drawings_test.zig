@@ -544,3 +544,52 @@ test "drawings: a shape with a point as far as a number goes is still seen" {
         }
     }
 }
+
+test "drawings: a box goes to whole pixels, inside of its drawing, and brings no pixels" {
+    var bench: Bench = try .init(.smallest, .smallest);
+    defer bench.deinit();
+    const blue: scene.Color = .{ .red = 1, .green = 2, .blue = 200 };
+    var writer: scene.drawing.Writer = .{ .words = bench.words };
+    try writer.box(.{ 1, 2 }, .{ 3.3, 4 }, .{ .color = blue, .radius = 2 });
+    // Thinner than a pixel, without any size, without color, out of the drawing and out of sight.
+    try writer.box(.{ 5, 5 }, .{ 0.01, 1 }, .{ .color = blue });
+    try writer.box(.{ 5, 5 }, .{ 0, 1 }, .{ .color = blue });
+    try writer.box(.{ 5, 5 }, .{ 1, 1 }, .{ .color = .transparent });
+    try writer.box(.{ 300, 0 }, .{ 9, 9 }, .{ .color = blue });
+    try writer.box(.{ 0, 48 }, .{ 9, 1 }, .{ .color = blue });
+    // As large as a number may be.
+    const huge = std.math.floatMax(f32);
+    try writer.box(.{ -huge, -huge }, .{ huge, huge }, .{ .color = blue, .radius = huge });
+    try writer.box(.{ -10, -10 }, .{ huge, huge }, .{ .color = blue, .radius = huge });
+    bench.target.clear();
+    bench.glyphs.start_frame(0, bench.staging);
+    const place: Drawings.Place = .{
+        .corner = .{ 100, 50 },
+        .width = 200,
+        .height = 80,
+        .clip = .{ .left = 0, .top = 0, .right = 1_000, .bottom = 120 },
+        .opacity = 0.5,
+        .before = .{ .a = 2, .e = 1 },
+        .scale = 1.5,
+    };
+    const shapes: scene.drawing.Shapes = .{ .words = bench.words[0..writer.count] };
+    // Also when the frame can bring no more pixels.
+    try bench.drawings.paint(shapes, place, true, &bench.glyphs, &bench.target);
+    try expect_equal(0, bench.glyphs.uploads().len);
+    const painted = bench.target.items();
+    try expect_equal(3, painted.len);
+    const first = painted[0];
+    try expect_equal(.rectangle, first.kind);
+    // From 4.5 to 14.4, and from 3 to 9.
+    try expect_equal([4]f32{ 105, 53, 9, 6 }, first.bounds);
+    try expect_equal(3, first.parameters[0]);
+    try expect_equal(128, first.color.alpha);
+    try expect_equal([4]f32{ 117, 58, 1, 1 }, painted[1].bounds);
+    for (painted) |primitive| {
+        try expect_equal(100, primitive.clip.left);
+        try expect_equal(300, primitive.clip.right);
+        try expect_equal(120, primitive.clip.bottom);
+    }
+    const whole = painted[2].bounds;
+    try std.testing.expect(whole[0] <= 100 and whole[0] + whole[2] >= 300);
+}

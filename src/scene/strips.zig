@@ -353,18 +353,106 @@ pub const Raster = struct {
         const top = @max(a.y, 0);
         const bottom = @min(b.y, part_rows);
         if (top >= bottom) return;
-        const slope = (b.x - a.x) / (b.y - a.y);
-        const least = @min(a.x, b.x);
-        const most = @max(a.x, b.x);
-        var y = top;
-        var x = std.math.clamp(a.x + (y - a.y) * slope, least, most);
-        for (@as(u32, @intFromFloat(top))..part_rows) |row| {
-            if (y >= bottom) break;
-            const next = @min(bottom, @as(f32, @floatFromInt(row + 1)));
-            const to = std.math.clamp(a.x + (next - a.y) * slope, least, most);
-            raster.in_row(row, @min(x, to), @max(x, to), (next - y) * sign);
+        const way: Way = .{
+            .a = a,
+            .top = top,
+            .bottom = bottom,
+            .slope = (b.x - a.x) / (b.y - a.y),
+            .least = @min(a.x, b.x),
+            .most = @max(a.x, b.x),
+            .sign = sign,
+        };
+        const wide: f32 = @floatFromInt(raster.width * parts);
+        // Most of them: the sides of a line that goes up and down, and of letters.
+        const is_steep = @abs(way.slope) <= 1 and way.least >= 0 and way.most < wide - 2;
+        if (is_steep) raster.trace_steep(&way) else raster.trace_rows(&way);
+    }
+
+    /// An edge in one strip, in parts of a pixel.
+    const Way = struct {
+        a: Point,
+        top: f32,
+        bottom: f32,
+        slope: f32,
+        least: f32,
+        most: f32,
+        sign: f32,
+
+        inline fn across(way: *const Way, y: Column) Column {
+            const x = @as(Column, @splat(way.a.x)) +
+                (y - @as(Column, @splat(way.a.y))) * @as(Column, @splat(way.slope));
+            return @max(@as(Column, @splat(way.least)), @min(x, @as(Column, @splat(way.most))));
+        }
+    };
+
+    fn trace_rows(raster: *Raster, way: *const Way) void {
+        var y = way.top;
+        var x = std.math.clamp(way.a.x + (y - way.a.y) * way.slope, way.least, way.most);
+        for (@as(u32, @intFromFloat(way.top))..part_rows) |row| {
+            if (y >= way.bottom) break;
+            const next = @min(way.bottom, @as(f32, @floatFromInt(row + 1)));
+            const along = way.a.x + (next - way.a.y) * way.slope;
+            const to = std.math.clamp(along, way.least, way.most);
+            raster.in_row(row, @min(x, to), @max(x, to), (next - y) * way.sign);
             y = next;
             x = to;
+        }
+    }
+
+    /// The same as `trace_rows`, bit by bit, with all the rows at once. In each one the edge is in
+    /// one part or in two, because it goes down at least as much as it goes across.
+    fn trace_steep(raster: *Raster, way: *const Way) void {
+        const one: Column = @splat(1);
+        const numbers: Column = comptime numbers: {
+            var numbers: [part_rows]f32 = undefined;
+            for (&numbers, 0..) |*number, row| number.* = row;
+            break :numbers numbers;
+        };
+        const top: Column = @splat(way.top);
+        const bottom: Column = @splat(way.bottom);
+        // Rows that it does not reach go down by nothing.
+        const y = @min(@max(numbers, top), bottom);
+        const next = @min(@max(numbers + one, top), bottom);
+        const rest = (next - y) * @as(Column, @splat(way.sign));
+        const x = way.across(y);
+        const to = way.across(next);
+        const left = @min(x, to);
+        const right = @max(x, to);
+        const first = @floor(left);
+        const middle = first + one;
+        const crosses = right > middle;
+        const none_at_all: Column = @splat(0);
+
+        // In the first part, and in the one after it.
+        const end = @select(f32, crosses, middle, right);
+        const long = @select(f32, crosses, right - left, one);
+        const per_part = rest / long;
+        const near = @select(f32, crosses, per_part * (end - left), rest);
+        const near_inside = one - ((left + end) / @as(Column, @splat(2)) - first);
+        const far = @select(f32, crosses, per_part * (right - middle), none_at_all);
+        const far_inside = one - ((middle + right) / @as(Column, @splat(2)) - middle);
+        const added = [_]Column{
+            near * near_inside,
+            near * (one - near_inside),
+            far * far_inside,
+            far * (one - far_inside),
+        };
+
+        const low: u32 = @intFromFloat(@reduce(.Min, first));
+        const high = @as(u32, @intFromFloat(@reduce(.Max, first))) + 2;
+        for (raster.touched[low / (cell * parts) .. high / (cell * parts) + 1]) |*touched| {
+            touched.* = true;
+        }
+        for (raster.sums[low .. high + 1], low..) |*sum, index| {
+            const away = @as(Column, @splat(@floatFromInt(index))) - first;
+            const here = away == none_at_all;
+            const beside = away == one;
+            var total: Column = sum.*;
+            total += @select(f32, here, added[0], none_at_all);
+            total += @select(f32, beside, added[1], none_at_all);
+            total += @select(f32, beside, added[2], none_at_all);
+            total += @select(f32, away == one + one, added[3], none_at_all);
+            sum.* = total;
         }
     }
 
@@ -586,6 +674,56 @@ test "strips: a square is even between its edges, and half a pixel is half cover
         const at = (even.sheet[1] + row) * sheet_width + even.sheet[0];
         try std.testing.expectEqual(byte, result.pixels[at]);
     }
+}
+
+test "strips: a steep edge gives the same with all the rows at once as one by one" {
+    const allocator = std.testing.allocator;
+    const limits: Limits = .{ .width_max = 32, .height_max = 32 };
+    var one: Raster = try .init(allocator, limits);
+    defer one.deinit(allocator);
+    var other: Raster = try .init(allocator, limits);
+    defer other.deinit(allocator);
+    one.width = 32;
+    other.width = 32;
+    var prng: stdx.Prng = .init(155);
+    var crossed: u32 = 0;
+    for (0..20_000) |round| {
+        var numbers: [4]f32 = undefined;
+        // Some are on whole parts, where one part ends and the next one starts.
+        const is_whole = round % 4 == 0;
+        for (&numbers) |*number| {
+            const value: f32 = @floatFromInt(prng.below(1 << 16));
+            number.* = if (is_whole) @floor(value / 4_096) else value / 4_096;
+        }
+        const top = numbers[0];
+        const bottom = @min(part_rows, top + numbers[1]);
+        if (top >= bottom) continue;
+        const slope = (numbers[2] - 8) / 8;
+        const a: Point = .{ .x = 40 + numbers[3], .y = top - 3 };
+        const b = a.x + slope * (bottom + 2 - a.y);
+        const way: Raster.Way = .{
+            .a = a,
+            .top = top,
+            .bottom = bottom,
+            .slope = slope,
+            .least = @min(a.x, b),
+            .most = @max(a.x, b),
+            .sign = if (round % 2 == 0) 1 else -1,
+        };
+        one.trace_steep(&way);
+        other.trace_rows(&way);
+        for (one.sums, other.sums) |mine, theirs| {
+            const same = @as(Column, mine) == @as(Column, theirs);
+            try std.testing.expect(@reduce(.And, same));
+        }
+        for (one.touched, other.touched) |mine, theirs| try std.testing.expect(mine or !theirs);
+        crossed += @intFromBool(@abs(slope) > 0.5);
+        if (round % 8 == 7) for ([_]*Raster{ &one, &other }) |raster| {
+            @memset(raster.sums, no_sums);
+            @memset(raster.touched, false);
+        };
+    }
+    try std.testing.expect(crossed > 1_000);
 }
 
 test "strips: with room for few edges it comes out the same" {
