@@ -3668,6 +3668,15 @@
         .failure = "misuse: ReaderGetsNoText",
     },
     .{
+        .name = "caret_that_moves_unseen",
+        .layer = "elements",
+        .file = "text_field.zig",
+        .find = "            context.notify();\n        }\n\n        pub fn act_area",
+        .replace = "        }\n\n        pub fn act_area",
+        .system = "whole_app.gallery",
+        .failure = "LooksDifferentDescribedAgain",
+    },
+    .{
         .name = "frame_that_changed_is_not_painted",
         .layer = "runtime",
         .file = "kept_ink.zig",

@@ -157,6 +157,7 @@ const rest_ms = 4_000;
 const moments_per_action = 24;
 /// With fewer than these it may be luck.
 const seeds_to_reach_all = 200;
+const rounds_to_judge = 100;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -192,6 +193,7 @@ pub fn main(init: std.process.Init) !void {
     if (checks.items.len == 0) return error.NoSuchApp;
     if (arguments.is_tight) std.debug.print("whole_app: {d} of them were refused something, and " ++
         "{d} had enough\n", .{ refused_seeds, enough_seeds });
+    if (stayed_rounds >= rounds_to_judge) try check_looked();
     const is_mixed = arguments.app.len == 0 or std.mem.eql(u8, arguments.app, Mixed.name);
     if (is_mixed and arguments.seeds >= seeds_to_reach_all) try check_reached();
     if (debug.deinit() == .leak) return error.MemoryLeaked;
@@ -200,6 +202,19 @@ pub fn main(init: std.process.Init) !void {
         try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = text });
     }
     if (arguments.ledger) |path| try ledger.write(init.io, path, checks.items);
+}
+
+/// Rounds that ended before the person left, and in how many of them they looked at a window. Keys
+/// go nowhere without that.
+var stayed_rounds: u32 = 0;
+var looked_rounds: u32 = 0;
+
+fn check_looked() !void {
+    std.debug.print("whole_app: somebody looked at a window in {d} of {d} rounds\n", .{
+        looked_rounds, stayed_rounds,
+    });
+    // A person looks somewhere else too, but not most of the time.
+    if (2 * looked_rounds < stayed_rounds) return error.KeysGoNowhere;
 }
 
 /// A person who never opens a menu would find nothing wrong with it.
@@ -366,13 +381,17 @@ fn use_with(
             .moments = moments,
         };
         const is_last = round + 1 == rounds;
-        if (round % looks_until_it_leaves == 0) person.comes();
+        const leaves = is_last or round % looks_until_it_leaves == looks_until_it_leaves - 1;
+        // Each run is of a new window, which nobody looks at yet.
+        person.comes();
         person.acts(actions_per_look);
         if (is_last) person.resizes_others();
-        if (is_last or round % looks_until_it_leaves == looks_until_it_leaves - 1) person.leaves();
+        if (leaves) person.leaves();
         person.waits(if (is_last) manner.rest_ms else 20);
         now_ns = person.now_ns;
         try app.run(ui.view(), person.moments[0..person.count]);
+        stayed_rounds += @intFromBool(!leaves);
+        looked_rounds += @intFromBool(!leaves and app.queue.state.focused);
         try check_reading(ui, &app);
         is_read_whole = is_read_whole and is_whole(ui, &app);
         if (manner.peak) |peak| peak.note(ui, &app);

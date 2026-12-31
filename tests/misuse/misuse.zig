@@ -425,12 +425,16 @@ const Case = struct {
             _ = lease.context.timers().after(lease.context.on(.hear), 1) catch {};
         }
         try case.run(&.{});
+        // Each run is of a new window: nobody looks at it, and the pointer is not over it.
         try case.run(&.{
+            .{ .focus_gained = {} },
+            .{ .pointer_entered = place },
             .{ .button_pressed = .left },
             .{ .button_released = .left },
             .{ .key_pressed = .{ .key = key, .stroke = stroke } },
             .{ .key_released = key },
         });
+        if (!case.app.queue.state.focused) return error.KeysGoNowhere;
         const reading = case.ui.reading(.main) orelse return;
         var things = reading.things();
         while (things.next()) |thing| {
