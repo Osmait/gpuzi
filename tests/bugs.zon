@@ -2829,6 +2829,13 @@
             .elsewhere = "The painting takes any range. On Linux the reader counts letters and stops at the end, so it was only told a selection that is not there. `TextField` and `TextArea` never say one",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "An app that hid a tooltip with `leave`, or showed it with `show`, while the pointer waited over it was stopped the next time that it appeared",
+            .class = .logic,
+            .checks = .{"test.runtime.menus: a tooltip that the app hides or shows by itself forgets the pointer that waited"},
+            .elsewhere = "A menu that waits over an entry forgets its timer in one place, and no app has the menu itself. No other control keeps a timer",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

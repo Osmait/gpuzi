@@ -776,9 +776,9 @@ pub const Tooltip = struct {
         tooltip.state.timer = context.timers().after(context.on(.show), wait_ns) catch null;
     }
 
+    /// After waiting, or because the app wants it now. Then nobody waits any more.
     pub fn show(tooltip: *Tooltip, context: *Context) void {
-        assert(tooltip.state.bubble == null);
-        tooltip.state.timer = null;
+        tooltip.hide(context);
         if (tooltip.data.view == null) {
             tooltip.state.bubble = context.create(TooltipText, .{ .data = .{
                 .text = tooltip.data.text,
@@ -790,7 +790,6 @@ pub const Tooltip = struct {
     }
 
     pub fn leave(tooltip: *Tooltip, context: *Context) void {
-        tooltip.state.timer = null;
         tooltip.hide(context);
     }
 

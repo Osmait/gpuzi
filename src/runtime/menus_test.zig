@@ -447,6 +447,31 @@ test "menus: a tooltip that stays waits for the pointer to come to it" {
     try expect_equal(0, store.timers.count);
 }
 
+test "menus: a tooltip that the app hides or shows by itself forgets the pointer that waited" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    const tooltip = store.read(case.page).?.state.tooltip;
+    for ([_]bool{ false, true }) |is_shown_by_app| {
+        try case.move(10, 70, 100);
+        try expect_equal(1, store.timers.count);
+        {
+            var lease = store.lease(tooltip).?;
+            defer lease.release();
+            if (is_shown_by_app) {
+                for (0..2) |_| lease.value.show(&lease.context);
+            } else lease.value.leave(&lease.context);
+        }
+        try expect_equal(0, store.timers.count);
+        try expect_equal(@intFromBool(is_shown_by_app), count_of(store, elements.TooltipText));
+        try case.move(300, 200, 100);
+        try case.move(10, 70, 1_000);
+        try expect_equal(1, count_of(store, elements.TooltipText));
+        try case.move(300, 200, 1_000);
+        try expect_equal(0, count_of(store, elements.TooltipText));
+    }
+}
+
 test "menus: a submenu without entries opens, and its arrows do nothing" {
     var case: Case = try .init();
     defer case.deinit();
