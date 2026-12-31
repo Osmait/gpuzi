@@ -13,9 +13,9 @@ pub const Easing = enum {
     /// Slow at both ends, for what moves by itself.
     ease_in_out,
 
-    /// From 0 to 1, for a part of the time from 0 to 1.
-    pub fn apply(easing: Easing, part: f32) f32 {
-        assert(part >= 0 and part <= 1);
+    /// From 0 to 1, for a part of the time from 0 to 1. One outside of that is the nearest of both.
+    pub fn apply(easing: Easing, time: f32) f32 {
+        const part = std.math.clamp(time, 0, 1);
         return switch (easing) {
             .linear => part,
             .ease_out => 1 - (1 - part) * (1 - part) * (1 - part),
@@ -157,5 +157,13 @@ test "transition: every easing starts at 0, ends at 1 and never goes back" {
             try std.testing.expect(now >= last and now <= 1);
             last = now;
         }
+    }
+}
+
+test "transition: a part of the time before its start or after its end is the nearest one" {
+    for (std.enums.values(Easing)) |easing| {
+        try std.testing.expectEqual(0, easing.apply(-0.5));
+        try std.testing.expectEqual(1, easing.apply(1.0001));
+        try std.testing.expectEqual(1, easing.apply(std.math.inf(f32)));
     }
 }

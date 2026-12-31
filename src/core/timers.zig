@@ -40,10 +40,11 @@ pub const Timers = struct {
     }
 
     /// Runs `handler` each time that this much has passed. A run that comes too late is left out,
-    /// and the next ones keep their times.
+    /// and the next ones keep their times. No time at all counts as a millisecond, since otherwise
+    /// the app would never sleep.
     pub fn every(timers: *Timers, handler: Handler, period_ns: u64) error{TimersFull}!Timer {
-        assert(period_ns > 0);
-        return timers.start(handler, period_ns, period_ns);
+        const period = if (period_ns == 0) std.time.ns_per_ms else period_ns;
+        return timers.start(handler, period, period);
     }
 
     fn start(
@@ -209,4 +210,14 @@ test "timers: without a delay it waits for the next event, also at the end of ti
             _ = try timers.after(handler_of(2), 0);
         } else return error.NeverEnds;
     }
+}
+
+test "timers: one that runs each time that no time passed lets the app sleep" {
+    var timers: Timers = .{};
+    timers.advance(5);
+    _ = try timers.every(handler_of(1), 0);
+    try std.testing.expectEqual(5 + std.time.ns_per_ms, timers.deadline().?);
+    try expect_due(&timers, 6, &.{});
+    try expect_due(&timers, 5 + std.time.ns_per_ms, &.{1});
+    try std.testing.expectEqual(5 + 2 * std.time.ns_per_ms, timers.deadline().?);
 }

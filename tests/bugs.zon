@@ -2917,6 +2917,21 @@
             .elsewhere = "Linux and Windows ask the system for nothing after the start, so there a letter that nobody has costs a walk over a list",
             .general = .{ .none = "only CoreText is asked for one letter at a time, and no simulation has it; the test counts how often all the fonts are looked through" },
         },
+        .{
+            .what = "A color that faded with a spring of the usual feel stopped the app when it arrived, since a spring goes over its place, and so did a timer of no time, a bounce that there is not, a part of the time after its end and an icon of no size",
+            .class = .misuse,
+            .checks = .{
+                "test.core.spring: a color fades with one that goes over its place",
+                "test.core.spring: a bounce that there is not is the nearest one that there is",
+                "test.core.transition: a part of the time before its start or after its end is the nearest one",
+                "test.core.timers: one that runs each time that no time passed lets the app sleep",
+                "test.platform.icons: the size asked for, else the nearest, in the order of the theme",
+                "fault.color_faded_as_the_app_says",
+                "fault.bounce_as_the_app_says",
+            },
+            .elsewhere = "Every other number of an app that becomes a whole one in core, elements, stdx and scene is looked at or bounded before, and the opacity of an element was bounded already",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

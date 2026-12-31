@@ -179,13 +179,13 @@ pub const IconFinder = struct {
     fn find_ending(
         finder: *const IconFinder,
         name: []const u8,
-        size: u32,
-        scale: u32,
+        size_asked: u32,
+        scale_asked: u32,
         endings: []const []const u8,
         path: *Path,
     ) ?[:0]const u8 {
-        assert(size > 0 and scale > 0);
-        assert(size <= size_max and scale <= scale_max);
+        const size = std.math.clamp(size_asked, 1, size_max);
+        const scale = std.math.clamp(scale_asked, 1, scale_max);
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null) return null;
         // An icon of a desktop file may be the path of a file.
         if (name[0] == '/') return existing(path, &.{name});
@@ -633,6 +633,11 @@ test "icons: the size asked for, else the nearest, in the order of the theme" {
     try expect_found("/mine/48x48/apps/viewer.png", tree.found(&finder, "viewer", 46, 1).?);
     try expect_found("/mine/48x48/apps/viewer.png", tree.found(&finder, "viewer", 16, 1).?);
     try std.testing.expectEqual(null, tree.found(&finder, "nothing", 16, 1));
+    // No size is the smallest one, and one that no icon has is the largest.
+    const all = std.math.maxInt(u32);
+    try expect_found("/mine/16x16/apps/editor.png", tree.found(&finder, "editor", 0, 0).?);
+    try expect_found("/mine/scalable/apps/editor.png", tree.found(&finder, "editor", all, 1).?);
+    try std.testing.expect(tree.found(&finder, "editor", all, all) != null);
 }
 
 test "icons: twice as many pixels take their own directory, or the one with as many" {

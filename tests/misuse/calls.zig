@@ -31,6 +31,13 @@ pub fn ask(comptime Asker: type, context: *gpuzi.Context(Asker), absurd: Generat
         },
         // Without a timer free nobody waits.
         .wait => _ = context.timers().after(context.on(.nothing), absurd.any(u64)) catch {},
+        .repeat => {
+            const period_ns = absurd.any(u64);
+            const timer = context.timers().every(context.on(.nothing), period_ns) catch return;
+            // One of some nanoseconds would run millions of times in each step of this.
+            _ = context.timers().cancel(timer);
+        },
+        .move => move(absurd),
         .copy => _ = context.try_copy(words),
         .search => _ = context.keep_search(words),
         .drag => _ = context.start_drag(absurd.any(gpuzi.Dragging)),
@@ -57,6 +64,26 @@ pub fn ask(comptime Asker: type, context: *gpuzi.Context(Asker), absurd: Generat
     }
 }
 
+/// What an app moves by itself, and what it paints with where that is.
+fn move(absurd: Generator) void {
+    const color = absurd.any(gpuzi.Color);
+    std.mem.doNotOptimizeAway(color.faded(absurd.any(f32)));
+    std.mem.doNotOptimizeAway(absurd.any(gpuzi.Easing).apply(absurd.any(f32)));
+    var place: gpuzi.Spring(f32) = .at_rest(absurd.any(f32));
+    var fill: gpuzi.Spring(gpuzi.Color) = .at_rest(color);
+    var other: gpuzi.Transition(f32) = .at_rest(absurd.any(f32));
+    for (0..3) |_| {
+        const now_ns = absurd.any(u64);
+        place.go(absurd.any(f32), now_ns, absurd.any(gpuzi.SpringFeel));
+        fill.go(absurd.any(gpuzi.Color), now_ns, absurd.any(gpuzi.SpringFeel));
+        other.go(absurd.any(f32), now_ns, absurd.any(u64));
+        const later_ns = now_ns +| absurd.any(u64);
+        std.mem.doNotOptimizeAway(color.faded(place.value(later_ns)));
+        std.mem.doNotOptimizeAway(color.faded(other.value(later_ns)));
+        std.mem.doNotOptimizeAway(fill.value(later_ns));
+    }
+}
+
 const Call = enum {
     reveal_row,
     reveal,
@@ -65,6 +92,8 @@ const Call = enum {
     ask_focus,
     look,
     wait,
+    repeat,
+    move,
     copy,
     search,
     drag,

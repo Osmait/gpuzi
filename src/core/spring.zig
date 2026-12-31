@@ -10,7 +10,8 @@ const assert = stdx.assert;
 pub const SpringFeel = struct {
     /// About how long it takes to get there. What it bounces comes after.
     duration_ns: u64 = 350 * std.time.ns_per_ms,
-    /// 0 comes to its place without going over it, and `bounce_max` hardly stops.
+    /// 0 comes to its place without going over it, and `bounce_max` hardly stops. One outside of
+    /// that is the nearest of both.
     bounce: f32 = 0.15,
 
     pub const bounce_max = 0.9;
@@ -57,14 +58,17 @@ pub fn Spring(comptime T: type) type {
 
         /// Goes to `to` from where it is now and as fast as it is going now.
         pub fn go(spring: *Self, to: T, now_ns: u64, feel: SpringFeel) void {
-            assert(feel.bounce >= 0 and feel.bounce <= SpringFeel.bounce_max);
             const now = spring.state(now_ns);
             spring.* = .{
                 .from = narrow(now.place),
                 .speed = narrow(now.speed),
                 .to = to,
                 .start_ns = now_ns,
-                .feel = feel,
+                .feel = .{
+                    .duration_ns = feel.duration_ns,
+                    // What is no number does not bounce.
+                    .bounce = if (feel.bounce > 0) @min(feel.bounce, SpringFeel.bounce_max) else 0,
+                },
             };
         }
 
@@ -246,4 +250,41 @@ test "spring: a color stays a color, and no time is no spring" {
     fill.go(black, 60 * ms, .{ .duration_ns = 0 });
     try std.testing.expect(!fill.is_moving(60 * ms));
     try std.testing.expectEqual(black, fill.value(60 * ms));
+}
+
+test "spring: a color fades with one that goes over its place" {
+    const white: scene.Color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 200 };
+    var seen: Spring(f32) = .at_rest(0);
+    for ([_]f32{ 1, 0 }, 0..) |to, index| {
+        const start = index * std.time.ns_per_s;
+        seen.go(to, start, .{ .bounce = 0.5 });
+        var goes_over = false;
+        var time = start;
+        while (seen.is_moving(time)) : (time += 4 * ms) {
+            const now = seen.value(time);
+            if (now >= 0 and now <= 1) continue;
+            goes_over = true;
+            const alpha: u8 = if (now > 1) 200 else 0;
+            try std.testing.expectEqual(alpha, white.faded(now).alpha);
+        }
+        try std.testing.expect(goes_over);
+    }
+    try std.testing.expectEqual(white, white.faded(std.math.nan(f32)));
+}
+
+test "spring: a bounce that there is not is the nearest one that there is" {
+    const cases = [_][2]f32{
+        .{ -1, 0 },                    .{ std.math.nan(f32), 0 },
+        .{ 1, SpringFeel.bounce_max }, .{ std.math.inf(f32), SpringFeel.bounce_max },
+        .{ -std.math.inf(f32), 0 },    .{ 0.3, 0.3 },
+    };
+    for (cases) |case| {
+        var one: Spring(f32) = .at_rest(0);
+        one.go(100, 0, .{ .bounce = case[0] });
+        var other: Spring(f32) = .at_rest(0);
+        other.go(100, 0, .{ .bounce = case[1] });
+        for (0..40) |step| {
+            try std.testing.expectEqual(other.value(step * 20 * ms), one.value(step * 20 * ms));
+        }
+    }
 }

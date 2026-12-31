@@ -60,12 +60,13 @@ pub const Color = extern struct {
         return .{ .red = shown[0], .green = shown[1], .blue = shown[2], .alpha = color.alpha };
     }
 
-    /// With this part of its alpha, from 0 to 1.
+    /// With this part of its alpha, from 0 to 1. One outside of that, as a spring gives when it
+    /// goes over its place, is the nearest of both. What is no number changes nothing.
     pub fn faded(color: Color, opacity: f32) Color {
         if (opacity == 1) return color;
         var result = color;
         const alpha: f32 = @floatFromInt(color.alpha);
-        result.alpha = @intFromFloat(@round(alpha * opacity));
+        result.alpha = @intFromFloat(@round(std.math.clamp(alpha * opacity, 0, alpha)));
         return result;
     }
 };
