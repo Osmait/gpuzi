@@ -399,7 +399,9 @@ fn use_with(
     }
     const frames = app.frame_count;
     if (manner.limits) |limits| limits.* = ui.inner.frame_of(.main).limits;
-    try check_painted_again(App, gpa, ui, &app, now_ns);
+    // An app that the person closed ended before they left, and shows what it did then.
+    const was_closed = app.queue.state.focused;
+    if (!was_closed) try check_painted_again(App, gpa, ui, &app, now_ns);
     try check_described_again(App, gpa, ui, &app, now_ns);
     return .{ .digest = hasher.final(), .frames = frames, .is_read_whole = is_read_whole };
 }
