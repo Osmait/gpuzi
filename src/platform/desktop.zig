@@ -163,7 +163,7 @@ pub const Desktop = struct {
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
-    /// Whether any of them was, so that nobody looks at them before.
+    /// Whether any of them was, so that nobody looks at them before. See `start_dialog`.
     dialogs_were_asked: bool = false,
     /// The calls of those that nobody wants any more, whose handles did not come yet. There is room
     /// for the ones that are asked for now too.
@@ -445,12 +445,7 @@ pub const Desktop = struct {
         parent: []const u8,
         asked: stdx.FilesAsked,
     ) bool {
-        const dialog = &desktop.dialogs[window.index()];
-        assert(dialog.paths.len > 0);
-        if (dialog.state != .idle) return false;
-        dialog.size = 0;
-        dialog.state = .asked;
-        desktop.dialogs_were_asked = true;
+        const dialog = desktop.start_dialog(window) orelse return false;
         if (desktop.is_scripted) return true;
         // A portal that does not answer gets no more questions.
         if (desktop.unwanted_count() >= windows_max) {
@@ -486,6 +481,17 @@ pub const Desktop = struct {
         if (dialog.state == .idle or dialog.state == .answered) return;
         dialog.state = .answered;
         dialog.answer = .cancelled;
+    }
+
+    /// The only way to have one, so that its end is looked for. Null while the window has another.
+    pub fn start_dialog(desktop: *Desktop, window: WindowIndex) ?*Dialog {
+        const dialog = &desktop.dialogs[window.index()];
+        assert(dialog.paths.len > 0);
+        if (dialog.state != .idle) return null;
+        dialog.size = 0;
+        dialog.state = .asked;
+        desktop.dialogs_were_asked = true;
+        return dialog;
     }
 
     fn unwanted_count(desktop: *const Desktop) usize {
@@ -1157,7 +1163,7 @@ pub const Desktop = struct {
         queue.push(time_ns, .{ .desktop = desktop.next_news() orelse return });
     }
 
-    fn next_news(desktop: *const Desktop) ?DesktopNews {
+    pub fn next_news(desktop: *const Desktop) ?DesktopNews {
         if (desktop.scheme.is_news) return .{ .color_scheme = desktop.scheme.value };
         if (desktop.reduces_motion.is_news) {
             return .{ .reduces_motion = desktop.reduces_motion.value };

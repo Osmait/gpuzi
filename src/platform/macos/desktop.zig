@@ -122,12 +122,9 @@ pub const MacDesktop = struct {
         asked: stdx.FilesAsked,
     ) bool {
         if (!desktop.is_own) return desktop.books.choose_files(window, parent, asked);
-        const dialog = &desktop.books.dialogs[window.index()];
-        assert(dialog.paths.len > 0);
-        if (dialog.state != .idle) return false;
+        const dialog = desktop.books.start_dialog(window) orelse return false;
         const pool: objc.Pool = .start();
         defer pool.end();
-        dialog.size = 0;
         const place = &desktop.asked[window.index()];
         place.start(desktop, window, asked) catch {
             dialog.state = .answered;

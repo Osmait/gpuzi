@@ -1,4 +1,4 @@
-//! An app that ends, with the test at the other end of its bus.
+//! An app that ends, with the test at the other end of its bus, and a dialog that ends.
 
 const std = @import("std");
 const Bus = @import("bus/bus.zig").Bus;
@@ -109,4 +109,21 @@ test "desktop: who ends takes no links from another process, which opens them it
     try expect_equal(.failure, answer.head.kind);
     try expect_equal(given, answer.head.reply_to);
     try expect_equal(null, instance.news());
+}
+
+test "desktop: a dialog is heard of when it ends, whoever shows it" {
+    var desktop: Desktop = try .init(allocator, .{ .name = "a", .address = "" });
+    defer desktop.deinit(allocator);
+    // What the person prefers comes first.
+    while (desktop.next_news()) |news| try expect(desktop.hears(news));
+    // As the desktop of a Mac does it, which asks no portal.
+    const dialog = desktop.start_dialog(.main).?;
+    try expect_equal(null, desktop.start_dialog(.main));
+    try expect_equal(null, desktop.next_news());
+    dialog.state = .answered;
+    dialog.answer = .cancelled;
+    const news = desktop.next_news().?;
+    try expect_equal(.cancelled, news.files.answer);
+    try expect(desktop.hears(news));
+    try expect(desktop.start_dialog(.main) != null);
 }

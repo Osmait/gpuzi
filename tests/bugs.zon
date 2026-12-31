@@ -2709,6 +2709,16 @@
             .elsewhere = "Letters wait in the same way and are mended with them. Images have a share of their own and show an older piece meanwhile",
             .general = .{ .check = "fault.frame_never_brings_more" },
         },
+        .{
+            .what = "On a Mac an app never heard which files the person chose, nor that the dialog was closed",
+            .class = .platform,
+            .checks = .{
+                "test.platform.desktop: a dialog is heard of when it ends, whoever shows it",
+                "mac_test.mac desktop: the dialog is asked as the app wants, and its end is told once",
+            },
+            .elsewhere = "The notices, whose tickets every system takes from the same place, and Windows, which has no dialog yet",
+            .general = .{ .none = "the tests of a Mac find it, and they run only when somebody has one free" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
