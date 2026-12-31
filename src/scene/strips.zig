@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const drawing = @import("drawing.zig");
 const edges_zig = @import("edges.zig");
 const pieces_zig = @import("pieces.zig");
 const Piece = pieces_zig.Piece;
@@ -1156,5 +1157,86 @@ test "strips: lines so far that their places are no numbers, with every end, cor
         _ = raster.draw(64, 64, .nonzero, &outline) catch |failure| switch (failure) {
             error.NoRoom => {},
         };
+    }
+}
+
+/// How dark each pixel of a line is, for a picture of `side` by `side`.
+fn see_line(
+    raster: *Raster,
+    written: []const u32,
+    line: edges_zig.Line,
+    pixels: []u8,
+    side: u32,
+) !void {
+    const outline: Outline = .{ .words = written, .line = line, .before = .{}, .matrix = .{} };
+    const result = try raster.draw(side, side, .nonzero, &outline);
+    for (pixels, 0..) |*pixel, index| {
+        pixel.* = byte_at(&result, @intCast(index % side), @intCast(index / side));
+    }
+}
+
+test "strips: how lines are joined changes nothing in a circle, however an app closes it" {
+    // It has no corner. What the last bits of two sums leave between two pieces is not one.
+    const allocator = std.testing.allocator;
+    const side = 100;
+    var raster: Raster = try .init(allocator, .{ .width_max = side, .height_max = side });
+    defer raster.deinit(allocator);
+    const part = struct {
+        fn of(random: *stdx.Prng, first: u32, last: u32) f32 {
+            return @as(f32, @floatFromInt(random.between(first, last))) / 100;
+        }
+    }.of;
+    var prng: stdx.Prng = .init(1);
+    const pi = std.math.pi;
+    for (0..1_000) |round| {
+        const center = [2]f32{ part(&prng, 3_000, 7_000), part(&prng, 3_000, 7_000) };
+        const radius: [2]f32 = @splat(part(&prng, 800, 2_500));
+        const dashes = [2]f32{ part(&prng, 100, 1_500), part(&prng, 100, 1_500) };
+        const width = part(&prng, 100, 1_400);
+        var words: [400]u32 = undefined;
+        var writer: drawing.Writer = .{ .words = &words };
+        if (round % 2 == 0) {
+            try writer.arc(center, radius, 0, 2 * pi);
+        } else for ([_]f32{ -0.5, 0, 0.5, 1 }) |first| {
+            // As who draws a round box: each quarter says its two angles.
+            try writer.arc(center, radius, first * pi, (first + 0.5) * pi);
+        }
+        try writer.close();
+        try writer.paint(.{ .fill = .{ .color = .transparent } });
+        var shapes: drawing.Shapes = .{ .words = words[0..writer.count] };
+        const written = shapes.next().?.shape.outline;
+        var seen: [2][side * side]u8 = undefined;
+        for ([_]edges_zig.Join{ .round, .bevel }, &seen) |join, *pixels| try see_line(
+            &raster,
+            written,
+            .{ .width = width, .join = join, .dashes = &@as([2]u32, @bitCast(dashes)) },
+            pixels,
+            side,
+        );
+        for (seen[0], seen[1]) |one, other| {
+            try std.testing.expect(@max(one, other) - @min(one, other) <= 64);
+        }
+    }
+}
+
+test "strips: a wide line around a circle that is nearly a point is a disc" {
+    // Each piece is much shorter than the line is wide, and all of them turn.
+    const allocator = std.testing.allocator;
+    const side = 100;
+    var raster: Raster = try .init(allocator, .{ .width_max = side, .height_max = side });
+    defer raster.deinit(allocator);
+    for ([_]f32{ 1, 0.1, 0.01, 0.001 }) |radius| {
+        var words: [400]u32 = undefined;
+        var writer: drawing.Writer = .{ .words = &words };
+        try writer.ellipse(.{ 50, 50 }, @splat(radius));
+        try writer.paint(.{ .fill = .{ .color = .transparent } });
+        var shapes: drawing.Shapes = .{ .words = words[0..writer.count] };
+        const written = shapes.next().?.shape.outline;
+        var pixels: [side * side]u8 = undefined;
+        try see_line(&raster, written, .{ .width = 80, .join = .round }, &pixels, side);
+        errdefer std.debug.print("radius {d}\n", .{radius});
+        for ([_][2]u32{ .{ 50, 12 }, .{ 50, 87 }, .{ 12, 50 }, .{ 87, 50 }, .{ 24, 24 } }) |at| {
+            try std.testing.expectEqual(255, pixels[at[1] * side + at[0]]);
+        }
     }
 }

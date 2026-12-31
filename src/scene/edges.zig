@@ -381,8 +381,17 @@ pub fn Edges(comptime Sink: type) type {
                     .x = (from.y - to.y) / length * half,
                     .y = (to.x - from.x) / length * half,
                 };
+                // The next piece starts from here, so nothing is lost.
+                if (length < noise_between(from, to) and stroke.turns_to(side)) return;
                 if (stroke.shape.dashes.len == 0) return stroke.box(to, side, length, join);
                 stroke.dashed(.of(stroke, from, to), side, join);
+            }
+
+            /// Whether this is not more or less the way of what is before it.
+            fn turns_to(stroke: *const Stroke, side: Point) bool {
+                if (stroke.first == null) return false;
+                const ahead = side.x * stroke.side.x + side.y * stroke.side.y;
+                return ahead < 0.7 * stroke.half * stroke.half;
             }
 
             fn dashed(stroke: *Stroke, way: Way, side: Point, join: Join) void {
@@ -638,6 +647,13 @@ pub fn arc_edges(radius: f32, tolerance: f32, angle: f32) f32 {
 
 fn plus(a: Point, b: Point) Point {
     return .{ .x = a.x + b.x, .y = a.y + b.y };
+}
+
+/// What the last bits of two sums may leave between two points that are the same one, such as the
+/// end of an arc of a whole turn and its start. It has a direction too, which nobody asked for.
+fn noise_between(a: Point, b: Point) f32 {
+    const far = @max(@abs(a.x), @abs(a.y), @abs(b.x), @abs(b.y));
+    return far * 4 * std.math.floatEps(f32);
 }
 
 fn opposite(a: Point) Point {

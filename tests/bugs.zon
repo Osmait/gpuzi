@@ -2980,6 +2980,16 @@
             .elsewhere = "The arcs and the circles of an SVG end at a point that is given to them. Boxes without round corners have no side of no length",
             .general = .{ .none = "the drawings of the check of images are compared with what browsers made of them, and none has a line like this; the first test compares 300 boxes at random with another way to draw the same" },
         },
+        .{
+            .what = "A line with dashes and round joins had a disc on it where an app closed a circle that it made with an arc of a whole turn: what the last bits of two sums leave between the end and the start was a piece with a direction of its own",
+            .class = .limit,
+            .checks = .{
+                "test.scene.strips: how lines are joined changes nothing in a circle, however an app closes it",
+                "test.scene.strips: a wide line around a circle that is nearly a point is a disc",
+            },
+            .elsewhere = "The end of a curve passes over what is shorter than a thousandth of half the line, and takes its direction from the next point; one with all its points there is drawn by its pieces",
+            .general = .{ .none = "the simulation of strips does not judge what is closer to a dash than half of the line, where the disc is; the first test makes 1,000 circles at random and compares two ways to join that have to be the same" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
