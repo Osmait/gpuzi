@@ -2921,6 +2921,15 @@
         .failure = "error: LeavesItsParent",
     },
     .{
+        .name = "margins_widen_what_is_in_a_column",
+        .layer = "layout",
+        .file = "engine.zig",
+        .find = "return side.clamp(engine.fitting_width(tree, child, space - side.margins()), space);",
+        .replace = "return side.clamp(engine.fitting_width(tree, child, space + side.margins()), space);",
+        .system = "layout",
+        .failure = "error: WrongWidth",
+    },
+    .{
         .name = "wider_item_not_told_to_its_grid",
         .layer = "layout",
         .file = "engine.zig",

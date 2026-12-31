@@ -34,6 +34,7 @@ pub const LayoutSystem = struct {
         "reversed_order",
         "aspect_kept",
         "aspect_grows",
+        "column_width",
     };
     /// Nodes are slots. An event about a slot that does not fit the state does nothing.
     pub const Event = union(enum) {
@@ -95,6 +96,8 @@ pub const LayoutSystem = struct {
         items_overflowed,
         /// One that is out of the flow and says nothing else took all the room that it had.
         absolute_wrapped,
+        /// One in a column that is not stretched had less room than it wanted, and it has margins.
+        column_child_wrapped,
         /// Two that follow each other in the tree and go the other way round.
         order_reversed,
         /// A height came from a width.
@@ -454,6 +457,7 @@ pub const LayoutSystem = struct {
         try system.check_cells();
         try system.check_lines();
         try system.check_absolutes();
+        try system.check_columns();
         if (allowed) |limit| {
             if (engine.visited_count > limit) return error.WorkWithoutReason;
             if (engine.changed_count > 0 and !is_any_apart) return error.ChangedForNothing;
@@ -599,6 +603,38 @@ pub const LayoutSystem = struct {
             const most = range.max + style.padding.left + style.padding.right;
             if (style.max_width != .auto or rect.width >= most - 0.01) continue;
             system.situations.getPtr(.absolute_wrapped).* += 1;
+        }
+    }
+
+    /// What is not stretched in a column, and says nothing of its width, is as wide as it wants,
+    /// or as the room that its margins leave when that is less. Never less than it can be.
+    fn check_columns(system: *LayoutSystem) !void {
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            const parent = system.parent[node];
+            if (parent == none or system.grid[parent] != none) continue;
+            const outer = &system.style[parent];
+            const style = &system.style[node];
+            if (outer.direction != .column or outer.wrap or style.position == .absolute) continue;
+            if (style.width != .auto or style.aspect != 0) continue;
+            if (style.min_width != .auto or style.max_width != .auto) continue;
+            const mode = style.align_self orelse outer.align_items;
+            const autos = style.margin_auto;
+            if (mode == .stretch and !autos.left and !autos.right) continue;
+            const range = system.engine.nodes[node].range;
+            const padding = style.padding.left + style.padding.right;
+            const edges = outer.padding.left + outer.padding.right;
+            const inside = @max(system.engine.rects[parent].width - edges, 0);
+            // An automatic margin takes nothing from what is inside of it.
+            const before = if (autos.left) 0 else style.margin.left;
+            const margins = before + if (autos.right) 0 else style.margin.right;
+            const least = range.min + padding;
+            const expected = @min(range.max + padding, @max(least, inside - margins));
+            const width = system.engine.rects[node].width;
+            if (@abs(width - expected) > 0.01) return error.WrongWidth;
+            const is_short = margins != 0 and width < range.max + padding - 0.01;
+            system.situations.getPtr(.column_child_wrapped).* += @intFromBool(is_short);
         }
     }
 
