@@ -2765,6 +2765,13 @@
             .elsewhere = "The pointer and the fingers are told in the surface of the popup, so they never need where it is. The boxes of a screen reader are said in the window, and AT-SPI adds nothing for a popup in Wayland, where no app knows its place on the screen",
             .general = .{ .none = "where a popup is on the screen is of each system, and the desktop of the tests never moves one" },
         },
+        .{
+            .what = "On a Mac each window and each depth of popups kept 4 MB for all the shapes that there may be, although a menu has some hundreds",
+            .class = .speed,
+            .checks = .{"mac_test.metal: the shapes have the room that a frame needs, and not the one of all that may be"},
+            .elsewhere = "The atlases have all their height from the start on a Mac, and the graphics card reads them too: that is another repair. With Vulkan the buffers grow with what a frame has already",
+            .general = .{ .none = "the memory of a graphics card is of its driver, and `limits.memory` counts what the allocator of the app gives" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

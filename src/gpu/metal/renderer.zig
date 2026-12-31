@@ -78,7 +78,12 @@ pub const Target = struct {
     },
 };
 
+/// What a buffer has room for at first. Most windows and all menus have fewer shapes, and once the
+/// graphics card reads a buffer all of it counts as memory of the app, used or not.
+const shapes_first = 1_024;
+
 const FrameResources = struct {
+    /// The shapes, and at its end one more for what is behind, when only a part is painted.
     instances: Buffer = .{},
     /// The pixels of the glyphs that are new in this frame.
     staging: Buffer = .{},
@@ -129,16 +134,32 @@ pub const Renderer = struct {
             renderer.textures.set(kind, try create_atlas(device, size, texels));
         }
         for (&renderer.frames) |*frame| {
-            frame.instances = try renderer.create_instances();
+            frame.instances = try renderer.create_instances(0);
             frame.staging = try device.create_buffer(options.glyphs.upload_bytes);
         }
         return renderer;
     }
 
-    fn create_instances(renderer: *const Renderer) Error!Buffer {
-        // One more for what is behind, when only a part is painted.
-        const count = renderer.primitives_max + 1;
+    fn create_instances(renderer: *const Renderer, wanted: u32) Error!Buffer {
+        assert(wanted <= renderer.primitives_max);
+        // Twice as many each time, so a frame that grows little by little seldom makes another.
+        const room = std.math.ceilPowerOfTwoAssert(u32, @max(wanted, shapes_first));
+        const count = @min(room, renderer.primitives_max) + 1;
         return renderer.device.create_buffer(count * @sizeOf(scene.Primitive));
+    }
+
+    /// Room for the shapes of the next frame of a slot, which must be free. Before anything of that
+    /// frame is noted, because there may be no memory.
+    pub fn make_room(renderer: *Renderer, slot: u32, wanted: usize) Error!void {
+        try renderer.make_room_in(&renderer.frames[slot], wanted);
+    }
+
+    fn make_room_in(renderer: *const Renderer, frame: *FrameResources, wanted: usize) Error!void {
+        assert(frame.command == null);
+        if (frame.instances.bytes.len >= (wanted + 1) * @sizeOf(scene.Primitive)) return;
+        const larger = try renderer.create_instances(@intCast(wanted));
+        frame.instances.deinit();
+        frame.instances = larger;
     }
 
     /// Waits for what the graphics card still draws. Also after an `init` that stopped half way.
@@ -188,7 +209,7 @@ pub const Renderer = struct {
         primitives: []const scene.Primitive,
     ) Error!void {
         const frame = &renderer.popup_frames[slot];
-        if (frame.instances.handle == null) frame.instances = try renderer.create_instances();
+        try renderer.make_room_in(frame, primitives.len);
         try renderer.draw_with(frame, null, target, .{
             .background = background,
             .primitives = primitives,
@@ -215,7 +236,7 @@ pub const Renderer = struct {
         assert(frame.command == null);
         assert(!target.size.is_empty());
         const bytes = std.mem.sliceAsBytes(content.primitives);
-        assert(content.primitives.len <= renderer.primitives_max);
+        assert(bytes.len + @sizeOf(scene.Primitive) <= frame.instances.bytes.len);
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);
         const pool: objc.Pool = .start();
         defer pool.end();
@@ -334,7 +355,7 @@ pub const Renderer = struct {
             send(void, encoder, "setFragmentTexture:atIndex:", .{ texture, index });
         }
         renderer.give_videos(encoder, frame, &content);
-        if (target.area) |area| renderer.record_background(encoder, frame, area, content);
+        if (target.area) |area| record_background(encoder, frame, area, content);
         if (content.primitives.len == 0) return;
         send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
             triangle_strip, @as(usize, 0), @as(usize, 4), content.primitives.len,
@@ -372,7 +393,6 @@ pub const Renderer = struct {
 
     /// The pass keeps what the image has, so what is behind is painted as one more shape.
     fn record_background(
-        renderer: *const Renderer,
         encoder: Id,
         frame: *const FrameResources,
         area: Area,
@@ -382,7 +402,7 @@ pub const Renderer = struct {
         const cut: [4]usize = .{ area.x, area.y, area.width, area.height };
         const Cut = extern struct { all: [4]usize };
         send(void, encoder, "setScissorRect:", .{@as(Cut, .{ .all = cut })});
-        const start = renderer.primitives_max * @sizeOf(scene.Primitive);
+        const start = frame.instances.bytes.len - @sizeOf(scene.Primitive);
         const behind: *scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes[start..].ptr));
         behind.* = .{
             // Its soft edge is out of what is cut.

@@ -94,6 +94,7 @@ pub const Offscreen = struct {
     ) !void {
         assert(slot == offscreen.slot_next);
         const picture = &offscreen.pictures[slot].?;
+        try offscreen.renderer.make_room(slot, content.len);
         try offscreen.renderer.draw(slot, .{
             .texture = picture.texture,
             .size = offscreen.size,
@@ -221,4 +222,65 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
         const start = (each[1] * 16 + each[0]) * bytes_per_pixel;
         try std.testing.expectEqualSlices(u8, &each[2], pixels[start..][0..bytes_per_pixel]);
     }
+}
+
+test "metal: the shapes have the room that a frame needs, and not the one of all that may be" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const side = 64;
+    const all = 32_768;
+    var offscreen: Offscreen = try .init(allocator, &device, .{
+        .size = .{ .width = side, .height = side },
+        .primitives_max = all,
+        .glyphs = .smallest,
+    });
+    defer offscreen.deinit(allocator);
+    const shape_size = @sizeOf(scene.Primitive);
+    for (&offscreen.renderer.frames) |*frame| {
+        try std.testing.expect(frame.instances.bytes.len <= 2_048 * shape_size);
+    }
+    var content: scene.Scene = try .init(allocator, all);
+    defer content.deinit(allocator);
+    // A shape for each pixel, more than once. The last one of each pixel is the one that is seen.
+    for ([_]u32{ 10, side * side, 10, all }) |count| {
+        content.clear();
+        for (0..count) |index| {
+            const at: u32 = @intCast(index % (side * side));
+            try content.add_rectangle(.{
+                .bounds = .{
+                    .x = @floatFromInt(at % side),
+                    .y = @floatFromInt(at / side),
+                    .width = 1,
+                    .height = 1,
+                },
+                .color = color_of(@intCast(index)),
+            });
+        }
+        // Each slot has its own.
+        for (0..frames_in_flight) |_| {
+            const pixels = try offscreen.draw(.transparent, content.items());
+            const seen = @min(count, side * side);
+            for ([_]u32{ 0, 9, seen / 2, seen - 1 }) |at| {
+                const last = color_of(count - 1 - (count - 1 - at) % (side * side));
+                const wanted: [4]u8 = .{ last.red, last.green, last.blue, 255 };
+                try std.testing.expectEqualSlices(u8, &wanted, pixels[at * 4 ..][0..4]);
+            }
+        }
+    }
+    for (&offscreen.renderer.frames) |*frame| {
+        try std.testing.expect(frame.instances.bytes.len <= (2 * all) * shape_size);
+    }
+}
+
+fn color_of(index: u32) scene.Color {
+    return .{
+        .red = @truncate(index),
+        .green = @truncate(index >> 8),
+        .blue = 200,
+    };
 }

@@ -25,6 +25,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - While something moves, the main thread wakes up for what happens and not each millisecond.
 - Going down in a list whose rows have any height, a frame brings the rows that it lacks and not a whole window of the
   lowest ones. The slowest frame of a chat went from 1.8 to 0.7 ms.
+- On a Mac each window takes 3 MB less, and each menu that is open some 5 MB less: the shapes have the room that a frame
+  needs, and not the one of all that there may be.
 - On a Mac a window paints only what changed, and gives back the memory of the images that are not seen while
   nothing moves: RexBots at rest went from 97 to 68 MB. A late frame no longer leaves the next ones one refresh
   behind.
