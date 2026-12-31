@@ -33,7 +33,7 @@ pub const Thing = struct {
     made: u64,
 };
 
-/// What is written in a field.
+/// What is written in a field. Its places are inside of it, whatever the app says.
 pub const Written = struct {
     bytes: []const u8,
     /// Where the next letter goes, in bytes.
@@ -693,11 +693,13 @@ pub const Reading = struct {
         if (what.keys) |keys| if (keys.is_private) return null;
         const marks: Text.Marks = if (text.marks) |some| some.* else .{};
         const is_empty = told_of.states.is_empty;
+        const bytes = if (is_empty) "" else text.bytes;
+        const size: u32 = @intCast(bytes.len);
         return .{
-            .bytes = if (is_empty) "" else text.bytes,
-            .caret = if (marks.caret) |caret| caret.offset else null,
+            .bytes = bytes,
+            .caret = if (marks.caret) |caret| @min(caret.offset, size) else null,
             .selection = if (marks.selection) |selection|
-                .{ .start = selection.start, .end = selection.end }
+                .{ .start = @min(selection.start, size), .end = @min(selection.end, size) }
             else
                 null,
         };

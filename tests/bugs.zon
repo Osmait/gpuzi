@@ -2817,6 +2817,18 @@
             .elsewhere = "The first window, what is painted without one and the recorder each said it on their own. Now nobody has to: it is where the glyphs are made",
             .general = .{ .none = "the simulator of the graphics card has one window, and what a target forgets to say is no longer something to say" },
         },
+        .{
+            .what = "A press in a text stopped the app when the app said that what is being written in it ends before it starts or after the text. With VoiceOver on, so did a selection or a caret after the end",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.marks of an app: a press and a reader get a place of the text, whatever they say",
+                "mac_test.voice over: what is chosen ends with the text, also in a field that says more",
+                "fault.composed_part_as_the_app_says",
+                "fault.chosen_part_as_the_app_says",
+            },
+            .elsewhere = "The painting takes any range. On Linux the reader counts letters and stops at the end, so it was only told a selection that is not there. `TextField` and `TextArea` never say one",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

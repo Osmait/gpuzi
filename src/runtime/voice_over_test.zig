@@ -764,3 +764,37 @@ test "voice over: a long text, and a row with long texts, are heard to their end
     try expect_text(Messages.words ++ "THE END", text_in(text, "accessibilityValue"));
     try expect_text(Messages.words ++ " THE LAST", text_in(row, "accessibilityLabel"));
 }
+
+/// A field that an app writes by itself, and says that more is chosen than it has.
+const Own = struct {
+    state: struct {} = .{},
+
+    const marks: core.Text.Marks = .{
+        .caret = .{ .offset = 99, .color = Cells.text.style.color },
+        .selection = .{ .start = 99, .end = 2, .color = Cells.text.style.color },
+    };
+
+    pub fn describe(_: *const Own, _: *const core.Context(Own), builder: *core.Builder) !void {
+        const text: core.Text = .{ .bytes = "abcd", .style = Cells.text.style, .marks = &marks };
+        try builder.open(.{});
+        try builder.open(.{ .text = text });
+        try builder.say(.{ .role = .text_field });
+        builder.close();
+        builder.close();
+    }
+};
+
+test "voice over: what is chosen ends with the text, also in a field that says more" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var shown: Shown(Own, 1) = undefined;
+    try shown.init(.{});
+    defer shown.deinit();
+    const inside = shown.inside(.main);
+    const field = send(Id, inside, "objectAtIndex:", .{@as(usize, 0)});
+    try expect_text("cd", text_in(field, "accessibilitySelectedText"));
+    try expect_equal(
+        Range{ .location = 2, .length = 2 },
+        send(Range, field, "accessibilitySelectedTextRange", .{}),
+    );
+}

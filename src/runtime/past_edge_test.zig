@@ -154,3 +154,68 @@ test "past the edge: a text that is only read goes on up to its end, and no furt
     try expect(entry.down.offset >= 40 + 170 and entry.down.offset <= 40 + 210 - 30);
     try expect_equal(null, ui.gesture.turning);
 }
+
+/// A line that an app writes in by itself, with the marks that it says.
+const Marked = struct {
+    const Context = core.Context(Marked);
+
+    state: struct { marks: core.Text.Marks = .{}, told: ?u32 = null } = .{},
+
+    pub fn point(page: *Marked, _: *Context, pointed: core.Pointed) void {
+        page.state.told = pointed.offset;
+    }
+
+    pub fn describe(page: *const Marked, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .key = 1, .style = .{ .align_self = .start }, .keys = &.{
+            .on_point = context.on_point(.point, 0),
+        }, .text = .{
+            .bytes = marked_text,
+            .style = .{ .size = 10, .line_height = 1 },
+            .marks = &page.state.marks,
+        } });
+        try builder.say(.{ .role = .text_field });
+        builder.close();
+    }
+};
+const marked_text = "abcdefgh";
+
+test "marks of an app: a press and a reader get a place of the text, whatever they say" {
+    const allocator = std.testing.allocator;
+    const most = std.math.maxInt(u32);
+    const color: @FieldType(core.Text.Caret, "color") = .{ .red = 1, .green = 2, .blue = 3 };
+    for ([_][2]u32{
+        .{ 2, 4 }, .{ 4, 2 }, .{ 8, 0 }, .{ 0, 99 }, .{ 99, 0 }, .{ 99, 98 }, .{ 1, most },
+    }) |range| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Marked, 1)},
+            .fonts = .{ .families = &.{
+                .{ .name = "sans", .bytes = @import("test_fonts").latin },
+            } },
+        });
+        defer ui.deinit(allocator);
+        var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 200, .height = 100 } });
+        defer app.deinit(allocator);
+        const said: core.Text.Selection = .{ .start = range[0], .end = range[1], .color = color };
+        const page = try ui.store.create(Marked, .{ .state = .{ .marks = .{
+            .caret = .{ .offset = range[1], .color = color },
+            .selection = said,
+            .underline = said,
+        } } });
+        ui.show(page);
+        try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+        const reading = ui.read(.main).?;
+        var things = reading.things();
+        const written = while (things.next()) |thing| {
+            if (reading.written(thing)) |written| break written;
+        } else return error.NoField;
+        try expect_equal(@min(range[1], marked_text.len), written.caret);
+        try expect_equal(@min(range[0], marked_text.len), written.selection.?.start);
+        try expect_equal(@min(range[1], marked_text.len), written.selection.?.end);
+        try app.run(ui.view(), &.{
+            .{ .time_ns = 3, .event = .{ .input = .{ .pointer_entered = .{ .x = 30, .y = 5 } } } },
+            .{ .time_ns = 4, .event = .{ .input = .{ .button_pressed = .left } } },
+            .{ .time_ns = 5 },
+        });
+        try expect(ui.store.read(page).?.state.told.? <= marked_text.len);
+    }
+}

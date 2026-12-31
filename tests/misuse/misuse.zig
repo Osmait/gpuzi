@@ -144,7 +144,9 @@ const Making = struct {
         switch (prng.uintLessThan(u32, if (depth < depth_max) 9 else 3)) {
             0, 1 => {
                 made.text = absurd.any(gpuzi.Text);
-                try builder.leaf(made);
+                if (prng.uintLessThan(u32, 4) == 0) {
+                    try making.add_own_field(made);
+                } else try builder.leaf(made);
             },
             2 => try builder.leaf(made),
             3 => {
@@ -173,6 +175,27 @@ const Making = struct {
                 if (key.* == 11) try builder.leaf(made);
             },
         }
+    }
+
+    /// A text that the app writes in by itself. What it says of its letters is as absurd as the
+    /// rest, and few texts would have all of it at once.
+    fn add_own_field(making: *const Making, made: gpuzi.Element) error{DescriptionFull}!void {
+        const absurd = making.absurd;
+        var own = made;
+        const marks = absurd.arena.create(gpuzi.Text.Marks) catch unreachable;
+        marks.* = .{
+            .caret = absurd.any(gpuzi.Text.Caret),
+            .selection = absurd.any(gpuzi.Text.Selection),
+            .underline = absurd.any(gpuzi.Text.Selection),
+        };
+        own.text.?.marks = marks;
+        const keys = absurd.arena.create(gpuzi.Keys) catch unreachable;
+        const handler = absurd.handler;
+        keys.* = .{ .on_point = .{ .function = handler.function, .entity = handler.entity } };
+        own.keys = keys;
+        try making.builder.open(own);
+        try making.builder.say(.{ .role = .text_field });
+        making.builder.close();
     }
 
     fn add_inside(making: *const Making, key: *u64, depth: u32) error{DescriptionFull}!void {
@@ -344,12 +367,32 @@ const Case = struct {
         lease.context.notify();
     }
 
+    /// The middle of the first text that the app writes in by itself and that is seen.
+    fn inside_field(case: *Case) ?gpuzi.testing.Point {
+        const reading = case.ui.reading(.main) orelse return null;
+        var things = reading.things();
+        while (things.next()) |thing| {
+            const written = reading.written(thing) orelse continue;
+            if (written.bytes.len == 0) continue;
+            const box = reading.bounds(thing);
+            const place: gpuzi.testing.Point = .{
+                .x = box.x + box.width / 2,
+                .y = box.y + box.height / 2,
+            };
+            if (place.x > 0 and place.x < size.width and place.y > 0 and place.y < size.height) {
+                return place;
+            }
+        }
+        return null;
+    }
+
     /// Somebody uses it meanwhile, wherever that is.
     fn use(case: *Case, prng: std.Random) !void {
-        const place: gpuzi.testing.Point = .{
-            .x = prng.float(f32) * size.width,
-            .y = prng.float(f32) * size.height,
-        };
+        const place = (if (prng.boolean()) case.inside_field() else null) orelse
+            gpuzi.testing.Point{
+                .x = prng.float(f32) * size.width,
+                .y = prng.float(f32) * size.height,
+            };
         const wheel: gpuzi.testing.Point = .{ .x = 0, .y = prng.floatNorm(f32) * 200 };
         const key: gpuzi.testing.Key = @fromBackingInt(15);
         const strokes = [_]gpuzi.testing.Stroke{
@@ -368,6 +411,14 @@ const Case = struct {
             .{ .key_released = key },
         });
         const reading = case.ui.reading(.main) orelse return;
+        var things = reading.things();
+        while (things.next()) |thing| {
+            const written = reading.written(thing) orelse continue;
+            const chosen = written.selection orelse continue;
+            if (@max(written.caret orelse 0, chosen.start, chosen.end) > written.bytes.len) {
+                return error.ReaderGetsPlaceOutside;
+            }
+        }
         var room: [64 << 10]u8 = undefined;
         var writer: std.Io.Writer = .fixed(&room);
         // A long name may not fit, and it was read anyway.

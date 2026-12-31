@@ -1746,12 +1746,12 @@ pub const Frame = struct {
         const slot = frame.tree.nodes.items(.text)[node];
         if (slot == none) return null;
         const entry = &frame.tree.texts.entries[slot];
-        const composed = entry.marks.underline orelse return .{ .size = entry.fingerprint.size };
-        return .{
-            .size = entry.fingerprint.size,
-            .start = composed.start,
-            .end = composed.end,
-        };
+        const size = entry.fingerprint.size;
+        const composed = entry.marks.underline orelse return .{ .size = size };
+        // An app may say one that ends before it starts, or after the text. As it is painted, the
+        // first one is nothing and the other one goes to the end.
+        const end = @min(composed.end, size);
+        return .{ .size = size, .start = @min(composed.start, end), .end = end };
     }
 
     /// In the window, where its text is painted.
