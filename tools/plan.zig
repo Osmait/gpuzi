@@ -153,6 +153,7 @@ fn append_away(repository: Repository, names: *std.ArrayList([]const u8)) !void 
         .{ "src/platform/windows", "windows_test" },
         .{ "src/platform/macos", "mac_test" },
         .{ "src/gpu/metal", "mac_test" },
+        .{ "src/runtime/mac_fonts_test.zig", "mac_test" },
         .{ "src/runtime/voice_over_test.zig", "mac_test" },
     };
     for (systems) |system| {

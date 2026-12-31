@@ -625,5 +625,8 @@ test {
     _ = @import("ui_test.zig");
     _ = @import("windows_test.zig");
     // It asks objects that only a Mac has.
-    if (comptime builtin.os.tag.isDarwin()) _ = @import("voice_over_test.zig");
+    if (comptime builtin.os.tag.isDarwin()) {
+        _ = @import("mac_fonts_test.zig");
+        _ = @import("voice_over_test.zig");
+    }
 }
