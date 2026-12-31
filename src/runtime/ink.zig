@@ -240,11 +240,12 @@ const Painter = struct {
         index: stdx.NativeViewIndex,
     ) void {
         const places = painter.sources.native_places orelse return;
-        const clip = primitive.clip;
-        places[index] = .{
-            .bounds = primitive.bounds,
-            .clip = .{ clip.left, clip.top, clip.right, clip.bottom },
-        };
+        // At whole pixels, as an image. The system blurs all of one that is between two of them.
+        const scale: @Vector(4, f32) = @splat(painter.scale);
+        const box: @Vector(4, f32) = scene.edges_in_pixels(primitive.bounds, painter.scale);
+        const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
+        const edges: @Vector(4, f32) = .{ clip.left, clip.top, clip.right, clip.bottom };
+        places[index] = .{ .bounds = box / scale, .clip = edges / scale };
     }
 
     /// It is noted also when it shows nothing yet, because its first frame has to be seen.

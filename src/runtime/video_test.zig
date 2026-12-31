@@ -189,3 +189,54 @@ test "video: the names of the videos are of no image" {
     const next: core.Image = @fromBackingInt(number);
     try expect_equal(null, next.video_index());
 }
+
+/// A view of the system between two elements that have as much room as it, and that start where the
+/// app says.
+const Thirds = struct {
+    state: struct { shift: f32 = 0 } = .{},
+
+    pub fn show(_: *Thirds, context: *core.Context(Thirds)) void {
+        context.show_native_view(3, some_view());
+    }
+
+    pub fn describe(
+        thirds: *const Thirds,
+        context: *const core.Context(Thirds),
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{
+            .style = .{
+                .width = .{ .points = 200 },
+                .height = .{ .points = 100 },
+                .padding = .{ .top = thirds.state.shift },
+            },
+            .on_click = context.on(.show),
+        });
+        try builder.leaf(.{ .style = .{ .grow = 1 } });
+        try builder.leaf(.{ .style = .{ .grow = 1 }, .image = .native_view(3) });
+        try builder.leaf(.{ .style = .{ .grow = 1 } });
+        builder.close();
+    }
+};
+
+test "video: a view of the system is at whole pixels, as an image is" {
+    const allocator = std.testing.allocator;
+    const pool = if (builtin.os.tag == .macos) stdx.objc.Pool.start() else {};
+    defer if (builtin.os.tag == .macos) pool.end();
+    for ([_]u32{ 120, 180, 240 }) |scale_120| {
+        const scale = @as(f32, @floatFromInt(scale_120)) / 120;
+        var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Thirds, 1)}, .fonts = null });
+        defer ui.deinit(allocator);
+        ui.show(try ui.store.create(Thirds, .{ .state = .{ .shift = 10.3 } }));
+        var app: HeadlessApp = try .init(allocator, .{ .scale_120 = scale_120 });
+        defer app.deinit(allocator);
+        try app.run(ui.view(), &.{.{ .time_ns = 50_000_000 }});
+        try click(&app, &ui, 25);
+        const place = app.native_views[3].?.place;
+        const seen = place.seen().?;
+        try expect(seen[3] > 20);
+        for (place.bounds ++ seen) |side| {
+            try std.testing.expectApproxEqAbs(@round(side * scale), side * scale, 0.001);
+        }
+    }
+}

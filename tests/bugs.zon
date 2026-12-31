@@ -2963,6 +2963,13 @@
             .elsewhere = "Wayland gives the texts of an input method apart from the keys, and Windows writes all that comes behind a key, so neither keeps a letter for later",
             .general = .{ .check = "mac_test.input method: whatever the system says during a key, each text arrives once" },
         },
+        .{
+            .what = "On a Mac, a view of the system whose element was between two pixels, as in a window shared in three, was blurred until the layout changed",
+            .class = .missing,
+            .checks = .{"test.runtime.video: a view of the system is at whole pixels, as an image is"},
+            .elsewhere = "Images, videos and drawings were at whole pixels. The place of the caret for an input method is also between two of them, and nobody draws it",
+            .general = .{ .none = "nobody else reads where a view of the system goes, and what the system draws of it is in no image of ours" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
