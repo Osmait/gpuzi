@@ -77,6 +77,7 @@ pub const StripsSystem = struct {
         moved,
         cut,
         cut_without_room,
+        drawn_around,
     };
 
     const Canvas = [height_max][width_max]u8;
@@ -307,6 +308,21 @@ pub const StripsSystem = struct {
         try writer.paint(.{ .line = drawn });
         var canvas: Canvas = undefined;
         const observed = try system.draw(&writer, .nonzero, &canvas);
+        const looked = points[0..count];
+        try system.expect_line(prng, looked, drawn, &canvas);
+        try system.draw_around(&writer, &canvas);
+        try system.expect_line(prng, looked, drawn, &canvas);
+        return observed;
+    }
+
+    /// Some pixels are painted where the line is, and not where it is not.
+    fn expect_line(
+        system: *StripsSystem,
+        prng: *stdx.Prng,
+        points: []const Point,
+        line: drawing.Line,
+        canvas: *const Canvas,
+    ) !void {
         for (0..samples) |_| {
             const x = prng.below(system.options.width);
             const y = prng.below(system.options.height);
@@ -314,16 +330,38 @@ pub const StripsSystem = struct {
                 @as(f32, @floatFromInt(x)) + 0.5,
                 @as(f32, @floatFromInt(y)) + 0.5,
             };
-            const place = place_by(points[0..count], drawn, middle);
+            const place = place_by(points, line, middle);
             switch (place) {
                 .inside => if (canvas[y][x] < 253) return error.LineHasAHole,
                 .outside, .between => if (canvas[y][x] > 2) return error.LineTooWide,
                 .near => {},
             }
-            if (place == .inside) system.situations.getPtr(.sampled_inside_a_line).* += 1;
-            if (place == .between) system.situations.getPtr(.sampled_between_dashes).* += 1;
+            if (place == .inside) system.note(.sampled_inside_a_line);
+            if (place == .between) system.note(.sampled_between_dashes);
         }
-        return observed;
+    }
+
+    /// The line of `writer` by the edges around it and not by its pieces, as the drawings of files
+    /// have it.
+    fn draw_around(
+        system: *StripsSystem,
+        writer: *const drawing.Writer,
+        canvas: *Canvas,
+    ) !void {
+        var shapes: drawing.Shapes = .{ .words = writer.words[0..writer.count] };
+        const shape = shapes.next().?.shape;
+        const outline: strips.Outline = .{
+            .words = shape.outline,
+            .line = shape.line_of(),
+            .before = .{},
+            .matrix = .{},
+        };
+        const width = system.options.width;
+        const height = system.options.height;
+        const around: Around = .{ .outline = &outline };
+        const result = try system.whole.draw(width, height, .nonzero, &around);
+        try system.put_together(&result, canvas);
+        system.note(.drawn_around);
     }
 
     /// Draws the only shape of `writer` in the three ways, and puts the strips together.
@@ -519,6 +557,26 @@ pub const StripsSystem = struct {
                 canvas[strip.y + row][strip.x + column] = result.pixels[start + source];
             };
         }
+    }
+};
+
+/// A line as somebody sees it who takes no pieces.
+const Around = struct {
+    outline: *const strips.Outline,
+
+    const Sink = struct {
+        raster: *strips.Raster,
+        width: u32,
+        height: u32,
+
+        pub fn line(sink: *Sink, from: anytype, to: @TypeOf(from)) void {
+            sink.raster.line(from, to);
+        }
+    };
+
+    pub fn trace(around: *const Around, raster: *strips.Raster) void {
+        var sink: Sink = .{ .raster = raster, .width = raster.width, .height = raster.height };
+        around.outline.follow(&sink);
     }
 };
 

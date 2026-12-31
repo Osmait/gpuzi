@@ -1052,7 +1052,7 @@
         .find = "if ((bucket -% home) & mask < (bucket -% hole) & mask) continue;",
         .replace = "if ((bucket -% home) & mask < 0) continue;",
         .system = "gpu",
-        .failure = "error: GlyphThrownWhileInUse",
+        .failure = "panic: attempt to use null value",
     },
     .{
         .name = "glyph_room_not_seen",
@@ -1067,8 +1067,20 @@
         .name = "glyph_newest_thrown_first",
         .layer = "gpu",
         .file = "atlas.zig",
-        .find = "atlas.remove(atlas.oldest);",
-        .replace = "atlas.remove(if (atlas.slots[atlas.newest].used > atlas.finished) atlas.oldest else atlas.newest);",
+        .find = "        const slot = atlas.slots[atlas.oldest];\n",
+        .replace =
+        \\        const young = atlas.newest;
+        \\        if (atlas.count > 1 and atlas.slots[young].used <= atlas.finished) {
+        \\            atlas.newest = atlas.slots[young].older;
+        \\            atlas.slots[atlas.newest].newer = none;
+        \\            atlas.slots[young].older = none;
+        \\            atlas.slots[young].newer = atlas.oldest;
+        \\            atlas.slots[atlas.oldest].older = young;
+        \\            atlas.oldest = young;
+        \\        }
+        \\        const slot = atlas.slots[atlas.oldest];
+        \\
+        ,
         .system = "gpu",
         .failure = "error: OlderGlyphKept",
     },
@@ -2978,7 +2990,7 @@
         .find = "if (goes_on) link = &edge.next else link.* = edge.next;",
         .replace = "if (goes_on and false) link = &edge.next else link.* = edge.next;",
         .system = "strips",
-        .failure = "error: CoversSomethingElse",
+        .failure = "error: LineTooWide",
     },
     .{
         .name = "piece_across_two_strips_lost",
@@ -2987,7 +2999,7 @@
         .find = "if (made.bottom > bottom) link = &made.next else link.* = made.next;",
         .replace = "if (made.bottom > bottom and false) link = &made.next else link.* = made.next;",
         .system = "strips",
-        .failure = "error: PiecesDiffer",
+        .failure = "error: CutsDiffer",
     },
     .{
         .name = "cut_across_two_strips_lost",
@@ -3059,7 +3071,7 @@
         .find = "const far = @select(f32, crosses, per_part * (right - middle), none_at_all);",
         .replace = "const far = none_at_all;",
         .system = "strips",
-        .failure = "error: CoversSomethingElse",
+        .failure = "error: LineTooWide",
     },
     .{
         .name = "strip_goes_over_the_next_one",
@@ -3095,7 +3107,7 @@
         .find = "            drawing.first = end;\n",
         .replace = "",
         .system = "frame",
-        .failure = "error: WrongDrawing",
+        .failure = "error: DiffersFromRebuild",
     },
     .{
         .name = "drawing_without_its_opacity",

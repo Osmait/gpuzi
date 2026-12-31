@@ -4,8 +4,8 @@ const std = @import("std");
 const gpuzi_build = @import("gpuzi");
 
 /// What the module needs made: the bindings of Wayland and the tool that writes them, the headers
-/// of two layers, three shaders and the version. A Mac needs less.
-const module_steps_max = 8;
+/// of two layers, seven shaders and the version. A Mac needs less.
+const module_steps_max = 12;
 
 pub fn build(b: *std.Build) void {
     // Only for whoever has a certificate of Apple: `zig build bundle -Dnotary=NAME`, or with an
