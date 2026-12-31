@@ -91,6 +91,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A letter that is much wider than its size, as `﷽`, is painted while any part of it is inside of its field.
 - A screen reader hears and finds what is in a popup that goes past the edge of its window.
 - A screen reader hears a long text, and a row with one, to its end. It only had the first 1,024 bytes.
+- On a Mac, the bold of a font of the computer that has all its weights in one file, as STIX Two Text, is bold.
 - Chinese and Japanese are seen on a Mac. Most of their letters were boxes, and each frame that brought new ones stopped
   the app for up to half a second. In every system a font that cannot be used is opened once, and not for each letter.
 - On a Mac and in Wayland, the words that an input method offers are next to the caret also in a popup that the edge of

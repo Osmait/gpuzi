@@ -2783,6 +2783,13 @@
             .elsewhere = "It is the same code in every system: in Linux and Windows a file that cannot be drawn took one more place among the open ones with each letter. With all the places for fonts taken, a file was read for each new letter too",
             .general = .{ .check = "simulation.composer.each_file_is_opened_once" },
         },
+        .{
+            .what = "On a Mac the bold of a font that has all its weights in one file was drawn as the usual one",
+            .class = .missing,
+            .checks = .{"mac_test.font finder: on a Mac a file with all its weights is opened with the one that is asked for"},
+            .elsewhere = "Windows chose the weight already, and Fontconfig says it with the number of the font. A font that comes with the app had the same mistake in every system: it is the next entry",
+            .general = .{ .none = "which fonts there are is of each computer. All the families of a Mac were compared once with how wide CoreText has them, and only two were different" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -7,6 +7,7 @@
 const std = @import("std");
 const cf = @import("core_foundation.zig");
 const files = @import("../font_files.zig");
+const font_instances = @import("../font_instances.zig");
 const lists = @import("../font_lists.zig");
 const Candidate = files.Candidate;
 const Family = files.Family;
@@ -32,6 +33,9 @@ extern fn CTFontDescriptorCopyAttribute(cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontCreateWithFontDescriptor(cf.Ref, f64, ?*const anyopaque) callconv(.c) ?cf.Ref;
 extern fn CTFontCopyFontDescriptor(cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontCopyDefaultCascadeListForLanguages(cf.Ref, ?cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CTFontCopyVariation(cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CFDictionaryGetValue(cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CFNumberGetValue(cf.Ref, isize, *f64) callconv(.c) u8;
 
 /// The families that this Mac has, in memory of `arena`.
 pub fn list_families(arena: std.mem.Allocator) Names.Error![]const [:0]const u8 {
@@ -126,9 +130,29 @@ pub const FontFinder = struct {
         const index = index_in(map, name) orelse return give_up(map);
         if (!can_be_drawn(map, index)) return give_up(map);
         finder.inner.keep(map);
-        return .{ .bytes = map, .index = index };
+        const weight = weight_in_file(descriptor) orelse return .{ .bytes = map, .index = index };
+        const instance = font_instances.nearest_to(map, index, weight);
+        return .{ .bytes = map, .index = instance << 16 | index };
     }
 };
+
+/// Of a file with all the weights, the one that CoreText means, with 16 bits after the point. Null
+/// for how the file is without choosing, and for a font with one weight.
+fn weight_in_file(descriptor: cf.Ref) ?i64 {
+    const font = CTFontCreateWithFontDescriptor(descriptor, 16, null) orelse return null;
+    defer cf.CFRelease(font);
+    const chosen = CTFontCopyVariation(font) orelse return null;
+    defer cf.CFRelease(chosen);
+    // It names each axis by its four letters, read as a number.
+    const axis: f64 = @floatFromInt(comptime std.mem.readInt(u32, "wght", .big));
+    const key = cf.CFNumberCreate(null, cf.number_f64, &axis) orelse return null;
+    defer cf.CFRelease(key);
+    var weight: f64 = 0;
+    const value = CFDictionaryGetValue(chosen, key) orelse return null;
+    if (CFNumberGetValue(value, cf.number_f64, &weight) == 0) return null;
+    const largest = std.math.maxInt(i16);
+    return @intFromFloat(@round(std.math.clamp(weight, -largest, largest) * (1 << 16)));
+}
 
 fn characters_of(font: *Font) ?cf.Ref {
     if (font.characters == .unknown) {
@@ -383,4 +407,25 @@ test "font finder: a file that is broken has no font" {
     try std.testing.expectEqual(null, index_in("ttcf\x00\x01\x00\x00\x00\x00\x00\x01" ++
         "\xff\xff\xff\xf0", "Some"));
     try std.testing.expectEqual(0, index_in(&@as([12]u8, @splat(0)), "Some"));
+}
+
+test "font finder: on a Mac a file with all its weights is opened with the one that is asked for" {
+    // They come with every Mac, each one with all its weights in one file.
+    for ([_][:0]const u8{ "STIX Two Text", "Kefa III" }) |name| {
+        const families = [_]Family{ .{ .name = name }, .{ .name = name, .weight = 700 } };
+        var finder: FontFinder = try .init(std.testing.allocator, .{
+            .families = &families,
+            .files_max = 2,
+        });
+        defer finder.deinit(std.testing.allocator);
+        var instances: [2]u32 = undefined;
+        for (&instances, 0..) |*instance, index| {
+            const family: u32 = @intCast(index);
+            const file = finder.open(finder.find(family, 'a', null).?) orelse return error.NoFile;
+            instance.* = file.index >> 16;
+        }
+        // The usual one is how the file is without choosing.
+        try std.testing.expectEqual(0, instances[0]);
+        try std.testing.expect(instances[1] != 0);
+    }
 }

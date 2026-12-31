@@ -7,10 +7,16 @@ const std = @import("std");
 /// The one whose weight is the nearest. Of several with it the first, which is the usual one in the
 /// other axes. Zero for a font that is not variable, that has no weights, or whose table is wrong.
 pub fn nearest(bytes: []const u8, face: u32, weight: u32) u32 {
-    return find(bytes, face, weight) orelse 0;
+    return nearest_to(bytes, face, @as(i64, weight) << 16);
 }
 
-fn find(bytes: []const u8, face: u32, weight: u32) ?u32 {
+/// The same for a weight as the file has it, with 16 bits after the point. Some old ones of Apple
+/// count from 0.5 to 3, and not to 900.
+pub fn nearest_to(bytes: []const u8, face: u32, wanted: i64) u32 {
+    return find(bytes, face, wanted) orelse 0;
+}
+
+fn find(bytes: []const u8, face: u32, wanted: i64) ?u32 {
     const table = find_table(bytes, face) orelse return null;
     const axes_at = number(u16, table, 4) orelse return null;
     const axis_count = number(u16, table, 8) orelse return null;
@@ -27,7 +33,6 @@ fn find(bytes: []const u8, face: u32, weight: u32) ?u32 {
     for (0..count) |index| {
         // Two numbers go before the coordinates, each with 16 bits after the point.
         const said = number(u32, table, first + index * size + 4 + axis * 4) orelse return best;
-        const wanted = @as(i64, weight) << 16;
         const far = @abs(@as(i64, @as(i32, @bitCast(said))) - wanted);
         if (far >= best_far) continue;
         best_far = far;
@@ -91,6 +96,8 @@ test "font instances: the weight that is asked for is found, or the nearest one"
     try std.testing.expectEqual(3, nearest(file, 0, 700));
     try std.testing.expectEqual(3, nearest(file, 0, 900));
     try std.testing.expectEqual(1, nearest(file, 0, 0));
+    try std.testing.expectEqual(2, nearest_to(file, 0, (549 << 16) + 0x8000));
+    try std.testing.expectEqual(3, nearest_to(file, 0, (550 << 16) + 0x8000));
 }
 
 test "font instances: a file that is cut or is something else has none" {
