@@ -17,7 +17,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Faster**
 
-- A `safe` build takes the memory that it uses and not the one of its limits. RexBots went from 585 to 74 MB.
+- A `safe` build takes the memory that it uses and not the one of its limits. A chat app went from 585 to 74 MB.
 - On a Mac the first start of an app takes 0.16 s less: its shader is no longer compiled as the newest version of the
   language, which takes the system twice as long.
 - An app is seen sooner: the fonts of the computer are looked for while the window opens, and on a Mac the first
@@ -30,26 +30,26 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On a Mac each window takes 5 MB less: its atlases start with 512 rows and become taller when they need it, as on the
   other systems (ADR 0160).
 - On a Mac a window paints only what changed, and gives back the memory of the images that are not seen while
-  nothing moves: RexBots at rest went from 97 to 68 MB. A late frame no longer leaves the next ones one refresh
+  nothing moves: a chat app at rest went from 97 to 68 MB. A late frame no longer leaves the next ones one refresh
   behind.
 - A frame that would show what is on the screen already is not painted nor sent, and the desktop hears which part of
-  a window changed. While somebody writes in a chat that is not open, RexBots takes 36 % fewer instructions.
+  a window changed. While somebody writes in a chat that is not open, a chat app takes 36 % fewer instructions.
 - On a Mac the main thread is no longer put to sleep and woken up in each turn of the loop, and new letters no
   longer make the driver reserve 64 MB.
 - A view that changes or moves where nobody sees it, such as a row that is scrolled out, no longer makes the whole
   window be put together again.
-- On Linux and Windows the main thread no longer waits for a graphics card that rests. Going to another chat in RexBots
-  takes 16 % fewer cycles, and so does writing.
+- On Linux and Windows the main thread no longer waits for a graphics card that rests. Going to another chat in a
+  chat app takes 16 % fewer cycles, and so does writing.
 - A view that asks for the size of each of its rows is gone through twice at most, and not once for each row.
 - An element is noted where it stays, instead of being copied there twice, and a text that is cut keeps its ellipsis
   instead of asking the font for it in each frame. Sorting a table takes 5 % fewer instructions.
-- A video takes memory for what it shows and not for its whole room: a page of RexBots, 20 MB less.
+- A video takes memory for what it shows and not for its whole room: one page of an app, 20 MB less.
 - The list of what hears the keyboard is made again only when something in it changes, and the focus is not looked for
   from its start in each event. Scrolling a table takes 4 % fewer instructions.
-- A button that comes or goes does not paint again the views after it (ADR 0153). In RexBots, the mouse over its side bar
-  takes 10 % fewer cycles.
+- A button that comes or goes does not paint again the views after it (ADR 0153). In a chat app, the mouse over its
+  side bar takes 10 % fewer cycles.
 - What is known already is written once, where it stays (ADR 0154): letters, styles, and the list of what hears the
-  keyboard. In RexBots, the mouse over its side bar takes 13 % fewer cycles, and scrolling a chat 5 % fewer.
+  keyboard. In a chat app, the mouse over its side bar takes 13 % fewer cycles, and scrolling a chat 5 % fewer.
 - Where somebody writes is looked for when something changed, and not in each turn of the loop.
 - A shape that moves inside of its drawing is not worked out again, and each one costs what it takes and not what the
   drawing does (ADR 0155). Moving a map of 3,000 curves takes 0.3 ms for a frame instead of 7.8.

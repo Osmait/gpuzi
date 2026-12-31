@@ -20,7 +20,7 @@ Closes: nothing.
 
 ## Why
 
-Upkeep runs on gpuzi, but it asks for little: one style in each text, no menu, and the left button. A
+The maintenance app runs on gpuzi, but it asks for little: one style in each text, no menu, and the left button. A
 look at the public interface showed what other apps would miss, and that was not in any phase.
 
 The inspector shows what elements have, hot reload depends on how they are described, and time travel on

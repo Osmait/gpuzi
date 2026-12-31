@@ -24,7 +24,7 @@ ADR 0149 took the place of point 4.
 
 ## Why
 
-RexBots was compared with its own version in GPUI, on Linux and on a Mac, and lost in what took these four. The
+A chat app was compared with its own version in GPUI, on Linux and on a Mac, and lost in what took these four. The
 search for fonts took 25 ms, the first wait of AppKit 24 ms. While something moved, the thread woke up each
 millisecond of those in which the GPU drew. After one late frame, each one waited 5 to 8 ms for its image until
 the app rested, so everything was seen one refresh later. No frame was lost, so only the time of a frame said it.

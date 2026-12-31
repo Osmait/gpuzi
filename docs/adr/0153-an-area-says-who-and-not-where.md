@@ -1,7 +1,7 @@
 # ADR 0153: an area says who hears the keys, and not where it is in the list
 
 Status: accepted, 2026-12-29. Evidence: the systems `frame`, `hover` and `focus` of the simulator, and the numbers
-below, measured in RexBots.
+below, measured in a chat app.
 Closes: nothing.
 
 It changes point 2 of ADR 0085, which left two of the three lists in their places.
@@ -20,7 +20,7 @@ ADR 0085 takes what did not change from the frame before, but only when its area
 place. One button more has one of each. In a list where the row under the mouse shows its buttons, that is each row
 that the mouse goes by: everything after it was painted again, though nothing in it changed.
 
-In RexBots, with the mouse over its side bar for 4 seconds, 52,564 of the 73,470 shapes that were painted were of
+In that app, with the mouse over its side bar for 4 seconds, 52,564 of the 73,470 shapes that were painted were of
 views that only had another place in the list of stops. While a chat scrolls, 16,432 of 206,438 were of views that
 only had another place in the one of areas. The same program before and after, in turns, four rounds:
 

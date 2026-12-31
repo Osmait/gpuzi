@@ -42,4 +42,4 @@ Closes: nothing.
   list in `tests/api/api.zig`, and an app that uses them has no promise.
 - A control that a function hears without its value needs `ignoring`, and a menu needs `by_number`.
   A function that was given its argument with `on_with` runs with that one, and not with the value.
-- Upkeep, the examples and the guide moved in the same change.
+- The maintenance app, the examples and the guide moved in the same change.

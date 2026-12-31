@@ -16,7 +16,7 @@ Closes: nothing.
 ## Why
 
 The public interface was compared with the code of GPUI 0.3.0. On Linux with Wayland these three were what
-an app could not do at all. They were missed when phase 8 was planned, because Upkeep and the editor of
+an app could not do at all. They were missed when phase 8 was planned, because the maintenance app and the editor of
 notes do not need them.
 
 They come before the tools for the reason of ADR 0042: the inspector and hot reload depend on what

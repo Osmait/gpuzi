@@ -2,7 +2,7 @@
 
 Written on 2026-12-20, before building it. On closing the phase, the last column gets the measurements.
 
-The load is the gallery of G6.1 and a screen like the main one of Upkeep, in a window of 1920 x 1080: 100
+The load is the gallery of G6.1 and a screen like the main one of a maintenance app, in a window of 1920 x 1080: 100
 icons of the desktop of 32 px, every control in each of its states, a menu open, four small charts of 120
 points, 100 boxes that move at once, and, apart from it, a text area with 10,000 lines of 80 letters.
 Every limit belongs to `Limits`, so an app can ask for less.

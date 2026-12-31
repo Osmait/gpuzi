@@ -26,7 +26,7 @@ It extends point 2 of ADR 0149 to every system, and changes when an image is ask
 
 ## Why
 
-An app hears much that nobody sees. While somebody else writes in a chat, RexBots hears each word, and what
+An app hears much that nobody sees. While somebody else writes in a chat, a chat app hears each word, and what
 changes is in a page that is not open. Of its frames, in windows of 1,280 x 800:
 
 | | Frames | That change nothing | Area that changes, on average |
@@ -60,9 +60,9 @@ to 15 % fewer instructions to show the window.
 - Whoever adds something that is painted from more than its shape says it in `Ui.settles`, or it would stay as it
   was. A whole app that is used at random is compared with one whose views are all described again.
 - Drawing only the part that changes was tried on Linux on 2026-12-29, and it is not worth it. The card takes 27 µs
-  and not 65 to scroll RexBots, but the commands have to be recorded again for each part (ADR 0076), and the main
+  and not 65 to scroll that app, but the commands have to be recorded again for each part (ADR 0076), and the main
   thread takes from 1 % (scrolling) to 8 % (writing) more cycles.
 - Where the desktop has no explicit synchronization, the driver of NVIDIA waits for the card inside of
   `vkQueuePresentKHR`, up to 5 ms, though the card says that it draws for less than 0.5. Drawing less does not make
   that much shorter, and GPUI waits in the same place. With `wp_linux_drm_syncobj_manager_v1`, 99 of 100 frames of
-  RexBots take less than 0.8 ms.
+  that app take less than 0.8 ms.

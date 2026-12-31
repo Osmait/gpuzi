@@ -1755,7 +1755,7 @@
                 "test.stdx.reserve: nothing is written in what is reserved, nor in what is released",
                 "tidy.marked_reserve",
             },
-            .elsewhere = "All that gpuzi reserves, and RexBots, whose own lists were the other half",
+            .elsewhere = "All that gpuzi reserves, and a chat app, whose own lists were the other half",
             .general = .{ .check = "tidy.marked_reserve" },
         },
         .{
@@ -2581,7 +2581,7 @@
             .general = .{ .none = "the random app gives far shadows now to what is out of sight, and in 6,000 seeds the rest of what this needs never came together" },
         },
         .{
-            .what = "A view that asked for the size of each of its rows was gone through from its start for each one, also for the ones that are not there: 5 % of what RexBots takes while a chat scrolls",
+            .what = "A view that asked for the size of each of its rows was gone through from its start for each one, also for the ones that are not there: 5 % of what a chat app takes while a chat scrolls",
             .class = .speed,
             .checks = .{
                 "test.core.frame: a view that asks for each of its rows is gone through twice at most",
@@ -2591,7 +2591,7 @@
             .general = .{ .none = "a debug build compares each answer of the index with going through the view, but how often an app asks is of the app" },
         },
         .{
-            .what = "Each window that showed a video held twice its whole room in memory, however small what it showed was: 24 MB for a page of RexBots",
+            .what = "Each window that showed a video held twice its whole room in memory, however small what it showed was: 24 MB for one page of an app",
             .class = .speed,
             .checks = .{
                 "golden.growing_in_flight",
@@ -2600,7 +2600,7 @@
             .general = .{ .none = "no check reads how much memory the driver keeps" },
         },
         .{
-            .what = "The list of what hears the keyboard was made again in each frame that described something, also when only a color or a text was another one, and copied for the frame on its way: 2 % of what the main thread of RexBots takes while a chat scrolls",
+            .what = "The list of what hears the keyboard was made again in each frame that described something, also when only a color or a text was another one, and copied for the frame on its way: 2 % of what the main thread of a chat app takes while a chat scrolls",
             .class = .speed,
             .checks = .{
                 "test.core.frame: the list for the keyboard is made again only when something in it changes",
@@ -2614,7 +2614,7 @@
             .general = .{ .check = "simulation.frame.incremental_equals_rebuild" },
         },
         .{
-            .what = "Each turn of the loop looked twice at the room of every dialog and notice in an app that never showed one: 1.2 % of what the main thread of RexBots takes while somebody writes",
+            .what = "Each turn of the loop looked twice at the room of every dialog and notice in an app that never showed one: 1.2 % of what the main thread of a chat app takes while somebody writes",
             .class = .speed,
             .checks = .{
                 "portals.dialogs",
@@ -2624,7 +2624,7 @@
             .general = .{ .none = "no check counts what a turn without news reads" },
         },
         .{
-            .what = "A button more or less painted again all the views after it, because their areas and their stops had another place in their lists: 72 % of the shapes painted while the mouse goes over the side bar of RexBots",
+            .what = "A button more or less painted again all the views after it, because their areas and their stops had another place in their lists: 72 % of the shapes painted while the mouse goes over the side bar of a chat app",
             .class = .speed,
             .checks = .{
                 "test.core.frame: a button more before a view does not paint it again, and it is still pressed",
@@ -2647,7 +2647,7 @@
             .general = .{ .none = "no check counts what a turn without news reads" },
         },
         .{
-            .what = "Each letter that was in the atlas already was answered in 72 bytes, read again, and written in the scene and in what is kept: 27 % of what `Ui.paint` takes while RexBots scrolls was in the instruction that read it",
+            .what = "Each letter that was in the atlas already was answered in 72 bytes, read again, and written in the scene and in what is kept: 27 % of what `Ui.paint` takes while a chat app scrolls was in the instruction that read it",
             .class = .speed,
             .checks = .{
                 "simulation.ink.kept_equals_painted_again",

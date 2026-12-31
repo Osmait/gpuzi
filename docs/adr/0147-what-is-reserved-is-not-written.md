@@ -20,7 +20,7 @@ gpuzi reserves everything at the start for its limits, and most of it is never u
 gives a page when somebody writes in it, so what is not used costs nothing. In `safe`, the way in which an app
 should be built, Zig writes a mark in all that an allocator gives and takes back. That wrote in every page.
 
-RexBots, with a long chat open, had 585 MB of its own on Linux and 577 MB on a Mac. The same app without checks
+A chat app, with a long chat open, had 585 MB of its own on Linux and 577 MB on a Mac. The same app without checks
 had 145 MB on the Mac, and the one with GPUI 140. Half of it was what the app reserves for itself, with the same
 cause. Now the app has 74 MB on Linux, and 71 without checks. The one with GPUI has 115.
 

@@ -29,7 +29,7 @@ A `CAMetalLayer` lends three images, keeps them all while nothing moves, and say
 each frame painted the whole window, and one that was late left the next ones waiting for each other. Firefox and
 Ghostty give the layer images of their own too.
 
-RexBots on a MacBook with a screen of 120 Hz, in a window of 1770 x 2154 pixels, one round of each:
+A chat app on a MacBook with a screen of 120 Hz, in a window of 1770 x 2154 pixels, one round of each:
 
 | | Before | Now | GPUI |
 | --- | ---: | ---: | ---: |

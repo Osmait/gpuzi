@@ -1,7 +1,7 @@
 # ADR 0154: what is known already is written once, where it stays
 
 Status: accepted, 2026-12-30. Evidence: the systems `frame`, `hover`, `focus` and `ink` of the simulator,
-`tests/limits.zon`, and the numbers below, measured in RexBots.
+`tests/limits.zon`, and the numbers below, measured in a chat app.
 Closes: nothing.
 
 ## Decision
@@ -20,7 +20,7 @@ Closes: nothing.
 
 ## Why
 
-Two profiles of RexBots said where the time went. The most expensive instruction of `Ui.paint` read an answer of 72
+Two profiles of that app said where the time went. The most expensive instruction of `Ui.paint` read an answer of 72
 bytes in large pieces just after it had been written in small ones, which the processor cannot hand over until all of
 them are in its cache. The stops were gathered again for each row that showed its buttons.
 

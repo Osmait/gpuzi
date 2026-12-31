@@ -210,7 +210,7 @@ also depends on the compositor. So fps and cadence are published without being a
 
 ## 4. TigerStyle from the first commit
 
-`docs/STYLE.md` starts from Hyprhand's, and `tools/tidy.zig` from the base in Upkeep.
+`docs/STYLE.md` starts from Hyprhand's, and `tools/tidy.zig` from the base of an older app.
 
 **Checked by a tool**, with a sample that passes and another that fails for each rule:
 
@@ -407,7 +407,7 @@ Notes:
   tools and the road to 1.0 moved one more number, and so did their codes.
 - Phases 8 and 9 were added on 2026-12-21, so that every feature comes before the tools (ADR 0042). The
   tools and the road to 1.0 moved two numbers, and so did their codes.
-- Phase 6 was added on 2026-12-20, before the desktop, because porting Upkeep needs it (ADR 0036). The
+- Phase 6 was added on 2026-12-20, before the desktop, because porting the maintenance app needs it (ADR 0036). The
   later phases moved one number, and so did their codes.
 
 ### Phase 6: widgets

@@ -21,7 +21,7 @@ At the end of phase 5 the core, the text, the layout and the speed were done, bu
 image and had no control besides the text field. The app of gui-bench built its switches and its menu
 from boxes, and its spinner from 25 circles.
 
-Phase 7 ports Upkeep, which draws icons of the desktop, buttons, checkboxes, switches, progress bars,
+Phase 7 ports a maintenance app, which draws icons of the desktop, buttons, checkboxes, switches, progress bars,
 selects, menus, loaders and small charts. With the old order, that phase would have had to build all of
 them before the port could start, and would have become the largest of the plan.
 

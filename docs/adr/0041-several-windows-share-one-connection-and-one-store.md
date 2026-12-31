@@ -33,7 +33,7 @@ Closes: nothing.
 
 ## Why
 
-- Upkeep, which phase 7 ports, asks before it deletes. A second window is how a desktop asks, and the
+- The maintenance app, which phase 7 ports, asks before it deletes. A second window is how a desktop asks, and the
   same app may also show the details of a folder apart. GPUI has several windows; gooey has one.
 - One connection is what Wayland expects of an app: one seat, one clipboard and one input method, and
   the keyboard focus moves between its surfaces. Several connections would be several apps for the
