@@ -281,6 +281,17 @@ test "entity: the rows of a list are added, marked and removed by clicking" {
     try expect_equal(1, try screen.frame());
 }
 
+test "entity: a caret that is after its text goes up or down from the end of it" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Counter, 1)});
+    defer store.deinit(std.testing.allocator);
+    const counter = try store.create(Counter, .{});
+    for ([_]u32{ 1, 3, 9 }, [_]u32{ 1, 3, 3 }) |from, expected| {
+        const move: core.RowsAsked = .{ .rows = 1, .extends = false, .from = from, .bytes = "abc" };
+        store.move_rows(counter, 1, move);
+        try std.testing.expectEqual(expected, store.take_row_move().?.from);
+    }
+}
+
 test "entity: a view that is gone is described as an empty box" {
     var screen: Screen = try .init(1);
     defer screen.deinit();

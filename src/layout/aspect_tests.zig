@@ -355,7 +355,7 @@ test "layout: what cuts keeps its shape in a row, also when there is no room for
         var sample: Sample(4) = .{};
         const root = sample.add(none, .{ .direction = .row, .height = points(48) });
         const box = sample.add(root, .{ .direction = .row, .aspect = 1, .shrink = shrink });
-        _ = sample.add(box, .{ .content = wide, .shrink = 0 });
+        const inside = sample.add(box, .{ .content = wide, .shrink = 0 });
         _ = sample.add(root, .{ .content = .{ .width = beside, .height = 20 }, .shrink = 0 });
         sample.style[box] = sample.style[box].cutting(true);
         var engine: Engine = try .init(allocator, 4);
@@ -364,6 +364,12 @@ test "layout: what cuts keeps its shape in a row, also when there is no room for
         engine.compute(sample.tree(), root, .{ .width = 100, .height = 48 });
         errdefer std.debug.print("shrink {d}, beside {d}\n", .{ shrink, beside });
         try expect_equal(size_of(48, 48), engine.rects[box]);
+        // One with less inside gives way as far as that, when it may.
+        sample.style[inside] = .from(&.{ .content = little, .shrink = 0 });
+        engine.mark(sample.tree(), inside);
+        engine.compute(sample.tree(), root, .{ .width = 100, .height = 48 });
+        const narrow = @min(@max(100 - beside, 20), 48);
+        try expect_equal(size_of(if (shrink == 0) 48 else narrow, 48), engine.rects[box]);
     };
 }
 

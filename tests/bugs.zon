@@ -2949,8 +2949,9 @@
                 "mac_test.mac keys: in every layout a letter with shift is that letter, and shift counts",
                 "mac_test.mac keys: the small letter of each capital one is the one that the system knows",
                 "test.platform.strokes: a stroke has the letter without its capital, and shift only when it counts",
+                "test.stdx.stroke: the first and the last letter of each alphabet, as Unicode pairs them",
             },
-            .elsewhere = "Linux asks xkbcommon for the small letter, and what that says of the I with a dot was not looked at. Greek, Cyrillic and Armenian were whole, as the system says now for each letter",
+            .elsewhere = "The letters of Hausa and of Ewe were missing too, which no layout of this Mac has. Linux asks xkbcommon for the small letter, and what that says of the I with a dot was not looked at. Greek, Cyrillic and Armenian were whole, as the system says now for each letter",
             .general = .{ .none = "the simulations send strokes that are made already; the test goes through every layout that the system has" },
         },
         .{

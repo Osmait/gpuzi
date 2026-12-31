@@ -877,6 +877,10 @@ test "fonts: the open a of Marathi is known inside of its piece, and nowhere els
     piece.offset = 0;
     piece.size = 9;
     try std.testing.expect(has_open_a(piece));
+    // Only that alphabet is written so. Of any other one nothing is looked at.
+    piece.script = "Beng".*;
+    try std.testing.expect(!has_open_a(piece));
+    piece.script = "Deva".*;
     piece.text = "\u{905}\u{93e}\u{945}";
     try std.testing.expect(!has_open_a(piece));
 }

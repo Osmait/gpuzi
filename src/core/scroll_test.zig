@@ -609,6 +609,31 @@ const Chat = struct {
     }
 };
 
+test "scroll: rows that are lower when the focus moves fill the window at once" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{
+        .frame = window.frame,
+        .count = 400,
+        .stays = .at_its_start,
+        .height = 40,
+        .opens_at = .{ .number = 200 },
+    };
+    defer window.frame = chat.frame;
+    chat.frame.resize(.{ .width = 100, .height = 300 });
+    try chat.show();
+    for (0..200) |_| {
+        chat.frame.scroll(50, 50, .{ .x = 0, .y = 10 });
+        try chat.show();
+    }
+    const before = chat.described();
+    chat.height = 10;
+    chat.frame.press_focus(50, 50);
+    try expect(try chat.show_one());
+    try expect(chat.described().end > before.end);
+    try expect(!try chat.show_one());
+}
+
 test "scroll: a chat opens at its end, and what is read stays when older messages come" {
     var window: Window = try .init(0);
     defer window.deinit();

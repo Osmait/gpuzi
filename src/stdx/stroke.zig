@@ -163,6 +163,8 @@ pub fn small_of(code: u21) u21 {
         0x1a0...0x1a5, 0x1de...0x1ef, 0x1f8...0x21f, 0x222...0x233, 0x246...0x24f => code | 1,
         0x1e00...0x1e95, 0x1ea0...0x1eff => code | 1,
         0x1af...0x1b0, 0x1b3...0x1b6, 0x1cd...0x1dc => code + code % 2,
+        0x182...0x185, 0x198...0x199, 0x1ac...0x1ad, 0x1b8...0x1b9, 0x1bc...0x1bd => code | 1,
+        0x187...0x188, 0x18b...0x18c, 0x191...0x192, 0x1a7...0x1a8 => code + code % 2,
         // Whose small one is among the letters of phonetics.
         0x181 => 0x253,
         0x186 => 0x254,
@@ -174,11 +176,16 @@ pub fn small_of(code: u21) u21 {
         0x194 => 0x263,
         0x196 => 0x269,
         0x197 => 0x268,
+        0x19c => 0x26f,
         0x19d => 0x272,
         0x19f => 0x275,
+        0x1a6 => 0x280,
         0x1a9 => 0x283,
+        0x1ae => 0x288,
         0x1b1...0x1b2 => code + 0xd9,
         0x1b7 => 0x292,
+        0x241 => 0x242,
+        0x243 => 0x180,
         0x244 => 0x289,
         0x245 => 0x28c,
         0x1e900...0x1e921 => code + 0x22,
@@ -235,6 +242,28 @@ test "stroke: a capital letter of any alphabet with them is the small one" {
         const again = try std.fmt.bufPrint(&room, "ctrl+{s}", .{pair[1]});
         try expect_stroke(.{ .symbol = .of(small), .modifiers = ctrl }, again);
     }
+}
+
+test "stroke: the first and the last letter of each alphabet, as Unicode pairs them" {
+    const capitals =
+        "AZÀÖØÞĀĮĲĶĹŇŊŶŸŹŽƁƂƄƆƇƉƊƋƎ" ++
+        "ƏƐƑƓƔƖƗƘƜƝƟƠƤƦƧƩƬƮƯƱƲƳƵƷƸƼ" ++
+        "ǍǛǞǮǸȞȢȲɁɃɄɅɆɎΆΈΊΌΎΏΑΡΣΫЀЏ" ++
+        "АЯҊҾӁӍӐԮԱՖḀẔẠỾ𐒰𐓓𞤀𞤡";
+    const smalls =
+        "azàöøþāįĳķĺňŋŷÿźžɓƃƅɔƈɖɗƌǝ" ++
+        "əɛƒɠɣɩɨƙɯɲɵơƥʀƨʃƭʈưʊʋƴƶʒƹƽ" ++
+        "ǎǜǟǯǹȟȣȳɂƀʉʌɇɏάέίόύώαρσϋѐџ" ++
+        "аяҋҿӂӎӑԯաֆḁẕạỿ𐓘𐓻𞤢𞥃";
+    var small: std.unicode.Utf8Iterator = .{ .bytes = smalls, .i = 0 };
+    var capital: std.unicode.Utf8Iterator = .{ .bytes = capitals, .i = 0 };
+    while (capital.nextCodepoint()) |code| {
+        errdefer std.debug.print("{x}\n", .{code});
+        const expected = small.nextCodepoint().?;
+        try std.testing.expectEqual(expected, small_of(code));
+        try std.testing.expectEqual(expected, small_of(expected));
+    }
+    try std.testing.expectEqual(null, small.nextCodepoint());
 }
 
 test "stroke: primary is the key that most shortcuts of the system use" {

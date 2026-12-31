@@ -646,6 +646,27 @@ test "measured: the row to see is described also where a step is lost in a numbe
     try std.testing.expect(chosen.first <= 32 and chosen.end > 32);
 }
 
+test "measured: the rows that are here say where others are only while they go on from them" {
+    var measured: Measured = .{ .block_top = 100, .block_height = 50 };
+    const inside: Anchor = .{ .top = 120 };
+    const at_end: Anchor = .{ .top = 150 };
+    const rows: Here = .{ .first = 4, .end = 7 };
+    for ([_]u32{ 3, 4, 6, 7, 8 }, [_]bool{ false, true, true, false, false }) |row, expected| {
+        try std.testing.expectEqual(expected, measured.knows(rows, row, inside, 110));
+    }
+    // The next one, when it starts where the last one ends.
+    try std.testing.expect(measured.knows(rows, 7, at_end, 110));
+    try std.testing.expect(!measured.knows(rows, 8, at_end, 110));
+    try std.testing.expect(!measured.knows(rows, 3, at_end, 110));
+    // Before its first row the whole list moves. Before one in the middle it does not.
+    const all: Here = .{ .first = 0, .end = 3 };
+    try std.testing.expect(measured.knows(all, 1, inside, 100));
+    try std.testing.expect(!measured.knows(all, 1, inside, 99));
+    try std.testing.expect(measured.knows(rows, 5, inside, 99));
+    measured.wish = 5;
+    try std.testing.expect(!measured.knows(rows, 5, inside, 110));
+}
+
 test "measured: until the next frame, the place of a list is where it goes" {
     // None of its rows is here.
     const block: Block = .{

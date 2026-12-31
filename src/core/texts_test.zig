@@ -617,6 +617,24 @@ test "texts: the mouse finds a letter under what has scrolled and after the padd
     try expect_equal(10, window.frame.point(id, 11, 45, .caret).?.offset);
 }
 
+test "texts: what an input method composes ends where the text does, whatever the app says" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    const id: ElementId = .{ .view = Window.view, .key = 1 };
+    const cases = [_][4]u32{ .{ 1, 3, 1, 3 }, .{ 1, 9, 1, 4 }, .{ 6, 9, 4, 4 }, .{ 3, 2, 2, 2 } };
+    for (cases) |case| {
+        var element = written("abcd");
+        element.key = 1;
+        element.keys = &.{ .takes_focus = true };
+        const composed: Text.Selection = .{ .start = case[0], .end = case[1], .color = red };
+        element.text.?.marks = &.{ .underline = composed };
+        try expect_equal(null, window.build(&.{element}));
+        const laid = window.frame.laid_text(id).?;
+        try expect_equal([3]u32{ 4, case[2], case[3] }, .{ laid.size, laid.start, laid.end });
+    }
+}
+
 /// Where `move_rows` sends the caret, for a text with it at `offset`.
 fn moved(window: *Window, base: Element, offset: u32, rows: i32) !u32 {
     var element = base;
