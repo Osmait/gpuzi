@@ -1,5 +1,5 @@
-// The shaders of `src/gpu/shaders`, for Metal. They have to draw the same: a change in one of them
-// goes in the other too, and the reference images of `tests/golden` compare both.
+// The shaders of `src/gpu/shaders`, for Metal. They have to draw the same: a change of what is
+// drawn goes in the other too, and the reference images of `tests/golden` compare both.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -15,21 +15,23 @@ struct Primitive {
     uchar4 name;
 };
 
+// What each pixel of a shape reads. Every number here is paid for in all of them, so what has few
+// bits goes as it came.
 struct Shape {
     float4 position [[position]];
     // From the center of a shape, or from the corner of a glyph.
     float2 local;
+    // How far inside of its clip: from the left, the top, the right and the bottom.
+    float4 inside [[center_no_perspective]];
     float2 half_size [[flat]];
-    float4 clip [[flat]];
     float4 parameters [[flat]];
-    float4 color [[flat]];
-    float4 border_color [[flat]];
-    // Of each corner, from the top left one and clockwise. None is larger than what fits.
-    float4 radii [[flat]];
-    // Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
-    // Of a pattern: where its stripes go, and which part of the way they are moved. Of a picture: the
-    // bits that say how it is posed. Of a video: its width and its height in texels.
-    float2 slope [[flat]];
+    uint color [[flat]];
+    // Of an inner shadow: how far it is moved. Of a pattern: where its stripes go, and which part
+    // of the way they are moved. Of a video: its width and its height in texels.
+    uint border_color [[flat]];
+    // How much smaller each corner is. Of a strip: how much its color changes for each pixel. Of a
+    // picture: the bits that say how it is posed.
+    uint name [[flat]];
     uint kind [[flat]];
 };
 
@@ -95,24 +97,20 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     // As any other picture, from its corner.
     if (is_posed) out.local += half_size;
     out.half_size = half_size;
-    out.clip = shape.clip - viewport.offset.xyxy;
+    out.inside = float4(position - shape.clip.xy, shape.clip.zw - position);
     out.parameters = parameters;
-    out.color = float4(shape.color) / 255.0;
-    out.border_color = float4(shape.border_color) / 255.0;
+    out.color = as_type<uint>(uchar4(shape.color));
+    out.border_color = as_type<uint>(uchar4(shape.border_color));
+    out.name = name;
     out.kind = shape.kind;
-    out.slope = shape.kind == kind_picture ? float2(flags, 0.0) : float2(as_type<half2>(
-        shape.kind == kind_inner_shadow ? uchar4(shape.border_color) : uchar4(shape.name)));
-    if (shape.kind == kind_video || shape.kind == kind_pattern) {
-        out.slope = float2(as_type<ushort2>(uchar4(shape.border_color)));
-    }
-    // Parts of a turn, and of the way to the next stripe.
-    if (shape.kind == kind_pattern) out.slope *= float2(6.28318531 / 65536.0, 1.0 / 65536.0);
-    float4 reductions = float4(shape.name) / 255.0;
-    out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
     // Up is positive here, and down in Vulkan.
     float2 place = (position - viewport.offset) / viewport.size * 2.0 - 1.0;
     out.position = float4(place.x, -place.y, 0.0, 1.0);
     return out;
+}
+
+static float4 color_of(uint bits) {
+    return unpack_unorm4x8_to_float(bits);
 }
 
 // Distance from the edge in pixels, negative inside.
@@ -121,10 +119,12 @@ static float rounded_box(Shape in, float radius) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
 
-// The one of these four that belongs to the corner on this side of a center.
-static float of_corner(float4 each, float2 side) {
-    float2 of_top_and_bottom = side.x < 0.0 ? each.xw : each.yz;
-    return side.y < 0.0 ? of_top_and_bottom.x : of_top_and_bottom.y;
+// The radius of the corner on this side of a center. None is larger than what fits.
+static float corner_of(Shape in, float2 side) {
+    // From the top left one and clockwise, eight bits for each.
+    uint first = side.y < 0.0 ? (side.x < 0.0 ? 0 : 8) : (side.x < 0.0 ? 24 : 16);
+    float reduction = float((in.name >> first) & 255) / 255.0;
+    return min(in.parameters.x * (1.0 - reduction), min(in.half_size.x, in.half_size.y));
 }
 
 // How much of a pixel lies inside an edge at this distance.
@@ -146,17 +146,21 @@ static float4 wave(Shape in) {
     float slope = height * turn * cos(along);
     float away = abs(in.local.y - height * sin(along)) / sqrt(1.0 + slope * slope);
     float2 outside = abs(in.local) - in.half_size;
-    return multiplied(in.color) * coverage(max(away - thickness * 0.5, outside.x));
+    return multiplied(color_of(in.color)) * coverage(max(away - thickness * 0.5, outside.x));
 }
 
 static float4 rectangle(Shape in) {
-    if (in.parameters.w > 0.0) return wave(in);
     float border_width = in.parameters.y;
-    float distance = rounded_box(in, of_corner(in.radii, in.local));
-    float4 body = multiplied(in.color);
+    // Far from every edge, which is nearly all of a large one.
+    float2 away = in.half_size - abs(in.local);
+    if (min(away.x, away.y) >= max(in.parameters.x, border_width + 0.5)) {
+        return multiplied(color_of(in.color));
+    }
+    float distance = rounded_box(in, corner_of(in, in.local));
+    float4 body = multiplied(color_of(in.color));
     if (border_width > 0.0) {
         // Over the inside, as in a box with a gradient, whose border is a shape of its own.
-        float4 line = multiplied(in.border_color);
+        float4 line = multiplied(color_of(in.border_color));
         body = mix(line + body * (1.0 - line.a), body, coverage(distance + border_width));
     }
     return body * coverage(distance);
@@ -168,15 +172,15 @@ static float4 gradient(Shape in) {
     float2 direction = float2(cos(in.parameters.w), sin(in.parameters.w));
     float reach = dot(in.half_size, abs(direction));
     float part = clamp(dot(in.local, direction) / max(2.0 * reach, 1e-6) + 0.5, 0.0, 1.0);
-    float4 body = mix(multiplied(in.color), multiplied(in.border_color), part);
-    return body * coverage(rounded_box(in, of_corner(in.radii, in.local)));
+    float4 body = mix(multiplied(color_of(in.color)), multiplied(color_of(in.border_color)), part);
+    return body * coverage(rounded_box(in, corner_of(in, in.local)));
 }
 
 // How much of a dash there is here. Each quarter of the edge, from the middle of one side to the
 // middle of the next one, has a whole number of them and starts and ends in the middle of one.
 static float dash(Shape in) {
     if (in.parameters.w <= 0.0) return 1.0;
-    float radius = of_corner(in.radii, in.local);
+    float radius = corner_of(in, in.local);
     float2 straight = in.half_size - radius;
     float2 q = abs(in.local) - straight;
     float bend = radius * 1.57079633;
@@ -196,7 +200,7 @@ static float dash(Shape in) {
 static float4 frame(Shape in) {
     // Left, top, right and bottom. A side without border goes out of the box, so that its soft
     // edge does not leave a line there.
-    float4 widths = in.border_color * in.parameters.y;
+    float4 widths = color_of(in.border_color) * in.parameters.y;
     float4 inset = select(widths, float4(-1.0), widths == 0.0);
     float2 low = inset.xy - in.half_size;
     float2 high = in.half_size - inset.zw;
@@ -204,15 +208,15 @@ static float4 frame(Shape in) {
     float2 from_center = in.local - (low + high) * 0.5;
     float2 beside = float2(from_center.x < 0.0 ? inset.x : inset.z,
                            from_center.y < 0.0 ? inset.y : inset.w);
-    float2 radius = max(float2(of_corner(in.radii, from_center)) - beside, 0.0);
+    float2 radius = max(float2(corner_of(in, from_center)) - beside, 0.0);
     float2 q = abs(from_center) - inner_half + radius;
     float inner = max(q.x - radius.x, q.y - radius.y);
     if (min(q.x, q.y) > 0.0 && min(radius.x, radius.y) > 0.0) {
         float near = length(q / radius);
         inner = near * (near - 1.0) / length(q / (radius * radius));
     }
-    float outer = coverage(rounded_box(in, of_corner(in.radii, in.local)));
-    return multiplied(in.color) * outer * (1.0 - coverage(inner)) * dash(in);
+    float outer = coverage(rounded_box(in, corner_of(in, in.local)));
+    return multiplied(color_of(in.color)) * outer * (1.0 - coverage(inner)) * dash(in);
 }
 
 static float4 shadow(Shape in) {
@@ -220,33 +224,36 @@ static float4 shadow(Shape in) {
     // A blurred corner is never sharper than the blur. It also hides the crease that the distance
     // has along the diagonals.
     float fitting = min(in.half_size.x, in.half_size.y);
-    float distance = rounded_box(in, min(max(of_corner(in.radii, in.local), blur), fitting));
-    return multiplied(in.color) * (1.0 - smoothstep(-blur, blur, distance));
+    float distance = rounded_box(in, min(max(corner_of(in, in.local), blur), fitting));
+    return multiplied(color_of(in.color)) * (1.0 - smoothstep(-blur, blur, distance));
 }
 
 // Inside the box and outside of a smaller one, which has the corners of the box brought in.
 static float4 inner_shadow(Shape in) {
     float spread = in.parameters.w;
-    float2 at = in.local - in.slope;
+    float2 at = in.local - float2(as_type<half2>(in.border_color));
     float2 hole = in.half_size - spread;
     // Without blur the edge is as soft as the one of a box.
     float blur = max(in.parameters.y, 0.5);
-    float corner = max(of_corner(in.radii, at) - spread, 0.0);
+    float corner = max(corner_of(in, at) - spread, 0.0);
     float radius = clamp(max(corner, in.parameters.y), 0.0, max(min(hole.x, hole.y), 0.0));
     float2 q = abs(at) - hole + radius;
     float distance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
-    float edge = coverage(rounded_box(in, of_corner(in.radii, in.local)));
-    return multiplied(in.color) * smoothstep(-blur, blur, distance) * edge;
+    float edge = coverage(rounded_box(in, corner_of(in, in.local)));
+    return multiplied(color_of(in.color)) * smoothstep(-blur, blur, distance) * edge;
 }
 
 // Stripes, or squares when there is no way from one stripe to the next. From the top left corner.
 static float4 pattern(Shape in) {
     float2 at = in.local + in.half_size;
     float width = in.parameters.y;
+    // Parts of a turn, and of the way to the next stripe.
+    float2 stripes = float2(as_type<ushort2>(in.border_color)) / 65536.0;
+    float turned = stripes.x * 6.28318531;
     float covered;
     if (in.parameters.w > 0.0) {
-        float across = dot(at, float2(-sin(in.slope.x), cos(in.slope.x)));
-        float place = (across - width * 0.5) / in.parameters.w - in.slope.y;
+        float across = dot(at, float2(-sin(turned), cos(turned)));
+        float place = (across - width * 0.5) / in.parameters.w - stripes.y;
         // From the middle of the closest stripe.
         float away = abs(place - floor(place + 0.5)) * in.parameters.w;
         covered = min(coverage(away - width * 0.5), width);
@@ -257,7 +264,8 @@ static float4 pattern(Shape in) {
         float2 first = clamp(0.5 - beside, 0.0, 1.0);
         covered = mix(1.0 - first.y, first.y, first.x);
     }
-    return multiplied(in.color) * covered * coverage(rounded_box(in, of_corner(in.radii, in.local)));
+    float edge = coverage(rounded_box(in, corner_of(in, in.local)));
+    return multiplied(color_of(in.color)) * covered * edge;
 }
 
 // Outside of an atlas nothing is drawn, as in Vulkan with its robust access.
@@ -272,15 +280,17 @@ static float4 texel_of(texture2d<float> atlas, float2 place) {
 // A piece of a drawing. When it is even, all of its columns are the first one.
 static float4 strip(Shape in, texture2d<float> letters) {
     float2 texel = in.parameters.xy + floor(in.local) * float2(in.parameters.w, 1.0);
-    float part = clamp(in.parameters.z + dot(in.local, in.slope), 0.0, 1.0);
-    float4 body = mix(multiplied(in.color), multiplied(in.border_color), part);
+    float2 slope = float2(as_type<half2>(in.name));
+    float part = clamp(in.parameters.z + dot(in.local, slope), 0.0, 1.0);
+    float4 body = mix(multiplied(color_of(in.color)), multiplied(color_of(in.border_color)), part);
     return body * texel_of(letters, texel).r;
 }
 
 // Its colors are already multiplied by its own alpha. Its tint, in the border color that a picture
 // does not have, multiplies them: white leaves them as they are.
 static float4 picture(Shape in, texture2d<float> pictures, float2 texel) {
-    return texel_of(pictures, texel) * float4(in.border_color.rgb, 1.0) * in.color.a;
+    float4 tint = float4(color_of(in.border_color).rgb, 1.0);
+    return texel_of(pictures, texel) * tint * color_of(in.color).a;
 }
 
 // One of another size, from each texel to the next in a straight line. It never reads what is
@@ -301,7 +311,7 @@ static float4 stretched_picture(Shape in, texture2d<float> pictures) {
 // One that is turned or not in whole pixels. A side is only soft at the edge of the image. In the
 // others a pixel is of the piece where its middle is.
 static float4 posed_picture(Shape in, texture2d<float> pictures) {
-    uint bits = uint(in.slope.x + 0.5) >> 1;
+    uint bits = (in.name & 63) >> 1;
     float4 beside = float4(in.local, 2.0 * in.half_size - in.local);
     float4 hard = float4(step(float2(0.0), beside.xy), 1.0 - step(float2(0.0), -beside.zw));
     float4 soft = clamp(beside + 0.5, 0.0, 1.0);
@@ -389,37 +399,42 @@ static float3 widened(float3 numbers) {
 static float4 video(Shape in, thread const Videos &videos) {
     uint code = uint(in.parameters.y + 0.5);
     float2 box = 2.0 * in.half_size;
-    float2 size = in.slope;
+    float2 size = float2(as_type<ushort2>(in.border_color));
     float2 seen = size;
     // As much of it as has the shape of the box.
     if (in.parameters.w > 0.0) seen = box / max(box.x / size.x, box.y / size.y);
     float2 place = in.local / box * seen + size * 0.5;
-    float edge = coverage(rounded_box(in, of_corner(in.radii, in.local)));
+    float edge = coverage(rounded_box(in, corner_of(in, in.local)));
     float3 seen_color = video_color(videos, code & 3u, (code >> 2) & 7u, place, size);
     if (code >= 32u) seen_color = widened(seen_color);
-    return float4(seen_color, 1.0) * in.color.a * edge;
+    return float4(seen_color, 1.0) * color_of(in.color).a * edge;
 }
 
 static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures) {
-    if (in.kind == kind_rectangle) return rectangle(in);
+    // First what nearly every pixel is of. Nobody makes a letter with stripes here, where the whole
+    // system has grays.
+    if (in.kind == kind_letter) {
+        float2 texel = in.parameters.xy + floor(in.local);
+        return multiplied(color_of(in.color)) * texel_of(letters, texel).r;
+    }
+    if (in.kind == kind_rectangle && in.parameters.w <= 0.0) return rectangle(in);
     if (in.kind == kind_shadow) return shadow(in);
+    if (in.kind == kind_rectangle) return wave(in);
     if (in.kind == kind_gradient) return gradient(in);
     if (in.kind == kind_inner_shadow) return inner_shadow(in);
     if (in.kind == kind_pattern) return pattern(in);
     if (in.kind < kind_letter) return frame(in);
     if (in.kind == kind_strip) return strip(in, letters);
-    if (in.kind == kind_picture && in.slope.x > 31.0) return posed_picture(in, pictures);
+    if (in.kind == kind_picture && (in.name & 63) > 31) return posed_picture(in, pictures);
     // The middle of a pixel is half a texel away from every edge.
     float2 texel = in.parameters.xy + floor(in.local);
-    // Nobody makes a letter with stripes here, where the whole system has grays.
-    if (in.kind == kind_letter) return multiplied(in.color) * texel_of(letters, texel).r;
     if (all(2.0 * in.half_size == in.parameters.zw)) return picture(in, pictures, texel);
     return stretched_picture(in, pictures);
 }
 
 // How much of a pixel is inside of what the shape is cut with.
 static float visible(Shape in) {
-    float2 inside = min(in.position.xy - in.clip.xy, in.clip.zw - in.position.xy);
+    float2 inside = min(in.inside.xy, in.inside.zw);
     return coverage(-min(inside.x, inside.y));
 }
 
