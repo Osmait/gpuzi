@@ -14,8 +14,9 @@ Closes: nothing.
 2. **A stroke ignores what only writes.** It has the small letter and the modifiers. With a layout that has
    no Latin letters, it has the one of the first layout that does, so `ctrl+c` works in Russian.
    Since #480 `src/platform/strokes.zig` decides it for every system. On Windows it is the name that the
-   system gives to the key, and on a Mac what the key gives with command. A sign that the layout has itself
-   is left, but with ctrl, alt or super a letter goes first: the "q" of Greek writes a semicolon.
+   system gives to the key, and on a Mac what the key gives with command, also in a layout with Latin letters
+   that has others then, as "Dvorak - QWERTY ⌘". A sign that the layout has itself is left, but with ctrl,
+   alt or super a letter goes first: the "q" of Greek writes a semicolon.
 3. **An action is a value of an enum of the app.** The list of shortcuts is read while compiling (T17). A
    text field has its own enum, and the two never mix.
 4. **An element says which actions it answers**, with one handler for all of them. The action goes from the

@@ -2899,6 +2899,17 @@
             .elsewhere = "All the other sums with the first number are of a row that the list has, and a list whose last row has no number is refused",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "On a Mac, in 44 of its layouts a key with command was another shortcut than in every other app: in 'Dvorak - QWERTY ⌘' command with B cut and with a comma closed, and in Devanagari there was no undo",
+            .class = .platform,
+            .checks = .{
+                "mac_test.mac keys: in every layout a key with command is the one of the system",
+                "test.platform.keys: with command a layout with Latin letters has the keys that it says",
+                "test.platform.windows keys: in a layout without Latin letters a shortcut has the name of the key",
+            },
+            .elsewhere = "On Windows a key that writes two letters or none, as the B of Arabic, had no shortcut in a layout without Latin letters, and it is repaired too. In xkbcommon a dead key of such a layout has none either, by reading, and that is left",
+            .general = .{ .none = "the simulations send strokes that are made already; the test goes through every layout that the system has" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

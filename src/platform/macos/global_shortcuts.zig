@@ -269,11 +269,23 @@ fn stroke_at(code: u16, held: stdx.Modifiers) ?stdx.Stroke {
 /// The stroke of an event of a key, whose number the caller has.
 pub fn written_stroke(event: Id, code: u16, held: stdx.Modifiers) ?stdx.Stroke {
     const own = given_with(event, .{ .shift = held.shift });
-    const latin: ?keys.Given = if (has_latin())
-        null
-    else
-        given_with(event, .{ .shift = held.shift, .super = true });
-    return keys.stroke_of(code, own, latin, held);
+    const layout: keys.Layout = if (!has_latin())
+        .other
+    else if (!held.super)
+        return keys.stroke_of(code, own, null, held)
+    else if (is_moved_with_command()) .latin_moved else .latin;
+    const command = given_with(event, .{ .shift = held.shift, .super = true });
+    return keys.stroke_in(layout, code, own, command, held);
+}
+
+/// As in "Dvorak - QWERTY ⌘", whose letters are the ones of QWERTY while command is held.
+fn is_moved_with_command() bool {
+    const pressed = CGEventCreateKeyboardEvent(null, keys.code_of_c, 1) orelse return false;
+    defer cf.CFRelease(pressed);
+    const event = send(Id, objc.class("NSEvent"), "eventWithCGEvent:", .{pressed}) orelse
+        return false;
+    const own = given_with(event, .{});
+    return !std.mem.eql(u8, own.alone, given_with(event, .{ .super = true }).alone);
 }
 
 fn given_with(event: Id, flags: keys.Flags) keys.Given {

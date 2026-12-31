@@ -686,6 +686,7 @@ fn add_menu(application: Id, title: [*:0]const u8) void {
 test {
     _ = @import("app_menu.zig");
     _ = @import("preview.zig");
+    _ = @import("layouts_test.zig");
     _ = @import("mac_only_test.zig");
     _ = @import("input_method.zig");
     _ = @import("input_method_test.zig");

@@ -137,11 +137,48 @@ pub fn is_down(code: u16, flags: Flags) ?bool {
 pub const Given = struct { alone: []const u8, shifted: []const u8 };
 
 /// `latin` is what the key gives with command, in a layout without Latin letters. There every
-/// layout of the system has them, for the shortcuts. Null for a dead key, and for what has no name.
+/// layout of the system has them, for the shortcuts. Null for what has no name. A dead key has none
+/// alone, nor has one that writes several letters, but in a shortcut it is what `latin` says.
 pub fn stroke_of(code: u16, own: Given, latin: ?Given, held: stdx.Modifiers) ?stdx.Stroke {
     if (named(code)) |symbol| return .{ .symbol = symbol, .modifiers = held };
-    const written = written_of(own) orelse return null;
-    return strokes.stroke_of(written, if (latin) |given| written_of(given) else null, held);
+    const other = if (latin) |given| written_of(given) else null;
+    const written = written_of(own) orelse {
+        if (!held.ctrl and !held.alt and !held.super) return null;
+        return strokes.stroke_of(other orelse return null, null, held);
+    };
+    return strokes.stroke_of(written, other, held);
+}
+
+/// The key that has the "c" in the first keyboards. All of the letters are where they were with
+/// command, or none is.
+pub const code_of_c = 8;
+
+/// What a layout does while command is held.
+pub const Layout = enum {
+    /// It has the Latin letters, and with command a few keys may be others.
+    latin,
+    /// It has them, and with command they are in other places: all of its keys are.
+    latin_moved,
+    /// It has none, and with command it has them, for the shortcuts.
+    other,
+};
+
+/// The stroke of a key in a layout. `command` is what the key gives with command, which every app
+/// of a Mac goes by.
+pub fn stroke_in(
+    layout: Layout,
+    code: u16,
+    own: Given,
+    command: Given,
+    held: stdx.Modifiers,
+) ?stdx.Stroke {
+    switch (layout) {
+        .other => return stroke_of(code, own, command, held),
+        .latin, .latin_moved => if (!held.super) return stroke_of(code, own, null, held),
+    }
+    if (layout == .latin_moved) return stroke_of(code, command, null, held);
+    const is_same = std.mem.eql(u8, own.alone, command.alone);
+    return stroke_of(code, own, if (is_same) null else command, held);
 }
 
 fn written_of(given: Given) ?strokes.Written {
@@ -233,10 +270,50 @@ test "keys: in a layout without Latin letters a shortcut has what the key gives 
     try expect_equal(try parse("super+shift+c"), stroke_of(8, capital, latin, both).?);
     const large: Given = .{ .alone = "c", .shifted = "C" };
     try expect_equal(try parse("super+shift+c"), stroke_of(8, capital, large, both).?);
-    // A dead key is none, and one that gives nothing with command keeps its own.
-    try expect_equal(null, stroke_of(8, .{ .alone = "", .shifted = "" }, latin, command));
+    // A dead key is none alone, and with command no key is dead. One that writes two letters has
+    // no name of its own either. One that gives nothing with command keeps its own.
     const nothing: Given = .{ .alone = "", .shifted = "" };
+    try expect_equal(null, stroke_of(8, nothing, latin, .{}));
+    try expect_equal(null, stroke_of(8, nothing, null, command));
+    try expect_equal(try parse("super+c"), stroke_of(8, nothing, latin, command).?);
+    const two: Given = .{ .alone = "لا", .shifted = "لا" };
+    try expect_equal(null, stroke_of(8, two, latin, .{}));
+    try expect_equal(try parse("super+c"), stroke_of(8, two, latin, command).?);
     try expect_equal(try parse("super+с"), stroke_of(8, own, nothing, command).?);
+}
+
+test "keys: with command a layout with Latin letters has the keys that it says" {
+    const command: stdx.Modifiers = .{ .super = true };
+    const both: stdx.Modifiers = .{ .super = true, .shift = true };
+    const parse = stdx.Stroke.parse;
+    const Case = struct { Layout, [2][]const u8, [2][]const u8, stdx.Modifiers, []const u8 };
+    for ([_]Case{
+        // Dvorak, which with command is QWERTY.
+        .{ .latin_moved, .{ "j", "j" }, .{ "c", "c" }, command, "super+c" },
+        .{ .latin_moved, .{ "w", "w" }, .{ ",", "," }, command, "super+," },
+        .{ .latin_moved, .{ "[", "[" }, .{ "-", "-" }, command, "super+-" },
+        .{ .latin_moved, .{ "j", "J" }, .{ "c", "C" }, both, "super+shift+c" },
+        .{ .latin_moved, .{ "j", "j" }, .{ "c", "c" }, .{ .ctrl = true }, "ctrl+j" },
+        // The numbers of Lithuanian, and the plus of Estonian, which it writes itself.
+        .{ .latin, .{ "ą", "ą" }, .{ "1", "1" }, command, "super+1" },
+        .{ .latin, .{ "+", "+" }, .{ "-", "-" }, command, "super++" },
+        .{ .latin, .{ "ą", "ą" }, .{ "1", "1" }, .{ .alt = true }, "alt+ą" },
+        // With shift too, when the key is the same one.
+        .{ .latin, .{ "=", "+" }, .{ "=", "=" }, both, "super++" },
+        .{ .latin, .{ "¡", "¿" }, .{ "¡", "¡" }, both, "super+¿" },
+        .{ .latin, .{ "s", "S" }, .{ "s", "s" }, both, "super+shift+s" },
+    }) |case| {
+        const layout, const own, const given, const held, const wanted = case;
+        errdefer std.debug.print("{s}\n", .{wanted});
+        const heard = stroke_in(
+            layout,
+            8,
+            .{ .alone = own[0], .shifted = own[1] },
+            .{ .alone = given[0], .shifted = given[1] },
+            held,
+        );
+        try expect_equal(try parse(wanted), heard.?);
+    }
 }
 
 test "keys: a stroke has the letter without its capital, and shift only when it counts" {

@@ -78,7 +78,7 @@ pub fn has_latin(codes: *const [letter_count]?u21) bool {
 }
 
 /// `alone` is what the key writes with nothing held, and `shifted` with shift if it is held. Null
-/// for a dead key, and for a key without a name.
+/// for a dead key that is pressed alone, and for a key without a name.
 pub fn stroke_of(
     virtual: usize,
     alone: ?u21,
@@ -87,10 +87,14 @@ pub fn stroke_of(
     layout_has_latin: bool,
 ) ?stdx.Stroke {
     if (named(virtual)) |symbol| return .{ .symbol = symbol, .modifiers = held };
-    const own = alone orelse return null;
+    const latin = if (layout_has_latin) null else latin_of(virtual, held.shift);
+    const own = alone orelse {
+        // In a shortcut it has the name of the key, whatever it writes: several letters, or none.
+        if (!held.ctrl and !held.alt and !held.super) return null;
+        return strokes.stroke_of(latin orelse return null, null, held);
+    };
     if (is_control(own)) return null;
     const written: strokes.Written = .{ .alone = own, .shifted = shifted orelse own };
-    const latin = if (layout_has_latin) null else latin_of(virtual, held.shift);
     return strokes.stroke_of(written, latin, held);
 }
 
@@ -189,6 +193,11 @@ test "windows keys: in a layout without Latin letters a shortcut has the name of
     try expect_equal(try parse("ctrl+c"), stroke_of('C', 'с', 'с', ctrl, false).?);
     try expect_equal(try parse("ctrl+shift+c"), stroke_of('C', 'с', 'С', both, false).?);
     try expect_equal(try parse("ctrl+["), stroke_of(0xdb, 'х', 'х', ctrl, false).?);
+    // One that writes two letters, as in Arabic, or none, has no name of its own.
+    try expect_equal(try parse("ctrl+b"), stroke_of('B', null, null, ctrl, false).?);
+    try expect_equal(try parse("ctrl+shift+b"), stroke_of('B', null, null, both, false).?);
+    try expect_equal(null, stroke_of('B', null, null, .{}, false));
+    try expect_equal(null, stroke_of('B', null, null, ctrl, true));
     try expect_equal(try parse("ctrl+q"), stroke_of('Q', ';', ';', ctrl, false).?);
     // The keys that Windows has no name for keep what they write.
     try expect_equal(try parse("ctrl+ё"), stroke_of(0xe2, 'ё', 'ё', ctrl, false).?);
