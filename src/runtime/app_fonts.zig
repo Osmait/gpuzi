@@ -234,7 +234,7 @@ test "app fonts: a file of the app with all the weights is opened with the one t
 }
 
 test "mac only: the letters of other languages are seen with the fonts of the computer" {
-    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    if (comptime @import("builtin").os.tag != .macos) return;
     var fonts: AppFonts = undefined;
     try fonts.init(std.testing.allocator, .{});
     defer fonts.deinit(std.testing.allocator);
