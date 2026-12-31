@@ -13,7 +13,8 @@ const ledger = @import("ledger");
 const files = @import("test_fonts");
 const Controls = @import("controls.zig").Controls;
 const Generator = @import("absurd.zig").Generator;
-const ask = @import("calls.zig").ask;
+const ask = calls.ask;
+const calls = @import("calls.zig");
 
 /// Every wrong value is told. Here they are thousands, and all are on purpose.
 pub const std_options: std.Options = .{ .logFn = keep_quiet };
@@ -107,7 +108,9 @@ const Wild = struct {
         const prng = source.random();
         // Some have a single absurd value, and it is known that the rest is not to blame.
         const odds = [_]u32{ 200, 60, 20, 4 };
+        var has_list = false;
         const making: Making = .{
+            .has_list = &has_list,
             .wild = wild,
             .builder = builder,
             .prng = prng,
@@ -149,6 +152,9 @@ const Making = struct {
     builder: *gpuzi.Builder,
     prng: std.Random,
     absurd: Generator,
+    /// The first list of every view has the same key, so it goes on with other rows and other
+    /// numbers, and what was asked of its rows is still waiting.
+    has_list: *bool,
 
     const depth_max = 4;
 
@@ -277,6 +283,8 @@ const Making = struct {
     ) error{DescriptionFull}!void {
         const absurd = making.absurd;
         var made = given;
+        if (!making.has_list.*) made.key = calls.list_key;
+        making.has_list.* = true;
         made.style.direction = .column;
         made.style.wrap = false;
         made.style.reverse = false;
@@ -286,6 +294,11 @@ const Making = struct {
         const rows = if (is_measured) many: {
             var asked = absurd.any(gpuzi.MeasuredRows);
             asked.least_height = @max(asked.least_height, 10);
+            // The last numbers that all of its rows have, or some that a few lack.
+            if (making.prng.boolean()) {
+                const last = std.math.maxInt(i64) - @as(i64, asked.count);
+                asked.numbered_from = last +| making.prng.uintLessThan(u32, 4);
+            }
             break :many try making.builder.open_measured_rows(made, asked);
         } else try making.builder.open_rows(made, .{
             .count = absurd.any(u32),

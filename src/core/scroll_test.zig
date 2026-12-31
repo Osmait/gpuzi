@@ -1640,3 +1640,41 @@ test "scroll: a row that is seen already keeps no turn of the wheel from the pag
     try std.testing.expectApproxEqAbs(-6.7, tops[0], 0.01);
     try expect_equal(tops[0], tops[1]);
 }
+
+fn describe_far(
+    context: *anyopaque,
+    _: stdx.Handle,
+    builder: *Builder,
+) error{DescriptionFull}!void {
+    const first: *i64 = @ptrCast(@alignCast(context));
+    const rows = try builder.open_measured_rows(.{
+        .key = list_key,
+        .style = .{ .height = .{ .percent = 100 } },
+        .scroll = &.{},
+    }, .{ .count = 100, .least_height = 10, .numbered_from = first.* });
+    for (rows.first..rows.end) |_| try builder.leaf(.{ .style = .{ .height = .{ .points = 10 } } });
+    builder.close();
+}
+
+test "scroll: a row to be seen waits for rows whose numbers do not fit" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var first: i64 = 0;
+    const source: Source = .{ .context = &first, .describe = &describe_far };
+    window.frame.submit(window.frame.build(source).prepared);
+    const list: ElementId = .{ .view = view, .key = list_key };
+    window.frame.reveal_row(.{ .list = list, .row = 99, .is_of_new_rows = true });
+    first = std.math.maxInt(i64) - 50;
+    window.frame.mark(view);
+    try expect_equal(.wrong_number, window.frame.build(source).refused.cause);
+}
+
+test "scroll: a row after the last one, in rows whose numbers just fit" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var first: i64 = std.math.maxInt(i64) - 100;
+    const source: Source = .{ .context = &first, .describe = &describe_far };
+    window.frame.submit(window.frame.build(source).prepared);
+    const list: ElementId = .{ .view = view, .key = list_key };
+    window.frame.reveal_row(.{ .list = list, .row = 1_000 });
+}

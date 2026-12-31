@@ -239,7 +239,8 @@ pub const Measured = struct {
         const row = measured.wished(asked.count) orelse return chosen;
         // It is measured where it is, and the list moves as little as possible.
         if (row >= chosen.first and row < chosen.end) return chosen;
-        const number = asked.numbered_from + row;
+        // Nobody looked yet at whether all of them have a number.
+        const number = asked.numbered_from +| row;
         const aim: Aim = if (row < chosen.first) .{ .first = number } else .{ .last = number };
         return measured.choose_for(aim, asked, offset, tallest, padding_top, here);
     }

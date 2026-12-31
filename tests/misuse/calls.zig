@@ -7,6 +7,8 @@ const Generator = @import("absurd.zig").Generator;
 
 /// An element that is there or not: the keys of `Making` start above ten.
 const keys_max = 60;
+/// The first list of a view, when it has one.
+pub const list_key = 2;
 
 /// One of them. `Asker` has the functions that the answers go to.
 pub fn ask(comptime Asker: type, context: *gpuzi.Context(Asker), absurd: Generator) void {
@@ -14,7 +16,10 @@ pub fn ask(comptime Asker: type, context: *gpuzi.Context(Asker), absurd: Generat
     const key = 1 + prng.uintLessThan(u64, keys_max);
     const words = absurd.any([]const u8);
     switch (prng.enumValue(Call)) {
-        .reveal_row => context.reveal_row(key, absurd.any(u32)),
+        .reveal_row => {
+            const list = if (prng.boolean()) list_key else key;
+            context.reveal_row(list, absurd.any(u32));
+        },
         .reveal => context.reveal(key),
         .scroll_to => context.scroll_to(key, absurd.any([2]f64)),
         .move_rows => context.move_rows(key, absurd.any(gpuzi.RowsAsked)),

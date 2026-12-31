@@ -425,7 +425,8 @@ pub fn reveal_row(frame: *Frame, wish: Reveal) void {
         }
         const block = block_of(frame, entry, rows);
         const row = block.row_at(wish.row) orelse {
-            const number = own.numbered_from + wish.row;
+            // The one that is asked for may be long after the last one.
+            const number = own.numbered_from +| wish.row;
             const is_before = wish.row < rows.first;
             entry.aim(&block, if (is_before) .{ .first = number } else .{ .last = number });
             return scrolled(frame, entry);

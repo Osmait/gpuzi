@@ -2887,6 +2887,18 @@
             .elsewhere = "The same line without dashes draws nothing, as what is not finite is left out where the edges are written. An SVG that leaves the numbers is refused when it is read",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "Asking to see a row stopped the app when the rows were numbered so near the last number that there is that the one asked for had none",
+            .class = .misuse,
+            .checks = .{
+                "test.core.scroll: a row to be seen waits for rows whose numbers do not fit",
+                "test.core.scroll: a row after the last one, in rows whose numbers just fit",
+                "fault.row_to_be_seen_after_the_last_number",
+                "fault.row_to_be_seen_before_its_number_is_looked_at",
+            },
+            .elsewhere = "All the other sums with the first number are of a row that the list has, and a list whose last row has no number is refused",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
