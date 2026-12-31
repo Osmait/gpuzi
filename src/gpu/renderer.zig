@@ -8,8 +8,10 @@ const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 const written_memory = @import("device.zig").written_memory;
+const LineMarker = @import("line_marker.zig").LineMarker;
 const GlyphTextures = @import("glyph_textures.zig").GlyphTextures;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const Kind = @import("glyphs.zig").Kind;
 const KeptCommands = @import("kept_commands.zig").KeptCommands;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Said = @import("kept_commands.zig").Said;
@@ -52,6 +54,9 @@ pub const Target = struct {
 /// How many shapes to draw, where the GPU reads it. So the commands do not change with it.
 const Count = vk.DrawIndirectCommand;
 
+/// The cuts of a line are read from there, and pixels are copied.
+const staging_usage: vk.BufferUsageFlags = .{ .transfer_src = true, .vertex_buffer = true };
+
 const FrameResources = struct {
     /// The shapes, and after the last one that fits, a `Count`. As many as a frame had, because all
     /// of it stays in memory.
@@ -76,6 +81,7 @@ pub const Renderer = struct {
     pipeline: vk.Pipeline = .null,
     /// Who makes the pipeline, until it is taken.
     maker: ?*PipelineMaker = null,
+    lines: ?*LineMarker = null,
     commands: vk.CommandPool = .null,
     queries: vk.QueryPool = .null,
     textures: ?GlyphTextures = null,
@@ -97,6 +103,8 @@ pub const Renderer = struct {
         times_frames: bool = false,
         /// With one, `init` does not wait for the pipeline. It must not move.
         maker: ?*PipelineMaker = null,
+        /// With one, lines may come as cuts. It must not move either.
+        lines: ?*LineMarker = null,
     };
 
     pub const Content = Glyphs.Content;
@@ -109,6 +117,7 @@ pub const Renderer = struct {
             .smoothing = options.smoothing,
             .narrows = options.narrows,
             .primitives_max = options.primitives_max,
+            .lines = options.lines,
         };
         errdefer renderer.deinit();
         const handle = device.handle;
@@ -153,7 +162,7 @@ pub const Renderer = struct {
         if (upload_bytes) |bytes| frame.staging = try .init(
             device,
             bytes,
-            .{ .transfer_src = true },
+            staging_usage,
             &written_memory,
         );
         frame.fence = try device.handle.createFence(&.{}, null);
@@ -232,9 +241,65 @@ pub const Renderer = struct {
             );
     }
 
-    /// Where the pixels of new glyphs go before drawing. The slot must be free.
-    pub fn staging(renderer: *const Renderer, slot: u32) []u8 {
-        return renderer.frames[slot].staging.bytes;
+    /// Where the pixels of new glyphs go before drawing, with `wanted` bytes if there is memory for
+    /// them. The slot must be free.
+    pub fn staging(renderer: *Renderer, slot: u32, wanted: u32) []u8 {
+        const buffer = &renderer.frames[slot].staging;
+        if (buffer.bytes.len < wanted) larger: {
+            const device = renderer.device;
+            // Without it, what does not fit goes on waiting as before.
+            const larger = Buffer.init(device, wanted, staging_usage, &written_memory) catch
+                break :larger;
+            buffer.deinit(renderer.device);
+            buffer.* = larger;
+        }
+        return buffer.bytes;
+    }
+
+    /// Before each frame: whether its lines may come as cuts, once some frame wanted it.
+    pub fn choose_lines(renderer: *Renderer, glyphs: *Glyphs) void {
+        const lines = renderer.lines orelse return;
+        glyphs.takes_cuts = glyphs.wants_cuts and lines.is_ready(renderer.device);
+    }
+
+    /// Before each frame: makes the textures as tall as the glyphs want. It happens a few times in
+    /// the life of an app, so it waits for the frames on their way. One for which there is no
+    /// memory stays as it is, and a device that is lost is noticed by the next frame.
+    pub fn grow(renderer: *Renderer, glyphs: *Glyphs) void {
+        for (std.enums.values(Kind)) |kind| {
+            const height = glyphs.wanted_height(kind) orelse continue;
+            renderer.grow_one(glyphs, kind, height) catch {
+                glyphs.cannot_grow(kind);
+                continue;
+            };
+            glyphs.grown(kind);
+        }
+    }
+
+    fn grow_one(renderer: *Renderer, glyphs: *Glyphs, kind: Kind, height: u32) !void {
+        const handle = renderer.device.handle;
+        try handle.deviceWaitIdle();
+        var commands: [1]vk.CommandBuffer = undefined;
+        try handle.allocateCommandBuffers(&.{
+            .command_pool = renderer.commands,
+            .level = .primary,
+            .command_buffer_count = 1,
+        }, &commands);
+        defer handle.freeCommandBuffers(renderer.commands, &commands);
+        const textures = &renderer.textures.?;
+        const command: vk.CommandBufferProxy = .init(commands[0], handle.wrapper);
+        const extent: vk.Extent3D = .{
+            .width = glyphs.limits.side(kind),
+            .height = height,
+            .depth = 1,
+        };
+        try textures.grow(renderer.device, command, kind, extent, glyphs.height_now(kind));
+        textures.write_set(renderer.device, textures.set, null);
+        if (renderer.videos) |*videos| textures.write_set(renderer.device, videos.set, videos);
+        // All that was recorded names the texture that ended.
+        inline for (.{ &renderer.frames, &renderer.popup_frames }) |frames| for (frames) |*frame| {
+            frame.kept = .{};
+        };
     }
 
     /// The slot must be free: its previous frame was seen finished by `wait` or `is_finished`.
@@ -364,7 +429,13 @@ pub const Renderer = struct {
         slot: u32,
         content: *const Content,
     ) void {
-        renderer.textures.?.record_uploads(command, frame.staging.handle, content.uploads);
+        const textures = &renderer.textures.?;
+        textures.record_uploads(command, frame.staging.handle, content.uploads);
+        for (content.uploads) |upload| if (upload.cuts_count > 0) {
+            const letters = textures.textures.getPtrConst(.letter);
+            renderer.lines.?.record(command, frame.staging.handle, letters, content.uploads);
+            break;
+        };
         const videos = &(renderer.videos orelse return);
         videos.record_copies(command, slot, content.videos orelse return, content.videos_named);
     }

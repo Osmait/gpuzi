@@ -110,6 +110,11 @@ pub const KeptShapes = struct {
         return &kept.shapes[index];
     }
 
+    /// Without using it, so that several threads may look at once.
+    pub fn peek(kept: *const KeptShapes, key: u128) ?*const Shape {
+        return &kept.shapes[kept.index_of(key) orelse return null];
+    }
+
     /// Remembers the strips of a shape. Those of any other may leave for it.
     pub fn keep(kept: *KeptShapes, key: u128, strips: []const Strip) *const Shape {
         assert(strips.len <= kept.strips.len);

@@ -8,6 +8,10 @@ const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const KeptShapes = @import("kept_shapes.zig").KeptShapes;
+const Part = @import("shape_crew.zig").Part;
+const ShapeCrew = @import("shape_crew.zig").ShapeCrew;
+const cut_key = @import("shape_crew.zig").cut_key;
+const helpers_most = @import("shape_crew.zig").helpers_most;
 const drawing = scene.drawing;
 const strips = scene.strips;
 const Matrix = scene.Matrix;
@@ -16,6 +20,10 @@ const assert = stdx.assert;
 pub const Drawings = struct {
     raster: strips.Raster,
     kept: KeptShapes,
+    /// Null without helpers.
+    crew: ?*ShapeCrew,
+    /// See `Limits`.
+    ahead_words: u32,
     /// How many shapes were worked out, for who wants to know what a drawing costs.
     drawn_count: u64 = 0,
     /// How many shapes were not shown because they have more than the limits.
@@ -28,11 +36,17 @@ pub const Drawings = struct {
         shapes_max: u32 = 1_024,
         strips_max: u32 = 32_768,
         raster: strips.Limits = .{},
+        /// Threads that help with the shapes of an image with many of them. There are never more
+        /// than half of what the computer has, and none starts before it is needed. Zero for none.
+        helpers: u32 = 3,
+        /// From how much on, in words of `drawing_words`. Waking them up for less takes longer.
+        ahead_words: u32 = 8_192,
 
         /// For an app that does not draw freely, or only small things.
         pub const smallest: Limits = .{
             .shapes_max = 4,
             .strips_max = 256,
+            .helpers = 0,
             .raster = .{
                 .width_max = 256,
                 .height_max = 256,
@@ -75,11 +89,22 @@ pub const Drawings = struct {
         assert(limits.strips_max >= limits.raster.strips_max);
         var raster: strips.Raster = try .init(allocator, limits.raster);
         errdefer raster.deinit(allocator);
-        const kept: KeptShapes = try .init(allocator, limits.shapes_max, limits.strips_max);
-        return .{ .raster = raster, .kept = kept };
+        var kept: KeptShapes = try .init(allocator, limits.shapes_max, limits.strips_max);
+        errdefer kept.deinit(allocator);
+        assert(limits.helpers <= helpers_most);
+        return .{
+            .raster = raster,
+            .kept = kept,
+            .crew = if (limits.helpers == 0)
+                null
+            else
+                try .create(allocator, limits.raster, limits.helpers),
+            .ahead_words = limits.ahead_words,
+        };
     }
 
     pub fn deinit(drawings: *Drawings, allocator: std.mem.Allocator) void {
+        if (drawings.crew) |crew| crew.destroy(allocator);
         drawings.raster.deinit(allocator);
         drawings.kept.deinit(allocator);
         drawings.* = undefined;
@@ -88,6 +113,26 @@ pub const Drawings = struct {
     /// Before the drawings of an image, of one of so many windows that show something.
     pub fn start_image(drawings: *Drawings, windows_count: u32) void {
         drawings.kept.start_image(windows_count);
+        // The words of another image may be in the same place.
+        if (drawings.crew) |crew| crew.clear();
+    }
+
+    /// Says that a drawing will be painted, before any of them is. False when no more fit.
+    pub fn look_ahead(drawings: *Drawings, shapes: drawing.Shapes, place: Place) bool {
+        const crew = drawings.crew.?;
+        if (place.width == 0 or place.height == 0) return true;
+        if (!crew.start_drawing(shapes.words, place)) return false;
+        var parts: Parts = .{ .shapes = shapes, .place = place };
+        while (parts.next()) |next| switch (next) {
+            .boxes => {},
+            .part => |part| if (!crew.add(&part.outline, part.rule)) return false,
+        };
+        return true;
+    }
+
+    /// Works out what `look_ahead` was told, with help.
+    pub fn work_ahead(drawings: *Drawings, glyphs: *gpu.Glyphs) void {
+        drawings.crew.?.work(&drawings.raster, &drawings.kept, glyphs);
     }
 
     /// Whether this image has more shapes than are remembered, so some are worked out each time.
@@ -114,29 +159,65 @@ pub const Drawings = struct {
             .target = target,
             .is_full = is_full,
         };
-        var rest = shapes;
-        while (rest.next()) |next| {
-            const shape = switch (next) {
-                .shape => |shape| shape,
-                .boxes => |boxes| {
-                    try add_boxes(boxes, place, target);
-                    continue;
-                },
-            };
-            if (shape.fill) |fill| {
-                const outline = outline_of(&shape, place, null);
-                const look: Look = .of(fill.color, fill.gradient, place);
-                try painter.add(&outline, fill.rule, look);
-            }
-            if (shape.line) |line| {
-                const outline = outline_of(&shape, place, shape.line_of());
-                const look: Look = .of(line.color, line.gradient, place);
-                // A line that goes over itself is not lighter there.
-                try painter.add(&outline, .nonzero, look);
-            }
-        }
+        const done = if (drawings.crew) |crew| crew.parts_of(shapes.words, &place) else &.{};
+        var done_count: u32 = 0;
+        var parts: Parts = .{ .shapes = shapes, .place = place };
+        while (parts.next()) |next| switch (next) {
+            .boxes => |boxes| try add_boxes(boxes, place, target),
+            .part => |*part| {
+                const ahead = if (done_count < done.len) &done[done_count] else null;
+                done_count += 1;
+                try painter.add(part, ahead);
+            },
+        };
         if (painter.is_missing) return error.UploadsFull;
     }
+
+    /// What a drawing is painted with, in its order: what is inside of each shape, and then its
+    /// line.
+    const Parts = struct {
+        shapes: drawing.Shapes,
+        place: Place,
+        /// The line of the shape whose inside was the last one.
+        line: ?Painted = null,
+
+        const Painted = struct {
+            outline: strips.Outline,
+            rule: strips.Rule,
+            color: scene.Color,
+            gradient: ?scene.Gradient,
+        };
+        const Next = union(enum) { boxes: []const drawing.Box, part: Painted };
+
+        fn next(parts: *Parts) ?Next {
+            if (parts.line) |line| {
+                parts.line = null;
+                return .{ .part = line };
+            }
+            while (parts.shapes.next()) |some| {
+                const shape = switch (some) {
+                    .shape => |shape| shape,
+                    .boxes => |boxes| return .{ .boxes = boxes },
+                };
+                const line: ?Painted = if (shape.line) |line| .{
+                    .outline = outline_of(&shape, parts.place, shape.line_of()),
+                    // A line that goes over itself is not lighter there.
+                    .rule = .nonzero,
+                    .color = line.color,
+                    .gradient = line.gradient,
+                } else null;
+                const fill = shape.fill orelse return .{ .part = line orelse continue };
+                parts.line = line;
+                return .{ .part = .{
+                    .outline = outline_of(&shape, parts.place, null),
+                    .rule = fill.rule,
+                    .color = fill.color,
+                    .gradient = fill.gradient,
+                } };
+            }
+            return null;
+        }
+    };
 
     /// Their edges are on whole pixels, as those of an element.
     fn add_boxes(
@@ -178,13 +259,13 @@ pub const Drawings = struct {
     /// What is worked out of a shape, in pixels from the corner of the drawing. A small one is
     /// worked out whole, and of a large one only what is seen and some more, so that it is not done
     /// again for each step that it scrolls.
-    const Piece = struct {
+    pub const Piece = struct {
         corner: [2]f64,
         size: [2]u32,
 
         const step_max = 1_024;
 
-        fn of(outline: *const strips.Outline, place: Place, sides_max: [2]u32) ?Piece {
+        pub fn of(outline: *const strips.Outline, place: Place, sides_max: [2]u32) ?Piece {
             const reach = outline.reach() orelse return null;
             const clip = place.seen();
             const seen = [4]f64{
@@ -241,24 +322,35 @@ pub const Drawings = struct {
         /// Some shape has to wait.
         is_missing: bool = false,
 
+        /// `ahead` is the same part, when somebody looked at it before.
         fn add(
             painter: *Painter,
-            whole: *const strips.Outline,
-            rule: strips.Rule,
-            look: Look,
+            part: *const Parts.Painted,
+            ahead: ?*const Part,
         ) error{SceneFull}!void {
+            const place = painter.place;
+            const look: Look = .of(part.color, part.gradient, place);
             if (look.is_clear()) return;
             const drawings = painter.drawings;
-            const place = painter.place;
-            const piece = Piece.of(whole, place, drawings.raster.sides_max()) orelse return;
-            var outline = whole.*;
+            const rule = part.rule;
+            const piece = if (ahead) |some|
+                some.answer.piece orelse return
+            else
+                Piece.of(&part.outline, place, drawings.raster.sides_max()) orelse return;
+            var outline = part.outline;
             outline.grid.?.corner = piece.corner;
-            const key = key_of(&outline, rule, piece.size);
+            const key = if (ahead) |some| some.answer.key else key_of(&outline, rule, piece.size);
             const known = drawings.kept.find(key);
             if (known) |kept| if (kept.is_refused) return drawings.count_refused();
             const entry = painter.glyphs.find(.letter, key);
             if (known != null and entry != null) {
                 return drawings.show(known.?, entry.?, look, place, piece.corner, painter.target);
+            }
+            const known_result = if (ahead) |some| some.answer.result else .none;
+            const wants_cuts = painter.glyphs.takes_cuts and rule == .nonzero;
+            if (wants_cuts and outline.line != null) {
+                const cut = if (known_result == .cut) &known_result.cut else null;
+                if (try painter.add_cut(key ^ cut_key, cut, look, piece.corner)) return;
             }
             if (entry == null and painter.is_full) {
                 painter.is_missing = true;
@@ -266,9 +358,12 @@ pub const Drawings = struct {
             }
             drawings.drawn_count += 1;
             const width, const height = piece.size;
-            const result = drawings.raster.draw(width, height, rule, &outline) catch {
-                return drawings.refuse(key);
-            };
+            const result = if (known_result == .drawn)
+                known_result.drawn
+            else
+                drawings.raster.draw(width, height, rule, &outline) catch {
+                    return drawings.refuse(key);
+                };
             const added = entry orelse painter.glyphs.add(.letter, key, .{
                 .width = result.width,
                 .height = result.height,
@@ -292,6 +387,39 @@ pub const Drawings = struct {
             // The same shape gives the same strips, so an entry that was there is still right.
             const kept = drawings.kept.keep(key, result.strips);
             return drawings.show(kept, added, look, place, piece.corner, painter.target);
+        }
+
+        /// A line that the graphics card worked out before, or that it gets now when `sheet` is not
+        /// null. False when the line has to be drawn here.
+        fn add_cut(
+            painter: *Painter,
+            key: u128,
+            sheet: ?*const scene.cuts.Sheet,
+            look: Look,
+            corner: [2]f64,
+        ) error{SceneFull}!bool {
+            const drawings = painter.drawings;
+            const place = painter.place;
+            const known = drawings.kept.find(key);
+            const entry = painter.glyphs.find(.letter, key);
+            if (known != null and entry != null) {
+                try drawings.show(known.?, entry.?, look, place, corner, painter.target);
+                return true;
+            }
+            const new = sheet orelse return false;
+            drawings.drawn_count += 1;
+            const start = drawings.crew.?.room_start;
+            const added = entry orelse painter.glyphs.add_cuts(key, new, start) catch |failure| {
+                if (failure == error.AtlasFull) drawings.refused_count += 1;
+                if (failure == error.UploadsFull) {
+                    painter.is_full = true;
+                    painter.is_missing = true;
+                }
+                return true;
+            };
+            const kept = drawings.kept.keep(key, new.strips);
+            try drawings.show(kept, added, look, place, corner, painter.target);
+            return true;
         }
     };
 
@@ -388,7 +516,7 @@ fn faded(color: scene.Color, opacity: f32) scene.Color {
 }
 
 /// What changes the pixels, and nothing else. No letter has its first bit.
-fn key_of(outline: *const strips.Outline, rule: strips.Rule, size: [2]u32) u128 {
+pub fn key_of(outline: *const strips.Outline, rule: strips.Rule, size: [2]u32) u128 {
     var numbers = [_]u32{
         size[0],
         size[1],

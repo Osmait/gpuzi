@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
@@ -586,6 +587,16 @@ const Film = struct {
     }
 };
 
+/// The key of the only piece of an image that is there.
+fn key_at(glyphs: *gpu.Glyphs, place: [2]f32) !u128 {
+    for (glyphs.atlas_of(.picture).slots) |*slot| {
+        if (slot.life == 0 or slot.entry.width == 0) continue;
+        const corner: [2]f32 = .{ @floatFromInt(slot.entry.x), @floatFromInt(slot.entry.y) };
+        if (std.meta.eql(corner, place)) return slot.key;
+    }
+    return error.NothingThere;
+}
+
 test "images: a large one that moves is seen whole, and leaves room for what comes after it" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{
@@ -605,27 +616,25 @@ test "images: a large one that moves is seen whole, and leaves room for what com
     const pieces_count = 8 * 5;
     var last: u32 = 0;
     var changes_count: u32 = 0;
-    // Where each piece is in the atlas: now, and when the frame before was about to end.
-    var places: [pieces_count][2]f32 = @splat(.{ -1, -1 });
-    var places_before = places;
+    // Which pieces are seen: now, and when the frame before was about to end.
+    var keys: [pieces_count]u128 = @splat(0);
+    var keys_before = keys;
     for (0..200) |step| {
         const shown = try draws(&app, &ui, 1 + step * 16 * std.time.ns_per_ms);
         const now = ui.images.moving[0].movie.frame_count;
         if (now != last and step > 0) {
             changes_count += 1;
             // Every piece was the one of its own frame. One that did not arrive in time would
-            // still be in the place of the frame before.
-            for (places, places_before) |place, before| {
-                try std.testing.expect(!std.meta.eql(place, before));
-            }
-            places_before = places;
+            // still be one of the frame before.
+            for (keys, keys_before) |key, before| try std.testing.expect(key != before);
+            keys_before = keys;
         }
         last = now;
         var count: u32 = 0;
         var strips_count: u32 = 0;
         for (shown) |item| switch (item.kind) {
             .picture => {
-                places[count] = item.parameters[0..2].*;
+                keys[count] = try key_at(&app.target.glyphs, item.parameters[0..2].*);
                 count += 1;
             },
             .strip => strips_count += 1,

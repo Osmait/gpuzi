@@ -9,6 +9,8 @@ const Damage = @import("damage.zig").Damage;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const Kind = @import("glyphs.zig").Kind;
+const Painter = @import("painter.zig").Painter;
 const PopupDraw = @import("popups.zig").PopupDraw;
 const Size = @import("frame_schedule.zig").Size;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
@@ -96,6 +98,8 @@ pub const Recorder = struct {
     /// Every frame has its image before the app draws.
     is_image_early: bool = false,
     shows_popups: bool = true,
+    /// As if a thread opened the device until the first frame.
+    is_opening_first: bool = false,
     /// The largest image, as if a device had said it.
     side_max: u32 = std.math.maxInt(u32),
 
@@ -117,6 +121,7 @@ pub const Recorder = struct {
         assert(primitives_max > 0);
         var glyphs: Glyphs = try .init(allocator, limits);
         errdefer glyphs.deinit(allocator);
+        glyphs.start_small();
         const staging = try stdx.reserve(allocator, u8, limits.upload_bytes * frames_in_flight);
         errdefer stdx.release(allocator, staging);
         return .{
@@ -176,6 +181,9 @@ pub const Recorder = struct {
         for (0..3) |_| switch (recorder.schedule.next()) {
             .wait => return null,
             .draw => |frame| {
+                for (std.enums.values(Kind)) |kind| {
+                    if (recorder.glyphs.wanted_height(kind) != null) recorder.glyphs.grown(kind);
+                }
                 const size = recorder.glyphs.limits.upload_bytes;
                 recorder.glyphs.start_frame(
                     frame.slot,
@@ -257,6 +265,26 @@ pub const Recorder = struct {
         var least: Damage = .between(before, content, has_videos);
         if (!std.meta.eql(recorder.background, background)) least = .everything;
         return std.meta.eql(change.joined(least), change);
+    }
+
+    pub fn is_opening(recorder: *const Recorder) bool {
+        return recorder.is_opening_first and recorder.frame_count == 0;
+    }
+
+    pub fn paint_first(
+        recorder: *const Recorder,
+        pixels: []u32,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) bool {
+        var painter: Painter = .{
+            .pixels = pixels,
+            .size = recorder.frame_size(),
+            .order = .bgra,
+            .uploads = recorder.glyphs.uploads(),
+            .staging = recorder.glyphs.staging,
+        };
+        return painter.paint(background, content);
     }
 
     /// False when the compositor has all the images.

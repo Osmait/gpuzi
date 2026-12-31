@@ -14,6 +14,7 @@ const VideoSet = @import("videos.zig").VideoSet;
 const Videos = @import("videos.zig").Videos;
 const change = @import("glyph_textures.zig").change;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const copied_texture = @import("glyph_textures.zig").copied_texture;
 const init_texture = @import("glyph_textures.zig").init_texture;
 const videos_max = stdx.videos_max;
 const assert = stdx.assert;
@@ -51,10 +52,13 @@ pub const VideoTextures = struct {
                 .depth = 1,
             };
             switch (room.kind) {
-                .pixels => try init_texture(device, &planes[0], .r8g8b8a8_unorm, whole),
+                .pixels => {
+                    try init_texture(device, &planes[0], .r8g8b8a8_unorm, whole, copied_texture);
+                },
                 .planes => {
-                    try init_texture(device, &planes[0], .r8_unorm, whole);
-                    try init_texture(device, &planes[1], .r8g8_unorm, half(whole));
+                    try init_texture(device, &planes[0], .r8_unorm, whole, copied_texture);
+                    const halved = half(whole);
+                    try init_texture(device, &planes[1], .r8g8_unorm, halved, copied_texture);
                 },
             }
         }

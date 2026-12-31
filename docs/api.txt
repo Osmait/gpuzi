@@ -703,6 +703,8 @@ gpuzi.DrawingLimits: struct
   shapes_max: u32
   strips_max: u32
   raster: RasterLimits
+  helpers: u32
+  ahead_words: u32
   const smallest
 
 gpuzi.FontOptions: struct
@@ -1616,6 +1618,7 @@ gpuzi.GlyphLimits: struct
   pictures_side: u32
   pictures_max: u32
   upload_bytes: u32
+  upload_bytes_max: u32
   uploads_max: u32
   const smallest
 

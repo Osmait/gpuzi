@@ -134,6 +134,28 @@ pub const LinuxWindow = union(enum) {
         }
     }
 
+    /// In X11 a window waits for the graphics card.
+    pub fn lend_image(window: *LinuxWindow, which: WindowIndex, size: Size) ?[]u32 {
+        return switch (window.*) {
+            .wayland => |*some| some.lend_image(which, size),
+            .x11 => null,
+        };
+    }
+
+    pub fn show_image(window: *LinuxWindow, which: WindowIndex, size: Size) void {
+        switch (window.*) {
+            .wayland => |*some| some.show_image(which, size),
+            .x11 => unreachable,
+        }
+    }
+
+    pub fn drop_image(window: *LinuxWindow, which: WindowIndex) void {
+        switch (window.*) {
+            .wayland => |*some| some.drop_image(which),
+            .x11 => unreachable,
+        }
+    }
+
     /// In X11 what was asked for does not wait for a frame.
     pub fn commit(window: *LinuxWindow, which: WindowIndex) void {
         switch (window.*) {

@@ -338,7 +338,12 @@ pub fn add_gpu_imports(b: *std.Build, module: *Module, target: std.Build.Resolve
         return add_frameworks(b, module, target, &names);
     }
     module.addImport("vulkan", vulkan_bindings(b));
-    for ([_][]const u8{ "primitive.vert", "primitive.frag", "primitive_stripes.frag" }) |name| {
+    const shaders = [_][]const u8{
+        "primitive.vert", "primitive.frag", "primitive_stripes.frag",
+        "cut.vert",       "cut.frag",       "count.vert",
+        "count.frag",
+    };
+    for (shaders) |name| {
         const compile = b.addSystemCommand(&.{"glslc"});
         compile.setCwd(b.path("."));
         compile.addArgs(&.{ "--target-env=vulkan1.3", "-Werror", "-O", "-o" });

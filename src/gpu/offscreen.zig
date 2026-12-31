@@ -9,6 +9,7 @@ const Device = @import("device.zig").Device;
 const draw_at_once = @import("at_once.zig").draw_at_once;
 const Glyphs = @import("glyphs.zig").Glyphs;
 const Picture = @import("picture.zig").Picture;
+const LineMarker = @import("line_marker.zig").LineMarker;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
@@ -44,6 +45,7 @@ pub const Offscreen = struct {
         times_frames: bool = false,
         /// As in a window.
         maker: ?*PipelineMaker = null,
+        lines: ?*LineMarker = null,
     };
 
     pub fn init(
@@ -61,6 +63,7 @@ pub const Offscreen = struct {
             .glyphs = try .init(allocator, options.glyphs),
         };
         errdefer offscreen.deinit(allocator);
+        offscreen.glyphs.start_small();
         offscreen.glyphs.is_striped = options.smoothing == .stripes;
         offscreen.renderer = try .init(device, format, .{
             .primitives_max = options.primitives_max,
@@ -69,6 +72,7 @@ pub const Offscreen = struct {
             .narrows = options.narrows,
             .times_frames = options.times_frames,
             .maker = options.maker,
+            .lines = options.lines,
         });
         for (&offscreen.pictures) |*picture| picture.* = try .init(device, size, format);
         return offscreen;
@@ -86,7 +90,10 @@ pub const Offscreen = struct {
     /// last frame must have been waited for.
     pub fn start(offscreen: *Offscreen) u32 {
         const slot = offscreen.slot_next;
-        offscreen.glyphs.start_frame(slot, offscreen.renderer.?.staging(slot));
+        offscreen.renderer.?.grow(&offscreen.glyphs);
+        offscreen.renderer.?.choose_lines(&offscreen.glyphs);
+        const wanted = offscreen.glyphs.staging_wanted;
+        offscreen.glyphs.start_frame(slot, offscreen.renderer.?.staging(slot, wanted));
         return slot;
     }
 

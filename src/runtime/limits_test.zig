@@ -113,7 +113,7 @@ test "limits: each value of the limits of the glyphs works, or is refused by its
     const refused = try count_refused("glyphs", gpu.glyph_limit_rules, &values);
     // Of each side: 0, 1, 7, 1,500, 8,192 and 100,000. Of how many, 0 and 100,000. Of the
     // others, 0.
-    try std.testing.expectEqual(2 * 6 + 2 * 2 + 2, refused);
+    try std.testing.expectEqual(2 * 6 + 2 * 2 + 3, refused);
 }
 
 test "limits: each value of the limits of the images works, or is refused by its name" {

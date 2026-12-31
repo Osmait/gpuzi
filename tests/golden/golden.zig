@@ -14,6 +14,8 @@ const image_app_case = @import("image_app_case.zig");
 const stripes_case = @import("stripes_case.zig");
 const flight = @import("flight.zig");
 const growing = @import("growing.zig");
+const cut_lines = @import("cut_lines.zig");
+const taller = @import("taller.zig");
 const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
 const straight_lines = @import("straight_lines.zig");
@@ -52,6 +54,45 @@ const Comparison = struct {
     channel_difference: u8 = 0,
 };
 
+/// What the ledger gets when all of it passed.
+const checks = [_][]const u8{
+    "golden.images",
+    "golden.controls",
+    "golden.menus",
+    "golden.title_bar",
+    "golden.styles",
+    "golden.decoded_images",
+    "golden.svg",
+    "golden.paths",
+    "golden.edges",
+    "golden.photos",
+    "golden.photos_round_and_larger",
+    "golden.gallery",
+    "golden.notes",
+    "golden.chat",
+    "golden.inspector",
+    "golden.lines",
+    "golden.fills",
+    "golden.dashes",
+    "golden.inner_shadows",
+    "golden.patterns",
+    "golden.posed_images",
+    "golden.posed_pieces",
+    "golden.repainted",
+    "golden.videos",
+    "golden.image_app",
+    "golden.striped_letters",
+    "golden.glyphs_in_flight",
+    "golden.videos_in_flight",
+    "golden.growing_in_flight",
+    "golden.taller_in_flight",
+    "golden.cut_lines_in_flight",
+    "golden.wide_colors",
+    "golden.tolerance",
+    "gpu.no_leaks",
+    "gpu.validation_clean",
+};
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const arguments = try parse(try init.minimal.args.toSlice(arena));
@@ -59,6 +100,8 @@ pub fn main(init: std.process.Init) !void {
         .loader = @ptrCast(&vkGetInstanceProcAddr),
         .validation = true,
         .prefer = arguments.device,
+        // Not only one that is fast at it, so that every computer checks them.
+        .lines = .any,
     };
     try check_validation_listens(arena, options);
     try check_tolerance();
@@ -84,48 +127,15 @@ pub fn main(init: std.process.Init) !void {
     // Asked after the end, because forgotten objects are reported while closing.
     if (device.message_count.load(.monotonic) > 0) return error.ValidationComplained;
     if (arguments.ledger) |path| {
-        const checks = [_][]const u8{
-            "golden.images",
-            "golden.controls",
-            "golden.menus",
-            "golden.title_bar",
-            "golden.styles",
-            "golden.decoded_images",
-            "golden.svg",
-            "golden.paths",
-            "golden.edges",
-            "golden.photos",
-            "golden.photos_round_and_larger",
-            "golden.gallery",
-            "golden.notes",
-            "golden.chat",
-            "golden.inspector",
-            "golden.lines",
-            "golden.fills",
-            "golden.dashes",
-            "golden.inner_shadows",
-            "golden.patterns",
-            "golden.posed_images",
-            "golden.posed_pieces",
-            "golden.repainted",
-            "golden.videos",
-            "golden.image_app",
-            "golden.striped_letters",
-            "golden.glyphs_in_flight",
-            "golden.videos_in_flight",
-            "golden.growing_in_flight",
-            "golden.wide_colors",
-            "golden.tolerance",
-            "gpu.no_leaks",
-            "gpu.validation_clean",
-        };
         try ledger.write(init.io, path, &checks);
     }
 }
 
-fn play(arena: std.mem.Allocator, device: *const gpu.Device) !void {
+fn play(arena: std.mem.Allocator, device: *gpu.Device) !void {
     try video_flight.check(arena, device);
     try growing.check(arena, device);
+    try taller.check(arena, device);
+    try cut_lines.check(arena, device);
 }
 
 /// Silence proves something only if the layer speaks when an object is forgotten.
@@ -197,7 +207,9 @@ pub fn draw_all(
     for (cases.all) |case| {
         content.clear();
         try case.build(&content);
+        const painted = try paint(arena, &offscreen, cases.background, content.items());
         const pixels = try offscreen.draw(cases.background, content.items());
+        failures += @intFromBool(!is_painted_alike(case.name, painted, pixels, size));
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
     const written = glyph_cases.all ++ text_cases.all ++ control_cases.all ++ menu_cases.all;
@@ -210,7 +222,9 @@ pub fn draw_all(
         offscreen.glyphs.atlas_of(.picture).forget_all();
         try case.build(&content, &offscreen.glyphs);
         try offscreen.glyphs.check_drawn(content.items());
+        const painted = try paint(arena, &offscreen, cases.background, content.items());
         const pixels = try offscreen.draw(cases.background, content.items());
+        failures += @intFromBool(!is_painted_alike(case.name, painted, pixels, size));
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
     inline for (.{ gallery_case, notes_case, chat_case, inspector_case }) |case| {
@@ -249,8 +263,50 @@ fn draw_window(
     _ = offscreen.start();
     try case.build(&content, &offscreen.glyphs);
     try offscreen.glyphs.check_drawn(content.items());
+    const painted = try paint(arena, &offscreen, case.background, content.items());
     const pixels = try offscreen.draw(case.background, content.items());
+    if (!is_painted_alike(case.name, painted, pixels, size)) return false;
     return album.take_sized(command, case.name, pixels, size);
+}
+
+/// The same without the graphics card (ADR 0159). Null for what only the card can do.
+fn paint(
+    arena: std.mem.Allocator,
+    offscreen: *const gpu.Offscreen,
+    background: scene.Color,
+    content: []const scene.Primitive,
+) !?[]const u8 {
+    const size = offscreen.size;
+    const pixels = try arena.alloc(u32, size.width * size.height);
+    var painter: gpu.Painter = .{
+        .pixels = pixels,
+        .size = size,
+        .order = .rgba,
+        .uploads = offscreen.glyphs.uploads(),
+        .staging = offscreen.glyphs.staging,
+    };
+    return if (painter.paint(background, content)) std.mem.sliceAsBytes(pixels) else null;
+}
+
+fn is_painted_alike(
+    name: []const u8,
+    painted: ?[]const u8,
+    drawn: []const u8,
+    size: gpu.Size,
+) bool {
+    const some = painted orelse {
+        std.debug.print("{s}: only the card draws it\n", .{name});
+        return true;
+    };
+    const comparison = compare(
+        .{ .width = size.width, .height = size.height, .pixels = drawn },
+        .{ .width = size.width, .height = size.height, .pixels = some },
+    ) catch unreachable;
+    if (comparison.pixels_wrong == 0) return true;
+    std.debug.print("{s}: without the card {d} pixels differ, by up to {d}\n", .{
+        name, comparison.pixels_wrong, comparison.channel_difference,
+    });
+    return false;
 }
 
 const Album = struct {

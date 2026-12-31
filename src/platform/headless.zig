@@ -56,6 +56,11 @@ pub const HeadlessWindow = struct {
     popups_opened: u32 = 0,
     /// How much later than it was asked a wait ends, as real ones do.
     late_ns: u64 = 0,
+    /// Room for an image that the app draws by itself. Without it there is no memory for one.
+    room_for_image: []u32 = &.{},
+    /// How many of them were shown, and how many frames had been before the last one.
+    images_shown: u32 = 0,
+    commits_before_image: u32 = 0,
     /// Of the first window. Nobody looks inside of them.
     native_views: stdx.NativeViewsShown = @splat(null),
 
@@ -88,6 +93,19 @@ pub const HeadlessWindow = struct {
     pub fn deinit(window: *HeadlessWindow) void {
         window.* = undefined;
     }
+
+    pub fn lend_image(window: *HeadlessWindow, _: WindowIndex, size: Size) ?[]u32 {
+        const count = @as(u64, size.width) * size.height;
+        if (count > window.room_for_image.len) return null;
+        return window.room_for_image[0..@intCast(count)];
+    }
+
+    pub fn show_image(window: *HeadlessWindow, _: WindowIndex, _: Size) void {
+        window.images_shown += 1;
+        window.commits_before_image = window.commit_count;
+    }
+
+    pub fn drop_image(_: *HeadlessWindow, _: WindowIndex) void {}
 
     /// The one to start with. Later ones arrive through the queue.
     pub fn geometry(window: *const HeadlessWindow) Geometry {

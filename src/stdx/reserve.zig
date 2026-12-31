@@ -50,9 +50,10 @@ fn reserve_as(
 }
 
 fn release_as(comptime marks: bool, allocator: Allocator, memory: anytype) void {
-    if (marks) return allocator.free(memory);
     const about = @typeInfo(@TypeOf(memory)).pointer;
+    // Also with marks, so that the tests do not take what a fast build refuses.
     if (about.size != .slice) @compileError("only a slice is released");
+    if (marks) return allocator.free(memory);
     const bytes: []u8 = @ptrCast(@constCast(memory));
     if (bytes.len == 0) return;
     const alignment = about.attrs.@"align" orelse @alignOf(about.child);

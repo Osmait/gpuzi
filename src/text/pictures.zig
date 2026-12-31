@@ -43,20 +43,123 @@ pub fn resize(source: Source, target: Target) void {
     assert(target.pixels.len >= part.width * part.height * 4);
     const reach = source.reach orelse
         .{ @as(f32, @floatFromInt(source.width)), @as(f32, @floatFromInt(source.height)) };
-    for (0..part.height) |row| {
-        const vertical = covered(part.y + @as(u32, @intCast(row)), target.height, reach[1]);
-        for (0..part.width) |column| {
-            const across = part.x + @as(u32, @intCast(column));
-            const horizontal = covered(across, target.width, reach[0]);
-            const color = average(source, vertical, horizontal);
-            const bytes = switch (source.order) {
-                .bgra => reordered(color),
-                .rgba => in_order(color),
-            };
-            target.pixels[(row * part.width + column) * 4 ..][0..4].* = bytes;
+    var done: u32 = 0;
+    while (done < part.width) {
+        var columns: Columns = .{};
+        while (done + columns.count < part.width) {
+            const across = part.x + done + columns.count;
+            if (!columns.add(.of(covered(across, target.width, reach[0]), source.width))) break;
         }
+        // One pixel of so many of the source that they have no room.
+        const is_alone = columns.count == 0;
+        for (0..part.height) |row| {
+            const down = part.y + @as(u32, @intCast(row));
+            const vertical: Reach = .of(covered(down, target.height, reach[1]), source.height);
+            const pixels = target.pixels[(row * part.width + done) * 4 ..];
+            if (is_alone) {
+                const horizontal: Reach = .of(
+                    covered(part.x + done, target.width, reach[0]),
+                    source.width,
+                );
+                pixels[0..4].* = in_order(source.order, average(source, vertical, horizontal));
+            } else columns.write(source, vertical, pixels[0 .. columns.count * 4]);
+        }
+        done += @max(columns.count, 1);
     }
 }
+
+/// Some columns of the target that are next to each other. For each of its rows, the rows of the
+/// source that it covers become one, and then each pixel is made of that one.
+const Columns = struct {
+    list: [columns_max]Reach = undefined,
+    count: u32 = 0,
+
+    const columns_max = 128;
+    /// Pixels of the source that all of them cover.
+    const room = 1_024;
+    const at_once = 8;
+    const Line = @Vector(at_once * 4, f32);
+
+    /// False when there is no more room.
+    fn add(columns: *Columns, column: Reach) bool {
+        if (columns.count == columns_max) return false;
+        const first = if (columns.count == 0) column.first else columns.list[0].first;
+        if (column.end - first > room) return false;
+        columns.list[columns.count] = column;
+        columns.count += 1;
+        return true;
+    }
+
+    fn write(columns: *const Columns, source: Source, vertical: Reach, pixels: []u8) void {
+        var line: [room]Color = undefined;
+        const list = columns.list[0..columns.count];
+        const first = list[0].first;
+        join_rows(source, vertical, first, line[0 .. list[list.len - 1].end - first]);
+        for (list, 0..) |*column, index| {
+            var sum = line[column.first - first] * @as(Color, @splat(column.at_first));
+            if (column.end - column.first > 1) {
+                for (line[column.first + 1 - first .. column.end - 1 - first]) |whole| sum += whole;
+                sum += line[column.end - 1 - first] * @as(Color, @splat(column.at_last));
+            }
+            const color = sum * @as(Color, @splat(column.share * vertical.share));
+            pixels[index * 4 ..][0..4].* = in_order(source.order, color);
+        }
+    }
+
+    /// `line` starts at the pixel `first` of the source.
+    fn join_rows(source: Source, vertical: Reach, first: u32, line: []Color) void {
+        for (vertical.first..vertical.end) |row| {
+            const bytes = source.bytes[row * source.pitch + first * 4 ..][0 .. line.len * 4];
+            const weight = vertical.weight(row);
+            const is_first = row == vertical.first;
+            var index: usize = 0;
+            while (index + at_once <= line.len) : (index += at_once) {
+                const some: @Vector(at_once * 4, u8) = bytes[index * 4 ..][0 .. at_once * 4].*;
+                const added = @as(Line, @floatFromInt(some)) * @as(Line, @splat(weight));
+                const place: *[at_once * 4]f32 = @ptrCast(line[index..][0..at_once]);
+                place.* = if (is_first) added else @as(Line, place.*) + added;
+            }
+            for (line[index..], index..) |*color, column| {
+                const pixel: @Vector(4, u8) = bytes[column * 4 ..][0..4].*;
+                const added = @as(Color, @floatFromInt(pixel)) * @as(Color, @splat(weight));
+                color.* = if (is_first) added else color.* + added;
+            }
+        }
+    }
+};
+
+/// What a pixel of the target covers of the source, in one direction. All of each one between the
+/// first and the last.
+const Reach = struct {
+    first: u32,
+    end: u32,
+    at_first: f32,
+    at_last: f32,
+    /// One divided by all that it covers. Zero when that is nothing.
+    share: f32,
+
+    fn of(span: Span, count: u32) Reach {
+        const first: u32 = @min(@as(u32, @intFromFloat(span.from)), count - 1);
+        const wanted: u32 = @min(@as(u32, @intFromFloat(@ceil(span.to))), count);
+        const end = @max(wanted, first + 1);
+        const at_first = shared(span, first);
+        const at_last = shared(span, end - 1);
+        const whole: f32 = @floatFromInt(end - first -| 2);
+        const total = if (end - first == 1) at_first else at_first + whole + at_last;
+        return .{
+            .first = first,
+            .end = end,
+            .at_first = at_first,
+            .at_last = at_last,
+            .share = if (total > 0) 1 / total else 0,
+        };
+    }
+
+    fn weight(reach: Reach, index: usize) f32 {
+        if (index == reach.first) return reach.at_first;
+        return if (index == reach.end - 1) reach.at_last else 1;
+    }
+};
 
 /// Part of a row or of a column, in pixels of the source.
 const Span = struct { from: f32, to: f32 };
@@ -71,28 +174,19 @@ fn covered(index: u32, count_target: u32, end: f32) Span {
 
 const Color = @Vector(4, f32);
 
-fn average(source: Source, vertical: Span, horizontal: Span) Color {
+fn average(source: Source, vertical: Reach, horizontal: Reach) Color {
     var sum: Color = @splat(0);
-    var total: f32 = 0;
-    const rows = pixels_of(vertical, source.height);
-    const columns = pixels_of(horizontal, source.width);
-    for (rows.first..rows.end) |row| {
+    for (vertical.first..vertical.end) |row| {
         const line = source.bytes[row * source.pitch ..];
-        const weight_row = shared(vertical, row);
-        for (columns.first..columns.end) |column| {
-            const weight = weight_row * shared(horizontal, column);
+        var across: Color = @splat(0);
+        for (horizontal.first..horizontal.end) |column| {
             const pixel: @Vector(4, u8) = line[column * 4 ..][0..4].*;
-            sum += @as(Color, @floatFromInt(pixel)) * @as(Color, @splat(weight));
-            total += weight;
+            const color: Color = @floatFromInt(pixel);
+            across += color * @as(Color, @splat(horizontal.weight(column)));
         }
+        sum += across * @as(Color, @splat(vertical.weight(row)));
     }
-    return if (total > 0) sum / @as(Color, @splat(total)) else @splat(0);
-}
-
-fn pixels_of(span: Span, count: u32) struct { first: u32, end: u32 } {
-    const first: u32 = @min(@as(u32, @intFromFloat(span.from)), count - 1);
-    const end: u32 = @min(@as(u32, @intFromFloat(@ceil(span.to))), count);
-    return .{ .first = first, .end = @max(end, first + 1) };
+    return sum * @as(Color, @splat(vertical.share * horizontal.share));
 }
 
 /// How much of a pixel is inside the span.
@@ -101,17 +195,14 @@ fn shared(span: Span, index: usize) f32 {
     return @max(0, @min(span.to, from + 1) - @max(span.from, from));
 }
 
-fn reordered(color: Color) [4]u8 {
-    return .{ to_byte(color[2]), to_byte(color[1]), to_byte(color[0]), to_byte(color[3]) };
-}
-
-fn in_order(color: Color) [4]u8 {
-    return .{ to_byte(color[0]), to_byte(color[1]), to_byte(color[2]), to_byte(color[3]) };
-}
-
-fn to_byte(value: f32) u8 {
+fn in_order(order: @FieldType(Source, "order"), color: Color) [4]u8 {
     // Cut after adding a half, which is much faster than rounding.
-    return @intFromFloat(std.math.clamp(value, 0, 255) + 0.5);
+    const near = @min(@max(color, @as(Color, @splat(0))), @as(Color, @splat(255)));
+    const whole: @Vector(4, u8) = @intFromFloat(near + @as(Color, @splat(0.5)));
+    return switch (order) {
+        .bgra => @shuffle(u8, whole, undefined, [4]i32{ 2, 1, 0, 3 }),
+        .rgba => whole,
+    };
 }
 
 test "pictures: the same size only changes the order of the colors" {
@@ -187,4 +278,40 @@ test "pictures: one already in order keeps it, and four pixels make one of their
         .{ .pixels = &pixels, .width = 1, .height = 1 },
     );
     try std.testing.expectEqualSlices(u8, &.{ 60, 100, 140, 255 }, &pixels);
+}
+
+/// What a pixel covers of a row of the source, slowly and exactly.
+fn exact(bytes: []const u8, from: f64, to: f64, channel: usize) f64 {
+    var sum: f64 = 0;
+    for (0..bytes.len / 4) |index| {
+        const start: f64 = @floatFromInt(index);
+        const inside = @min(to, start + 1) - @max(from, start);
+        if (inside > 0) sum += inside * @as(f64, @floatFromInt(bytes[index * 4 + channel]));
+    }
+    return sum / (to - from);
+}
+
+test "pictures: each pixel is the average of what it covers, however much that is" {
+    // The first ones cover more than what has room at once.
+    const width = 3 * Columns.room;
+    var bytes: [width * 4]u8 = undefined;
+    for (&bytes, 0..) |*byte, index| byte.* = @truncate(index *% 151 >> 3);
+    const source: Source = .{
+        .bytes = &bytes,
+        .pitch = width * 4,
+        .width = width,
+        .height = 1,
+        .order = .rgba,
+    };
+    for ([_]u32{ 1, 2, 3, 4, 7, 200 }) |across| {
+        var pixels: [200 * 4]u8 = undefined;
+        resize(source, .{ .pixels = &pixels, .width = across, .height = 1 });
+        const step = @as(f64, width) / @as(f64, @floatFromInt(across));
+        for (0..across) |column| for (0..4) |channel| {
+            const from = @as(f64, @floatFromInt(column)) * step;
+            const expected = exact(&bytes, from, from + step, channel);
+            const found: f64 = @floatFromInt(pixels[column * 4 + channel]);
+            try std.testing.expectApproxEqAbs(expected, found, 0.51);
+        };
+    }
 }

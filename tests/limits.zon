@@ -1,21 +1,21 @@
 // What two apps may cost (`tools/limits.zig`). Written by
 // `zig build limits -- --write tests/limits.zon`: a commit that changes it says why.
 .{
-    .memory = .{ .at_start = 177527985, .at_most = 177527985 },
+    .memory = .{ .at_start = 183774411, .at_most = 183774411 },
     .instructions = .{
-        .{ .step = "hover_row", .count = 175865 },
-        .{ .step = "hover_nav", .count = 204969 },
+        .{ .step = "hover_row", .count = 175448 },
+        .{ .step = "hover_nav", .count = 204552 },
         .{ .step = "click_sort", .count = 11663339 },
         .{ .step = "click_filter", .count = 10887678 },
-        .{ .step = "click_compare", .count = 742397 },
-        .{ .step = "click_menu", .count = 486728 },
+        .{ .step = "click_compare", .count = 741143 },
+        .{ .step = "click_menu", .count = 485453 },
         .{ .step = "key_search", .count = 10552674 },
-        .{ .step = "page_messages", .count = 13807406 },
-        .{ .step = "page_overview", .count = 4169748 },
-        .{ .step = "key_type", .count = 552583 },
-        .{ .step = "scroll", .count = 851696 },
-        .{ .step = "resize", .count = 37283460 },
-        .{ .step = "one_icon_of_all_rows", .count = 15086 },
+        .{ .step = "page_messages", .count = 13802719 },
+        .{ .step = "page_overview", .count = 4164556 },
+        .{ .step = "key_type", .count = 550124 },
+        .{ .step = "scroll", .count = 850824 },
+        .{ .step = "resize", .count = 37283030 },
+        .{ .step = "one_icon_of_all_rows", .count = 15085 },
         .{ .step = "one_label_of_all_rows", .count = 19529 },
     },
 }

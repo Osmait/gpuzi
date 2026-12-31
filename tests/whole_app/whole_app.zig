@@ -97,6 +97,7 @@ const Chat = struct {
     const theirs: chat_view.Message = .{ .is_mine = false, .what = .{ .words = words } };
     const mine: chat_view.Message = .{ .is_mine = true, .what = .{ .words = "short" } };
     const photo: chat_view.Message = .{ .is_mine = true, .what = .{ .photo = 1 } };
+    const chart: chat_view.Message = .{ .is_mine = false, .what = .chart };
 
     fn open(gpa: std.mem.Allocator) !Opened {
         var options = chat_view.options(.{});
@@ -105,7 +106,7 @@ const Chat = struct {
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
         ui.show(try chat_view.create_chat(&ui, gpa, .{}, .{
-            .messages = &.{ theirs, mine, photo, theirs, mine, theirs, photo, mine },
+            .messages = &.{ theirs, mine, photo, theirs, mine, photo, theirs, chart },
             .before = &@as([30]chat_view.Message, @splat(theirs)),
             .chart = &.{ 0.2, 0.9, 0.4, 0.6 },
         }));
@@ -275,6 +276,10 @@ fn try_tight(
     var peak: tight.Peak = .{};
     var usual: core.FrameLimits = undefined;
     const roomy = try use_with(App, gpa, moments, seed, .{ .peak = &peak, .limits = &usual });
+    // With the same room, and with help for its drawings (ADR 0158).
+    tight.limits = usual;
+    const helped = try use_with(App, gpa, moments, seed, .{});
+    if (helped.digest != roomy.digest) return error.ShowsSomethingElseWithHelp;
     // The letters that are not there yet are left out, so then nothing says what has to be seen.
     const glyphs = tight.choose_glyphs(prng);
     const has_usual_glyphs = std.meta.eql(glyphs, .{});

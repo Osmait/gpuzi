@@ -256,6 +256,10 @@ pub fn Edges(comptime Sink: type) type {
                 return if (part[0] < part[1]) part else .{ 1, 1 };
             }
 
+            /// The sink takes a line as the pieces that it is made of, and not as the edges around
+            /// it. Each one is closed by itself, and they lie over each other.
+            const has_pieces = @hasDecl(Sink, "piece");
+
             fn run(stroke: *Stroke, outline: []const u32) void {
                 var cursor: Cursor = .{ .words = outline };
                 var start: Point = undefined;
@@ -468,8 +472,18 @@ pub fn Edges(comptime Sink: type) type {
                 } else {
                     stroke.joint(at, stroke.side, side, @min(stroke.length, length), join);
                 }
-                stroke.edge(plus(at, side), plus(to, side));
-                stroke.edge(plus(to, opposite(side)), plus(at, opposite(side)));
+                const other = opposite(side);
+                if (has_pieces) {
+                    stroke.fill(.{
+                        plus(at, side),
+                        plus(to, side),
+                        plus(to, other),
+                        plus(at, other),
+                    });
+                } else {
+                    stroke.edge(plus(at, side), plus(to, side));
+                    stroke.edge(plus(to, other), plus(at, other));
+                }
                 stroke.side = side;
                 stroke.length = length;
                 stroke.at = to;
@@ -496,12 +510,14 @@ pub fn Edges(comptime Sink: type) type {
             fn finish(stroke: *const Stroke, at: Point, side: Point) void {
                 const last = plus(at, opposite(side));
                 switch (stroke.shape.cap) {
-                    .butt => stroke.edge(plus(at, side), last),
+                    // A piece is closed by itself.
+                    .butt => if (!has_pieces) stroke.edge(plus(at, side), last),
                     .round => stroke.arc(at, side, opposite(side), std.math.pi),
                     .square => {
                         const ahead: Point = .{ .x = side.y, .y = -side.x };
                         const a = plus(plus(at, side), ahead);
                         const b = plus(last, ahead);
+                        if (has_pieces) return stroke.fill(.{ plus(at, side), a, b, last });
                         stroke.edge(plus(at, side), a);
                         stroke.edge(a, b);
                         stroke.edge(b, last);
@@ -520,6 +536,11 @@ pub fn Edges(comptime Sink: type) type {
                 join: Join,
             ) void {
                 const across = a.x * b.y - a.y * b.x;
+                // Both pieces are whole there, and only what is between them outside is missing.
+                if (has_pieces) {
+                    if (across >= 0) return stroke.corner(at, opposite(b), opposite(a), join);
+                    return stroke.corner(at, a, b, join);
+                }
                 // Straight from one to the other takes away a triangle that both pieces cover. When
                 // one is too short to cover it, that would leave a hole.
                 const is_covered = @abs(across) <= stroke.half * shortest and
@@ -549,18 +570,17 @@ pub fn Edges(comptime Sink: type) type {
                     // as close to the arc as any edge is to its curve.
                     const least = 1 - stroke.edges.tolerance / (half * stroke.stretch);
                     if (least <= 0 or grown >= 2 * least * least) {
-                        if (inner >= 0) return stroke.edge(plus(at, a), plus(at, b));
+                        if (inner >= 0) return stroke.wedge(at, a, b);
                     }
                     return stroke.arc(at, a, b, @abs(std.math.atan2(outer, inner)));
                 }
                 const limit = stroke.shape.miter;
                 if (join == .miter and 2 <= limit * limit * grown) {
                     const tip = plus(at, .{ .x = (a.x + b.x) / grown, .y = (a.y + b.y) / grown });
+                    if (has_pieces) return stroke.fill(.{ at, plus(at, a), tip, plus(at, b) });
                     stroke.edge(plus(at, a), tip);
                     stroke.edge(tip, plus(at, b));
-                } else {
-                    stroke.edge(plus(at, a), plus(at, b));
-                }
+                } else stroke.wedge(at, a, b);
             }
 
             fn arc(stroke: *const Stroke, at: Point, a: Point, b: Point, angle: f32) void {
@@ -574,10 +594,23 @@ pub fn Edges(comptime Sink: type) type {
                         .x = side.x * cos - side.y * sin,
                         .y = side.x * sin + side.y * cos,
                     };
-                    stroke.edge(plus(at, side), plus(at, next));
+                    stroke.wedge(at, side, next);
                     side = next;
                 }
-                stroke.edge(plus(at, side), plus(at, b));
+                stroke.wedge(at, side, b);
+            }
+
+            /// What is between two sides of the same place.
+            fn wedge(stroke: *const Stroke, at: Point, a: Point, b: Point) void {
+                if (has_pieces) return stroke.fill(.{ at, plus(at, a), plus(at, b), at });
+                stroke.edge(plus(at, a), plus(at, b));
+            }
+
+            fn fill(stroke: *const Stroke, corners: [4]Point) void {
+                const matrix = stroke.edges.matrix;
+                var placed_corners: [4]Point = undefined;
+                for (&placed_corners, corners) |*to, from| to.* = matrix.apply(from);
+                stroke.edges.sink.piece(&placed_corners);
             }
 
             fn edge(stroke: *const Stroke, from: Point, to: Point) void {

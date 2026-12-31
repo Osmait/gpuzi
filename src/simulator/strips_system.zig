@@ -19,6 +19,8 @@ const more_max = 24;
 const parts = 4;
 /// How many pixels of a shape are worked out, because each one takes long.
 const samples = 8;
+/// Of a line. Some have more.
+const cuts_max = 3_000;
 
 const Point = [2]f32;
 
@@ -73,6 +75,8 @@ pub const StripsSystem = struct {
         sampled_between_dashes,
         points_nearly_in_line,
         moved,
+        cut,
+        cut_without_room,
     };
 
     const Canvas = [height_max][width_max]u8;
@@ -81,6 +85,7 @@ pub const StripsSystem = struct {
     /// The same with room for few edges, and with room for few strips.
     pieces: strips.Raster,
     small: strips.Raster,
+    cuts: []scene.cuts.Cut,
     has_refused: bool = false,
     way: enum { pieces, small, moved } = .moved,
     options: Options,
@@ -115,6 +120,7 @@ pub const StripsSystem = struct {
             .whole = try .init(arena, limits),
             .pieces = try .init(arena, few_edges),
             .small = try .init(arena, few_strips),
+            .cuts = try arena.alloc(scene.cuts.Cut, cuts_max),
             .options = options,
             .situations = situations,
         };
@@ -342,6 +348,7 @@ pub const StripsSystem = struct {
         const height = system.options.height;
         const result = try system.whole.draw(width, height, rule, &outline);
         try system.put_together(&result, canvas);
+        if (outline.line != null) try system.expect_same_cut(&outline, canvas);
         var hash: std.hash.Wyhash = .init(result.strips.len);
         for (canvas[0..height]) |*row| hash.update(row[0..width]);
         // One of the other ways each time, because each one takes as long as the first.
@@ -369,6 +376,53 @@ pub const StripsSystem = struct {
             system.has_refused = true;
         }
         return hash.final();
+    }
+
+    /// The cuts of a line, as the graphics card takes them, paint what the line does.
+    fn expect_same_cut(
+        system: *StripsSystem,
+        outline: *const strips.Outline,
+        canvas: *const Canvas,
+    ) !void {
+        const width = system.options.width;
+        const height = system.options.height;
+        var room: scene.cuts.Room = .{ .cuts = system.cuts };
+        const raster = &system.whole;
+        const sheet = scene.cuts.cut(raster, width, height, outline, &room) catch |failure| {
+            const had_room = room.asked.raw <= cuts_max;
+            if (failure == error.RoomFull and had_room) return error.RefusedWithRoom;
+            return system.note(.cut_without_room);
+        };
+        if (sheet.count > room.asked.raw) return error.MoreCutsThanAsked;
+        for (raster.touched) |is_touched| if (is_touched) return error.LeftSomething;
+        var pixels: [scene.cuts.height_most * strips.sheet_width]u8 = undefined;
+        const used = pixels[0 .. sheet.height * strips.sheet_width];
+        scene.cuts.fill(system.cuts[sheet.start..][0..sheet.count], used);
+        var again: Canvas = undefined;
+        try system.put_together(&.{
+            .strips = sheet.strips,
+            .pixels = used,
+            .width = sheet.width,
+            .height = sheet.height,
+        }, &again);
+        var painted: u32 = 0;
+        var changed: u32 = 0;
+        for (canvas[0..height], again[0..height]) |*row, *other_row| {
+            for (row[0..width], other_row[0..width]) |one, two| {
+                const difference = @max(one, two) - @min(one, two);
+                // An edge that lies along a row of samples may leave all of it on one side or on
+                // the other, because the cuts are somewhere else.
+                if (difference > 40) return error.CutsDiffer;
+                painted += @intFromBool(one > 0);
+                changed += @intFromBool(difference > 4);
+            }
+        }
+        if (changed > 4 + painted / 50) return error.CutsDiffer;
+        system.note(.cut);
+    }
+
+    fn note(system: *StripsSystem, situation: Situation) void {
+        system.situations.getPtr(situation).* += 1;
     }
 
     /// On its grid, a shape that moved by whole pixels has the same key and the same pixels, and

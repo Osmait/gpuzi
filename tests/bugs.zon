@@ -2698,6 +2698,17 @@
             .elsewhere = "A letter that is painted as a drawing goes through the same way",
             .general = .{ .none = "the drawings of the simulator are smaller than a window" },
         },
+        .{
+            .what = "With more new shapes in each frame than `upload_bytes`, as twelve charts that move, the same ones were missing for ever and nobody said so",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.drawings: shapes that are new in each frame are not left out for ever",
+                "test.runtime.drawings: with too much in every frame it is said, and not when it is only once",
+                "fault.frame_never_brings_more",
+            },
+            .elsewhere = "Letters wait in the same way and are mended with them. Images have a share of their own and show an older piece meanwhile",
+            .general = .{ .check = "fault.frame_never_brings_more" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

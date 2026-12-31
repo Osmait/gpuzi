@@ -1,5 +1,5 @@
-//! The two atlases in the memory of the GPU, and how the shader sees them. They live as long as the
-//! renderer, so nothing here has to wait to be destroyed.
+//! The two atlases in the memory of the GPU, and how the shader sees them. One that becomes taller
+//! is another image with what the first one had (ADR 0160).
 //!
 //! The shader reads single texels, so there is no sampler: a glyph is never made larger or smaller,
 //! and what is next to it in the atlas can never show.
@@ -10,6 +10,7 @@ const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
 const Glyphs = @import("glyphs.zig").Glyphs;
 const Kind = @import("glyphs.zig").Kind;
+const first_height = @import("glyphs.zig").first_height;
 const Upload = @import("glyphs.zig").Upload;
 const VideoTextures = @import("video_textures.zig").VideoTextures;
 const color_range = @import("device.zig").color_range;
@@ -53,15 +54,115 @@ pub const GlyphTextures = struct {
         var glyph_textures: GlyphTextures = .{};
         errdefer glyph_textures.deinit(device);
         for (std.enums.values(Kind)) |kind| {
-            const side = limits.side(kind);
-            try init_texture(device, glyph_textures.textures.getPtr(kind), switch (kind) {
-                .letter => .r8_unorm,
-                .picture => .r8g8b8a8_unorm,
-            }, .{ .width = side, .height = side, .depth = 1 });
+            const texture = glyph_textures.textures.getPtr(kind);
+            try init_texture(device, texture, format_of(kind), .{
+                .width = limits.side(kind),
+                .height = first_height(&limits, kind),
+                .depth = 1,
+            }, usage_of(device, kind));
         }
         try glyph_textures.init_sets(device);
         glyph_textures.set = try glyph_textures.make_set(device, null);
         return glyph_textures;
+    }
+
+    /// Another texture takes the place of the one of `kind`, of which it has the first `height`
+    /// rows. The GPU must have finished, and `command` is not in use. When it fails, all is as it
+    /// was. The sets have to be written again.
+    pub fn grow(
+        glyph_textures: *GlyphTextures,
+        device: *const Device,
+        command: vk.CommandBufferProxy,
+        kind: Kind,
+        extent: vk.Extent3D,
+        height: u32,
+    ) !void {
+        assert(height < extent.height);
+        const texture = glyph_textures.textures.getPtr(kind);
+        var taller: Texture = .{};
+        errdefer taller.deinit(device);
+        try init_texture(device, &taller, format_of(kind), extent, usage_of(device, kind));
+        // Before the first frame there is nothing in it.
+        if (glyph_textures.is_ready) {
+            try command.beginCommandBuffer(&.{ .flags = .{ .one_time_submit = true } });
+            copy_rows(command, texture.image, taller.image, .{
+                .width = extent.width,
+                .height = height,
+                .depth = 1,
+            });
+            try command.endCommandBuffer();
+            try device.handle.queueSubmit2(device.queue, &.{.{
+                .command_buffer_info_count = 1,
+                .p_command_buffer_infos = &.{.{
+                    .command_buffer = command.handle,
+                    .device_mask = 0,
+                }},
+            }}, .null);
+            try device.handle.deviceWaitIdle();
+        }
+        texture.deinit(device);
+        texture.* = taller;
+    }
+
+    fn copy_rows(
+        command: vk.CommandBufferProxy,
+        from: vk.Image,
+        to: vk.Image,
+        extent: vk.Extent3D,
+    ) void {
+        change(command, from, .{
+            .src_stage_mask = .{ .fragment_shader = true },
+            .src_access_mask = .{},
+            .dst_stage_mask = .{ .copy = true },
+            .dst_access_mask = .{ .transfer_read = true },
+            .old_layout = .shader_read_only_optimal,
+            .new_layout = .transfer_src_optimal,
+        });
+        change(command, to, .{
+            .src_stage_mask = .{},
+            .src_access_mask = .{},
+            .dst_stage_mask = .{ .copy = true },
+            .dst_access_mask = .{ .transfer_write = true },
+            .old_layout = .undefined,
+            .new_layout = .transfer_dst_optimal,
+        });
+        const layer: vk.ImageSubresourceLayers = .{
+            .aspect_mask = .{ .color = true },
+            .mip_level = 0,
+            .base_array_layer = 0,
+            .layer_count = 1,
+        };
+        const corner: vk.Offset3D = .{ .x = 0, .y = 0, .z = 0 };
+        command.copyImage(from, .transfer_src_optimal, to, .transfer_dst_optimal, &.{.{
+            .src_subresource = layer,
+            .src_offset = corner,
+            .dst_subresource = layer,
+            .dst_offset = corner,
+            .extent = extent,
+        }});
+        change(command, to, .{
+            .src_stage_mask = .{ .copy = true },
+            .src_access_mask = .{ .transfer_write = true },
+            .dst_stage_mask = .{ .fragment_shader = true },
+            .dst_access_mask = .{ .shader_sampled_read = true },
+            .old_layout = .transfer_dst_optimal,
+            .new_layout = .shader_read_only_optimal,
+        });
+    }
+
+    fn format_of(kind: Kind) vk.Format {
+        return switch (kind) {
+            .letter => .r8_unorm,
+            .picture => .r8g8b8a8_unorm,
+        };
+    }
+
+    fn usage_of(device: *const Device, kind: Kind) vk.ImageUsageFlags {
+        var usage = copied_texture;
+        usage.transfer_src = true;
+        // The lines that the card works out are painted there (ADR 0161).
+        usage.color_attachment = kind == .letter and device.marks_lines;
+        return usage;
     }
 
     /// The GPU must have finished. Also cleans up an `init` that stopped half way.
@@ -110,6 +211,17 @@ pub const GlyphTextures = struct {
             .descriptor_set_count = 1,
             .p_set_layouts = &.{glyph_textures.set_layout},
         }, &sets);
+        glyph_textures.write_set(device, sets[0], videos);
+        return sets[0];
+    }
+
+    /// No frame on its way may use the set, and what was recorded with it cannot be sent again.
+    pub fn write_set(
+        glyph_textures: *const GlyphTextures,
+        device: *const Device,
+        set: vk.DescriptorSet,
+        videos: ?*const VideoTextures,
+    ) void {
         const pictures = glyph_textures.textures.get(.picture).view;
         var views: [set_views_count]vk.ImageView = @splat(pictures);
         views[0] = glyph_textures.textures.get(.letter).view;
@@ -128,8 +240,8 @@ pub const GlyphTextures = struct {
         var first: u32 = 0;
         for (0..Textures.len + 2) |index| {
             const count: u32 = if (index < Textures.len) 1 else videos_max;
-            handle.updateDescriptorSets(&.{.{
-                .dst_set = sets[0],
+            device.handle.updateDescriptorSets(&.{.{
+                .dst_set = set,
                 .dst_binding = @intCast(index),
                 .dst_array_element = 0,
                 .descriptor_count = count,
@@ -141,7 +253,6 @@ pub const GlyphTextures = struct {
             first += count;
         }
         assert(first == set_views_count);
-        return sets[0];
     }
 
     /// Copies the pixels of the new glyphs. Goes before the render pass that reads them.
@@ -185,11 +296,15 @@ pub const GlyphTextures = struct {
     }
 };
 
+/// Of a texture that gets its pixels from a buffer.
+pub const copied_texture: vk.ImageUsageFlags = .{ .sampled = true, .transfer_dst = true };
+
 pub fn init_texture(
     device: *const Device,
     texture: *Texture,
     format: vk.Format,
     extent: vk.Extent3D,
+    usage: vk.ImageUsageFlags,
 ) !void {
     const handle = device.handle;
     assert(@max(extent.width, extent.height) <= device.side_max);
@@ -201,7 +316,7 @@ pub fn init_texture(
         .array_layers = 1,
         .samples = .{ .@"1" = true },
         .tiling = .optimal,
-        .usage = .{ .sampled = true, .transfer_dst = true },
+        .usage = usage,
         .sharing_mode = .exclusive,
         .initial_layout = .undefined,
     }, null);
@@ -255,7 +370,8 @@ fn copy(
     var regions: [regions_max]vk.BufferImageCopy = undefined;
     var count: u32 = 0;
     for (uploads) |upload| {
-        if (upload.kind != kind) continue;
+        // Those that come as cuts have no pixels yet.
+        if (upload.kind != kind or upload.cuts_count > 0) continue;
         if (count == regions_max) {
             command.copyBufferToImage(staging, image, .transfer_dst_optimal, &regions);
             count = 0;

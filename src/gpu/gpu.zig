@@ -16,6 +16,7 @@ pub const glyph_limit_rules = @import("glyphs.zig").limit_rules;
 pub const KeptCommands = @import("kept_commands.zig").KeptCommands;
 pub const Loader = system.Loader;
 pub const Offscreen = system.Offscreen;
+pub const Painter = @import("painter.zig").Painter;
 pub const Picture = system.Picture;
 pub const PipelineMaker = system.PipelineMaker;
 pub const PopupDraw = @import("popups.zig").PopupDraw;
@@ -45,6 +46,7 @@ test {
     _ = @import("image_set.zig");
     _ = @import("shown_scene.zig");
     _ = @import("kept_commands.zig");
+    _ = @import("painter.zig");
     _ = @import("picture_pixels.zig");
     _ = @import("popups.zig");
     _ = @import("recorder.zig");

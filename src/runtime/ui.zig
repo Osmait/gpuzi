@@ -28,6 +28,7 @@ const services = @import("ui_services.zig");
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
+const helpers_most = @import("shape_crew.zig").helpers_most;
 const Images = @import("images.zig").Images;
 const images_zig = @import("images.zig");
 const text = @import("text");
@@ -242,6 +243,8 @@ pub const Ui = struct {
             .shapes_max = stdx.LimitRule{},
             // What was just worked out is always there.
             .strips_max = stdx.LimitRule{ .least = strips_max },
+            .helpers = stdx.LimitRule{ .least = 0, .most = helpers_most },
+            .ahead_words = stdx.LimitRule.any,
         });
         const raster = of ++ ".drawings.raster";
         stdx.check_limits(raster, options.drawings.raster, scene.strips.limit_rules);
@@ -1023,6 +1026,7 @@ pub const Ui = struct {
     fn tell_limits(ui: *const Ui, window: *AppWindow, glyphs: *const gpu.Glyphs) void {
         tell_full_atlas(window, glyphs);
         tell_full_letters(window, glyphs);
+        tell_short_of_bytes(window, glyphs);
         tell_letter_left_out(window, glyphs);
         tell_picture_left_out(window, glyphs);
         ui.tell_many_shapes(window);
@@ -1091,6 +1095,16 @@ pub const Ui = struct {
         stdx.log.warn(format, .{ side, side });
     }
 
+    /// They wait for a frame that brings less, and with something new in each one it never comes.
+    fn tell_short_of_bytes(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        if (window.now.was_short_of_bytes or !glyphs.has_too_many_bytes()) return;
+        window.now.was_short_of_bytes = true;
+        const format = "each frame has more new letters and drawings than it may bring, and " ++
+            "some are missing all the time. It is {d} bytes, `upload_bytes_max`, of " ++
+            "`limits.glyphs` for the first window and of `other_glyphs` for the others";
+        stdx.log.warn(format, .{glyphs.staging_wanted});
+    }
+
     fn tell_letter_left_out(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
         const size = window.kept_ink.letter_sizes.left_out orelse return;
         if (window.now.was_letter_left_out) return;
@@ -1138,6 +1152,8 @@ pub const Ui = struct {
         var shown_count: u32 = 0;
         for (ui.windows) |*some| shown_count += @intFromBool(some.now.is_shown);
         ui.drawings.start_image(shown_count);
+        const drawn_words = &frame.tree.drawings;
+        ink.prepare_drawings(&ui.drawings, drawn_words, drawn.glyphs, kept.scale, items);
         const refused_before = ui.drawings.too_large_count;
         defer window.now.draws_too_much = ui.drawings.too_large_count != refused_before;
         var is_late = false;

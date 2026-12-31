@@ -69,6 +69,21 @@ const Known = struct {
     used: u64,
 };
 
+/// Of a texture, in texels.
+const Height = struct {
+    first: u32,
+    now: u32,
+    /// The GPU had no memory for a taller one.
+    is_last: bool = false,
+
+    /// From what the limits are, so that older seeds go on giving the same limits.
+    fn of(limits: gpu.Glyphs.Limits, kind: gpu.GlyphKind) Height {
+        const tiles = limits.side(kind) / tile_side;
+        const rows = 1 + (limits.letters_max + limits.uploads_max) % tiles;
+        return .{ .first = rows * tile_side, .now = rows * tile_side };
+    }
+};
+
 const Flying = struct {
     number: u64,
     drawn: Set,
@@ -79,6 +94,7 @@ const Flying = struct {
 pub const GlyphModel = struct {
     glyphs: gpu.Glyphs,
     limits: gpu.Glyphs.Limits,
+    heights: std.EnumArray(gpu.GlyphKind, Height),
     staging: [gpu.frames_in_flight][]u8,
     early_staging: []u8,
     /// Which glyph each texel belongs to, plus one.
@@ -93,17 +109,26 @@ pub const GlyphModel = struct {
     unsent: Set = .empty,
     left_out: Set = .empty,
     bytes_used: u32 = 0,
+    /// What this attempt may bring, and what the next ones should.
+    bytes_lent: u32 = 0,
+    bytes_wanted: u32,
+    bytes_most: u32,
+    lacks_letter_bytes: bool = false,
+    was_short: bool = false,
     out_of_bytes: bool = false,
     wants_more: bool = false,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_limits(prng: *stdx.Prng) gpu.Glyphs.Limits {
+        const bytes = prng.between(64, bytes_max);
         return .{
             .letters_side = prng.between(2, tiles_max) * tile_side,
             .letters_max = prng.between(1, 16),
             .pictures_side = prng.between(1, tiles_max) * tile_side,
             .pictures_max = prng.between(1, 8),
-            .upload_bytes = prng.between(64, bytes_max),
+            .upload_bytes = bytes,
+            // Also less than at first, which is as without it.
+            .upload_bytes_max = prng.between(1, 4 * bytes),
             .uploads_max = prng.between(1, 12),
         };
     }
@@ -114,10 +139,22 @@ pub const GlyphModel = struct {
         situations: *std.EnumArray(Situation, u64),
     ) !GlyphModel {
         var staging: [gpu.frames_in_flight][]u8 = undefined;
-        for (&staging) |*bytes| bytes.* = try arena.alloc(u8, limits.upload_bytes);
+        const most = @max(limits.upload_bytes, limits.upload_bytes_max);
+        for (&staging) |*bytes| bytes.* = try arena.alloc(u8, most);
+        var glyphs: gpu.Glyphs = try .init(arena, limits);
+        const heights: std.EnumArray(gpu.GlyphKind, Height) = .init(.{
+            .letter = .of(limits, .letter),
+            .picture = .of(limits, .picture),
+        });
+        for (std.enums.values(gpu.GlyphKind)) |kind| {
+            glyphs.atlas_of(kind).start_small(heights.get(kind).first);
+        }
         return .{
-            .glyphs = try .init(arena, limits),
+            .glyphs = glyphs,
             .limits = limits,
+            .heights = heights,
+            .bytes_wanted = limits.upload_bytes,
+            .bytes_most = most,
             .staging = staging,
             .early_staging = try arena.alloc(u8, limits.upload_bytes),
             .situations = situations,
@@ -126,7 +163,11 @@ pub const GlyphModel = struct {
 
     /// Builds a frame and gives it to the GPU. Returns false if the app gave it up half way.
     pub fn draw(model: *GlyphModel, text: Text, slot: u32) !bool {
-        const staging = if (text.is_early) model.early_staging else model.staging[slot];
+        try model.grow();
+        if (model.glyphs.staging_wanted != model.bytes_wanted) return error.WrongBytesWanted;
+        const lent = model.staging[slot][0..model.bytes_wanted];
+        const staging = if (text.is_early) model.early_staging else lent;
+        model.bytes_lent = @intCast(staging.len);
         model.glyphs.start_frame(slot, staging);
         try model.start_attempt();
         if (text.before != .nothing) {
@@ -143,12 +184,33 @@ pub const GlyphModel = struct {
         try model.check_wish();
         if (text.is_early) {
             model.note(.staging_moved);
-            model.glyphs.move_staging(model.staging[slot]);
+            model.glyphs.move_staging(lent);
             // Nobody may look there from now on.
             @memset(model.early_staging, 0xaa);
         }
         try model.submit(slot);
         return true;
+    }
+
+    /// What the owner of the textures does before each frame.
+    fn grow(model: *GlyphModel) !void {
+        for (std.enums.values(gpu.GlyphKind)) |kind| {
+            const height = model.heights.getPtr(kind);
+            const wanted = model.glyphs.wanted_height(kind) orelse continue;
+            if (height.is_last) return error.WantsWhatThereIsNot;
+            if (wanted <= height.now or wanted > model.limits.side(kind)) return error.WrongHeight;
+            if ((model.number + wanted) % 5 == 0) {
+                model.glyphs.cannot_grow(kind);
+                height.is_last = true;
+                model.note(.texture_not_grown);
+                continue;
+            }
+            model.glyphs.grown(kind);
+            height.now = wanted;
+            model.note(.texture_grown);
+        }
+        // Nothing leaves for it, and nothing moves.
+        try model.check_presence();
     }
 
     /// The GPU finished the frame of this slot.
@@ -165,6 +227,10 @@ pub const GlyphModel = struct {
     /// The device is gone, and with it every frame and every texture.
     pub fn forget(model: *GlyphModel) !void {
         model.glyphs.forget_all();
+        for (&model.heights.values) |*height| height.* = .{
+            .first = height.first,
+            .now = height.first,
+        };
         model.textures = .initFill(@splat(@splat(0)));
         for (&model.known) |*known| {
             if (known.* != null) model.note(.glyphs_lost);
@@ -188,6 +254,7 @@ pub const GlyphModel = struct {
         model.left_out = .empty;
         model.bytes_used = 0;
         model.out_of_bytes = false;
+        model.lacks_letter_bytes = false;
         model.number += 1;
         try model.check_presence();
     }
@@ -236,7 +303,7 @@ pub const GlyphModel = struct {
         } else |failure| {
             model.left_out.set(key);
             switch (failure) {
-                error.UploadsFull => try model.check_no_uploads(size),
+                error.UploadsFull => try model.check_no_uploads(key, shape, size),
                 error.AtlasFull => try model.check_no_room(key, shape, size),
             }
         }
@@ -254,7 +321,8 @@ pub const GlyphModel = struct {
         if (!std.meta.eql(place.offset, shape.offset)) return error.WrongShape;
         const side = model.limits.side(kind_of(key));
         if (place.x + place.width > side) return error.GlyphOutside;
-        if (place.y + place.height > side) return error.GlyphOutside;
+        const height = model.heights.get(kind_of(key)).now;
+        if (place.y + place.height > height) return error.GlyphOutside;
         for (model.known, 0..) |other, index| {
             if (kind_of(index) != kind_of(key)) continue;
             if (overlap(place, (other orelse continue).place)) return error.GlyphsOverlap;
@@ -263,10 +331,10 @@ pub const GlyphModel = struct {
         model.asked.set(key);
         model.left_out.unset(key);
         if (size == 0) return model.note(.glyph_empty);
-        if (size > model.limits.upload_bytes - model.bytes_used) return error.TooManyBytes;
+        if (size > model.bytes_lent - model.bytes_used) return error.TooManyBytes;
         // Each one starts at a multiple of four.
         model.bytes_used = @min(
-            model.limits.upload_bytes,
+            model.bytes_lent,
             (model.bytes_used + size + 3) / 4 * 4,
         );
         model.unsent.set(key);
@@ -291,7 +359,7 @@ pub const GlyphModel = struct {
         }
         if (newest_thrown == 0) return;
         const had_slot = count_before < model.max_of(kind);
-        if (had_slot and fits(&before, shape, model.limits.side(kind))) {
+        if (had_slot and model.fits_in(kind, &before, shape)) {
             return error.GlyphThrownForNothing;
         }
         for (model.known, 0..) |known, index| {
@@ -317,11 +385,29 @@ pub const GlyphModel = struct {
         return glyph.used >= oldest;
     }
 
-    fn check_no_uploads(model: *GlyphModel, size: u32) !void {
+    fn fits_in(
+        model: *const GlyphModel,
+        kind: gpu.GlyphKind,
+        grid: *const Grid,
+        shape: Shape,
+    ) bool {
+        return fits(grid, shape, model.limits.side(kind), model.heights.get(kind).now);
+    }
+
+    /// What leaves for something that still finds no place was not wanted by any frame.
+    fn check_no_uploads(model: *GlyphModel, key: u32, shape: Shape, size: u32) !void {
+        const kind = kind_of(key);
+        try model.check_thrown(key, shape);
         try model.check_presence();
-        const has_bytes = size <= model.limits.upload_bytes - model.bytes_used;
+        const has_bytes = size <= model.bytes_lent - model.bytes_used;
+        if (!has_bytes and kind == .letter) model.lacks_letter_bytes = true;
         if (has_bytes and model.unsent.count() < model.limits.uploads_max) {
-            return error.UploadRefusedWithRoom;
+            // It waits for a texture that is taller, which the next frame has.
+            if (model.glyphs.wanted_height(kind) == null) return error.UploadRefusedWithRoom;
+            const has_slot = model.count_of(kind) < model.max_of(kind);
+            const grid = model.grid_of(kind);
+            if (has_slot and model.fits_in(kind, &grid, shape)) return error.RefusedWithRoom;
+            model.note(.waits_for_height);
         }
         model.out_of_bytes = true;
         model.note(.uploads_full);
@@ -329,8 +415,11 @@ pub const GlyphModel = struct {
 
     fn check_no_room(model: *GlyphModel, key: u32, shape: Shape, size: u32) !void {
         const kind = kind_of(key);
+        const height = model.heights.get(kind);
         const side = model.limits.side(kind);
-        if (@max(shape.width, shape.height) > side or size > model.limits.upload_bytes) {
+        const height_most = if (height.is_last) height.now else side;
+        const is_too_large = shape.width > side or shape.height > height_most;
+        if (is_too_large or size > model.limits.upload_bytes) {
             // It can never be shown, so nobody has to leave and nobody has to try again.
             model.left_out.unset(key);
             model.note(.glyph_too_large);
@@ -338,7 +427,10 @@ pub const GlyphModel = struct {
         }
         try model.check_thrown(key, shape);
         const has_slot = model.count_of(kind) < model.max_of(kind);
-        if (has_slot and fits(&model.grid_of(kind), shape, side)) return error.RefusedWithRoom;
+        const grid = model.grid_of(kind);
+        if (has_slot and model.fits_in(kind, &grid, shape)) return error.RefusedWithRoom;
+        // A taller one has room for it.
+        if (has_slot and height.now < height_most) return error.RefusedInsteadOfGrowing;
         var held_count: u32 = 0;
         for (model.known, 0..) |known, index| {
             if (kind_of(index) != kind) continue;
@@ -398,6 +490,13 @@ pub const GlyphModel = struct {
             .staging_digest = digest_of(staging),
         };
         model.glyphs.submitted(slot);
+        // Once is only much at once. The second time in a row it is something that goes on.
+        if (model.lacks_letter_bytes and model.was_short) {
+            const wanted = @min(2 * model.bytes_wanted, model.bytes_most);
+            if (wanted > model.bytes_wanted) model.note(.staging_grown);
+            model.bytes_wanted = wanted;
+        }
+        model.was_short = model.lacks_letter_bytes;
         for (model.flying) |frame| try model.check_textures(frame orelse continue);
     }
 
@@ -485,13 +584,14 @@ fn overlap(one: gpu.Glyph, other: gpu.Glyph) bool {
 }
 
 /// Tries every place.
-fn fits(grid: *const Grid, shape: Shape, side: u32) bool {
+fn fits(grid: *const Grid, shape: Shape, side: u32, height: u32) bool {
     if (shape.width == 0 or shape.height == 0) return true;
     const columns = (shape.width + tile_side - 1) / tile_side;
     const rows = (shape.height + tile_side - 1) / tile_side;
     const tiles = side / tile_side;
-    if (columns > tiles or rows > tiles) return false;
-    for (0..tiles - rows + 1) |top| {
+    const height_tiles = height / tile_side;
+    if (columns > tiles or rows > height_tiles) return false;
+    for (0..height_tiles - rows + 1) |top| {
         for (0..tiles - columns + 1) |left| {
             const is_free = for (grid[top..][0..rows]) |*row| {
                 if (std.mem.indexOfScalar(bool, row[left..][0..columns], true) != null) break false;

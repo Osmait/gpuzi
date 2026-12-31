@@ -805,7 +805,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 return loop.leave_as_is(view, window, part);
             }
             // The first frame does not wait for the GPU until here (ADR 0083).
-            if (!try take_image(part, &started)) {
+            if (!try loop.take_first_image(window, part, &started, background)) {
                 part.ask_now();
                 _ = loop.tell(view, window, .lost);
                 return .lost;
@@ -852,6 +852,39 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             // The last thing, because the window may close when the app hears it.
             _ = loop.tell(view, window, .lost);
             return .lost;
+        }
+
+        /// As `take_image`, and a window that waits for its graphics card shows meanwhile what is
+        /// drawn without it.
+        fn take_first_image(
+            loop: *Self,
+            window: WindowIndex,
+            part: *Part,
+            started: *Target.Started,
+            background: scene.Color,
+        ) !bool {
+            loop.show_before_the_card(window, part, background);
+            return take_image(part, started);
+        }
+
+        /// The first image of a window, drawn without the graphics card while that one opens (ADR
+        /// 0159). The card draws the same frame over it.
+        fn show_before_the_card(
+            loop: *Self,
+            window: WindowIndex,
+            part: *Part,
+            background: scene.Color,
+        ) void {
+            if (comptime !@hasDecl(Target, "paint_first")) return;
+            if (comptime !@hasDecl(Window, "lend_image")) return;
+            if (!part.target.is_opening()) return;
+            const drawn = part.target.frame_size();
+            const size: platform.Size = .{ .width = drawn.width, .height = drawn.height };
+            const pixels = loop.window.lend_image(window, size) orelse return;
+            if (!part.target.paint_first(pixels, background, part.content.items())) {
+                return loop.window.drop_image(window);
+            }
+            loop.window.show_image(window, size);
         }
 
         fn start_target(part: *Part) !?Target.Started {
@@ -1128,6 +1161,10 @@ const Harness = struct {
     /// When each of the first frames was drawn, in milliseconds.
     drawn_ms: [256]u64 = @splat(0),
 
+    /// A thread opens the device, and this is the room for an image without it.
+    is_opening: bool = false,
+    room_for_image: []u32 = &.{},
+
     const TestLoop = Loop(platform.HeadlessWindow, gpu.Recorder);
 
     fn run(harness: *Harness, script: []const platform.Moment) !void {
@@ -1149,6 +1186,8 @@ const Harness = struct {
             .has_popups = harness.popup_busy_every != null,
         });
         harness.window.late_ns = harness.late_ns;
+        harness.window.room_for_image = harness.room_for_image;
+        harness.target.is_opening_first = harness.is_opening;
         var loop: TestLoop = .init(.{
             .window = &harness.window,
             .queue = &harness.queue,
@@ -1269,6 +1308,27 @@ test "loop: a still app draws once for each change and not more" {
     try std.testing.expectEqual(9, harness.last.?.time_ns);
     try std.testing.expectEqual(2, harness.draw_count);
     try std.testing.expectEqual(2, harness.window.commit_count);
+}
+
+test "loop: the first image does not wait for the graphics card, and only that one" {
+    const script = moments_of(12);
+    var room: [10 * 5]u32 = @splat(7);
+    var harness: Harness = .{ .is_opening = true, .room_for_image = &room, .wish = .animate };
+    try harness.run(&script);
+    try std.testing.expectEqual(1, harness.window.images_shown);
+    try std.testing.expectEqual(0, harness.window.commits_before_image);
+    // The shape of the app is one row, and below it there is only the background.
+    try std.testing.expectEqual(0xff01_0203, room[3 * 10 / 10]);
+    try std.testing.expectEqual(0xff00_0000, room[4 * 10 + 9]);
+    // The card shows the same frame after it.
+    try std.testing.expectEqual(harness.draw_count, harness.window.commit_count);
+    // With a card that is there, or without memory for it, nothing is drawn twice.
+    harness = .{ .room_for_image = &room };
+    try harness.run(&script);
+    try std.testing.expectEqual(0, harness.window.images_shown);
+    harness = .{ .is_opening = true, .room_for_image = room[0..49] };
+    try harness.run(&script);
+    try std.testing.expectEqual(0, harness.window.images_shown);
 }
 
 test "loop: a frame that would change nothing never reaches the screen" {

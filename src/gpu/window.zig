@@ -13,6 +13,7 @@ const Device = @import("device.zig").Device;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const Painter = @import("painter.zig").Painter;
 const Picture = @import("picture.zig").Picture;
 const Popup = @import("popups.zig").Popup;
 const PopupDraw = @import("popups.zig").PopupDraw;
@@ -99,6 +100,7 @@ pub const Window = struct {
         thread: ?std.Thread = null,
         /// Written by the thread, and read when it ended.
         failure: ?OpenError = null,
+        has_ended: std.atomic.Value(bool) = .init(false),
     };
 
     pub const Options = struct {
@@ -141,6 +143,7 @@ pub const Window = struct {
         assert(!device.is_open);
         assert(device.windows_count == 0);
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
+        glyphs.start_small();
         errdefer glyphs.deinit(allocator);
         glyphs.is_striped = options.has_stripes();
         const staging = try stdx.reserve(allocator, u8, options.glyphs.upload_bytes);
@@ -169,6 +172,7 @@ pub const Window = struct {
         window.open() catch |failure| {
             opening.failure = failure;
         };
+        opening.has_ended.store(true, .release);
     }
 
     fn open(window: *Window) OpenError!void {
@@ -184,6 +188,7 @@ pub const Window = struct {
         if (opening.thread) |thread| {
             thread.join();
             opening.thread = null;
+            opening.has_ended = .init(false);
             const failure = opening.failure;
             opening.failure = null;
             if (failure) |some| return some;
@@ -191,6 +196,32 @@ pub const Window = struct {
         window.opening = null;
         window.allow_room();
         window.schedule.resize(window.device.limited(window.options.size));
+    }
+
+    /// Whether a thread is still busy with the device, which takes much longer than a frame.
+    pub fn is_opening(window: *const Window) bool {
+        const opening = &(window.opening orelse return false);
+        return opening.thread != null and !opening.has_ended.load(.acquire);
+    }
+
+    /// The frame that is being built, without the device that it waits for (ADR 0159). False for
+    /// one that only the device can draw.
+    pub fn paint_first(
+        window: *const Window,
+        pixels: []u32,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) bool {
+        // How the desktop shows other colors is not known until the device is open.
+        if (window.options.colors != .srgb) return false;
+        var painter: Painter = .{
+            .pixels = pixels,
+            .size = window.frame_size(),
+            .order = .bgra,
+            .uploads = window.glyphs.uploads(),
+            .staging = window.early_staging,
+        };
+        return painter.paint(background, content);
     }
 
     /// For a frame that will be shown, before anything is said to the compositor about it. The
@@ -216,7 +247,9 @@ pub const Window = struct {
         if (started.frame == null) {
             try window.need_open();
             started.frame = try window.choose_frame() orelse return false;
-            window.glyphs.move_staging(window.renderer.?.staging(started.frame.?.slot));
+            const slot = started.frame.?.slot;
+            const wanted = window.glyphs.staging_wanted;
+            window.glyphs.move_staging(window.renderer.?.staging(slot, wanted));
         }
         return window.find_image(started);
     }
@@ -292,6 +325,7 @@ pub const Window = struct {
                 window.format.color_space == .srgb_nonlinear_khr,
             .times_frames = window.options.times_frames,
             .maker = &device.maker,
+            .lines = &device.lines,
         });
         for (&window.acquired) |*semaphore| {
             semaphore.* = try device.handle.createSemaphore(&.{}, null);
@@ -425,7 +459,10 @@ pub const Window = struct {
         // Who was late once would be again, after the app did its part for nothing.
         if (window.is_image_late and !try window.find_image(&started)) return null;
         const slot = frame.slot;
-        window.glyphs.start_frame(slot, window.renderer.?.staging(slot));
+        window.renderer.?.grow(&window.glyphs);
+        window.renderer.?.choose_lines(&window.glyphs);
+        const wanted = window.glyphs.staging_wanted;
+        window.glyphs.start_frame(slot, window.renderer.?.staging(slot, wanted));
         return started;
     }
 

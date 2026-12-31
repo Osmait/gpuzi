@@ -199,7 +199,7 @@ test "drawings: with little room the ones that leave come back, and a huge one i
 }
 
 /// Paints without a window, where the test says how much a frame may bring.
-const Bench = struct {
+pub const Bench = struct {
     drawings: Drawings,
     glyphs: gpu.Glyphs,
     target: scene.Scene,
@@ -210,7 +210,7 @@ const Bench = struct {
     /// Something of the last frame has to wait for another one.
     waits: bool = false,
 
-    fn init(limits: gpu.Glyphs.Limits, kept: Drawings.Limits) !Bench {
+    pub fn init(limits: gpu.Glyphs.Limits, kept: Drawings.Limits) !Bench {
         const allocator = std.testing.allocator;
         var drawings: Drawings = try .init(allocator, kept);
         errdefer drawings.deinit(allocator);
@@ -218,7 +218,8 @@ const Bench = struct {
         errdefer glyphs.deinit(allocator);
         var target: scene.Scene = try .init(allocator, 32_768);
         errdefer target.deinit(allocator);
-        const staging = try allocator.alloc(u8, limits.upload_bytes);
+        const most = @max(limits.upload_bytes, limits.upload_bytes_max);
+        const staging = try allocator.alloc(u8, most);
         errdefer allocator.free(staging);
         return .{
             .drawings = drawings,
@@ -229,7 +230,7 @@ const Bench = struct {
         };
     }
 
-    fn deinit(bench: *Bench) void {
+    pub fn deinit(bench: *Bench) void {
         const allocator = std.testing.allocator;
         bench.drawings.deinit(allocator);
         bench.glyphs.deinit(allocator);
@@ -242,7 +243,7 @@ const Bench = struct {
     fn frame(bench: *Bench, starts: []const f32, is_full: bool) !u32 {
         bench.drawings.start_image(bench.windows_count);
         bench.target.clear();
-        bench.glyphs.start_frame(0, bench.staging);
+        bench.glyphs.start_frame(0, bench.staging[0..bench.glyphs.staging_wanted]);
         defer {
             bench.glyphs.submitted(0);
             bench.glyphs.rendered(0);
@@ -286,6 +287,45 @@ test "drawings: one that never fits is worked out once, and again only when it c
     }
     try expect_equal(0, try bench.frame(&.{6}, false));
     try expect_equal(2, bench.drawings.drawn_count);
+}
+
+test "drawings: shapes that are new in each frame are not left out for ever" {
+    var bench: Bench = try .init(.{ .upload_bytes = 1_024 }, .{});
+    defer bench.deinit();
+    var starts: [12]f32 = undefined;
+    var whole: u32 = 0;
+    for (0..12) |frame| {
+        // What waited for this one is not asked for any more.
+        for (&starts, 0..) |*start, index| {
+            start.* = @as(f32, @floatFromInt(index)) * 12 + @as(f32, @floatFromInt(frame)) * 0.37;
+        }
+        _ = try bench.frame(&starts, false);
+        if (frame == 0) try expect_equal(true, bench.waits);
+        whole = if (bench.waits) 0 else whole + 1;
+    }
+    try std.testing.expect(whole >= 6);
+    try expect_equal(false, bench.glyphs.has_too_many_bytes());
+    // It is only as large as it has to be.
+    try std.testing.expect(bench.glyphs.staging_wanted <= 8 * 1_024);
+}
+
+test "drawings: with too much in every frame it is said, and not when it is only once" {
+    const limits: gpu.Glyphs.Limits = .{ .upload_bytes = 1_024, .upload_bytes_max = 1 };
+    var bench: Bench = try .init(limits, .{});
+    defer bench.deinit();
+    var starts: [12]f32 = undefined;
+    for (0..120) |frame| {
+        // The same ones again come little by little.
+        const moved = @as(f32, @floatFromInt(if (frame < 60) 0 else frame)) * 0.37;
+        for (&starts, 0..) |*start, index| {
+            start.* = @as(f32, @floatFromInt(index)) * 12 + moved;
+        }
+        _ = try bench.frame(&starts, false);
+        if (frame == 0) try expect_equal(true, bench.waits);
+        if (frame == 59) try expect_equal(false, bench.waits);
+        try expect_equal(frame == 119, bench.glyphs.has_too_many_bytes());
+    }
+    try expect_equal(1_024, bench.glyphs.staging_wanted);
 }
 
 test "drawings: when a frame can bring no more pixels, those that are there are painted" {
@@ -592,4 +632,121 @@ test "drawings: a box goes to whole pixels, inside of its drawing, and brings no
     }
     const whole = painted[2].bounds;
     try std.testing.expect(whole[0] <= 100 and whole[0] + whole[2] >= 300);
+}
+
+/// Shapes of every kind that depend on the seed, some of them twice.
+pub fn draw_many(writer: *scene.drawing.Writer, seed: u64) !void {
+    var random: std.Random.DefaultPrng = .init(seed);
+    const prng = random.random();
+    const color: scene.Color = .{ .red = 200, .green = 9, .blue = 9 };
+    for (0..prng.uintLessThan(u32, 60)) |_| {
+        const x = prng.float(f32) * 500;
+        const y = prng.float(f32) * 300;
+        // Now and then more than a helper has room for at once.
+        const is_long = prng.uintLessThan(u32, 40) == 0;
+        const points = 1 + prng.uintLessThan(u32, if (is_long) 5_000 else 30);
+        const times = 1 + prng.uintLessThan(u32, 2);
+        const shape = prng.int(u64);
+        for (0..times) |_| {
+            var own: std.Random.DefaultPrng = .init(shape);
+            try writer.move(.{ x, y });
+            for (0..points) |_| {
+                const step = [2]f32{ own.random().float(f32) * 90, own.random().float(f32) * 90 };
+                try writer.line(.{ x + step[0], y + step[1] });
+            }
+            const what = own.random().uintLessThan(u32, 3);
+            try writer.paint(.{
+                .fill = if (what == 0) null else .{ .color = color },
+                .line = if (what == 1) null else .{ .color = color, .width = 2 },
+            });
+        }
+    }
+    writer.finish();
+}
+
+test "drawings: with help each image is the same, bit by bit" {
+    const allocator = std.testing.allocator;
+    const words = try allocator.alloc(u32, 256 * 1_024);
+    defer allocator.free(words);
+    // Without room for much, some shapes are refused, leave, or wait for another image.
+    const tight: gpu.Glyphs.Limits = .{ .letters_side = 256, .upload_bytes = 16 * 1_024 };
+    for ([_]gpu.Glyphs.Limits{ .{}, tight }) |limits| {
+        var alone: Bench = try .init(limits, .{ .helpers = 0, .shapes_max = 64 });
+        defer alone.deinit();
+        var helped: Bench = try .init(limits, .{ .helpers = 3, .shapes_max = 64 });
+        defer helped.deinit();
+        for (0..150) |image| {
+            // Every other one repeats what was there.
+            var writer: scene.drawing.Writer = .{ .words = words };
+            try draw_many(&writer, image / 2);
+            const shapes: scene.drawing.Shapes = .{ .words = words[0..writer.count] };
+            const place: Drawings.Place = .{
+                .corner = .{ 0, 0 },
+                .width = 500,
+                .height = 300,
+                .clip = .everywhere,
+                .opacity = 1,
+                .before = .{},
+                .scale = 1,
+            };
+            for ([_]*Bench{ &alone, &helped }) |bench| {
+                bench.drawings.start_image(1);
+                bench.target.clear();
+                bench.glyphs.start_frame(0, bench.staging[0..bench.glyphs.staging_wanted]);
+                if (bench == &helped) {
+                    try std.testing.expect(bench.drawings.look_ahead(shapes, place));
+                    bench.drawings.work_ahead(&bench.glyphs);
+                }
+                bench.waits = if (bench.drawings.paint(
+                    shapes,
+                    place,
+                    false,
+                    &bench.glyphs,
+                    &bench.target,
+                )) false else |failure| failure == error.UploadsFull;
+            }
+            defer for ([_]*Bench{ &alone, &helped }) |bench| {
+                bench.glyphs.submitted(0);
+                bench.glyphs.rendered(0);
+            };
+            try std.testing.expectEqualSlices(
+                u8,
+                std.mem.sliceAsBytes(alone.target.items()),
+                std.mem.sliceAsBytes(helped.target.items()),
+            );
+            const used = alone.glyphs.staging_used;
+            try expect_equal(used, helped.glyphs.staging_used);
+            try std.testing.expectEqualSlices(u8, alone.staging[0..used], helped.staging[0..used]);
+            try expect_equal(alone.waits, helped.waits);
+            try expect_equal(alone.drawings.drawn_count, helped.drawings.drawn_count);
+            try expect_equal(alone.drawings.refused_count, helped.drawings.refused_count);
+        }
+        const crew = helped.drawings.crew.?;
+        try std.testing.expect(crew.threads_count > 0 or crew.has_started);
+    }
+}
+
+test "drawings: an app gets help from its limit of words on, and not before" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Page, 1)},
+        .fonts = null,
+        .drawings = .{ .ahead_words = 100 },
+    });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Page, .{});
+    ui.show(page);
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    const crew = ui.drawings.crew.?;
+    // Three points are few words, sixty are more than a hundred, and again.
+    for ([_]u32{ 3, 60, 3 }, [_]u32{ 0, 1, 1 }) |points, images| {
+        change(&ui, page, .{ .points = points });
+        const drawn_before = ui.drawings.drawn_count;
+        try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
+        try expect_equal(images, crew.image);
+        try expect_equal(images > 0, crew.has_started);
+        try std.testing.expect(count_strips(app.shown()) > 0);
+        try std.testing.expect(points == 3 or ui.drawings.drawn_count == drawn_before + 1);
+    }
 }

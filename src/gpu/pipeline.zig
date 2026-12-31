@@ -64,7 +64,7 @@ const vertex_input: vk.PipelineVertexInputStateCreateInfo = .{
     .p_vertex_attribute_descriptions = &attributes,
 };
 
-const rasterization: vk.PipelineRasterizationStateCreateInfo = .{
+pub const rasterization: vk.PipelineRasterizationStateCreateInfo = .{
     .depth_clamp_enable = .false,
     .rasterizer_discard_enable = .false,
     .polygon_mode = .fill,
@@ -76,7 +76,7 @@ const rasterization: vk.PipelineRasterizationStateCreateInfo = .{
     .line_width = 1,
 };
 
-const multisample: vk.PipelineMultisampleStateCreateInfo = .{
+pub const multisample: vk.PipelineMultisampleStateCreateInfo = .{
     .rasterization_samples = .{ .@"1" = true },
     .sample_shading_enable = .false,
     .min_sample_shading = 1,
@@ -155,7 +155,7 @@ pub fn create_pipeline(
     return pipelines[0];
 }
 
-fn create_shader(device: *const Device, comptime name: []const u8) !vk.ShaderModule {
+pub fn create_shader(device: *const Device, comptime name: []const u8) !vk.ShaderModule {
     const code align(4) = @embedFile(name).*;
     return device.handle.createShaderModule(&.{
         .code_size = code.len,

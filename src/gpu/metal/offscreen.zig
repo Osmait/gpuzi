@@ -81,7 +81,8 @@ pub const Offscreen = struct {
     /// last frame must have been waited for.
     pub fn start(offscreen: *Offscreen) u32 {
         const slot = offscreen.slot_next;
-        offscreen.glyphs.start_frame(slot, offscreen.renderer.staging(slot));
+        const wanted = offscreen.glyphs.staging_wanted;
+        offscreen.glyphs.start_frame(slot, offscreen.renderer.staging(slot, wanted));
         return slot;
     }
 

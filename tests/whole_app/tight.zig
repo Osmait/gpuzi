@@ -28,6 +28,8 @@ fn refuse(refusal: core.FrameRefusal) void {
 pub fn prepare(options: *gpuzi.Ui.Options) void {
     const wanted = limits orelse return;
     options.limits = wanted;
+    // Usually nobody helps with so few shapes.
+    options.drawings.ahead_words = 0;
     options.on_refusal = &refuse;
 }
 

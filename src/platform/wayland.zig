@@ -28,6 +28,7 @@ const create_layer_surface = @import("layer.zig").create_surface;
 const InputMethod = @import("input_method.zig").InputMethod;
 const IconManagers = @import("window_icon.zig").Managers;
 const KeptIcon = @import("window_icon.zig").KeptIcon;
+const LentImage = @import("lent_image.zig").LentImage;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const Writing = @import("writing.zig").Writing;
 const now_ns = @import("clock.zig").now_ns;
@@ -342,6 +343,34 @@ pub const WaylandWindow = struct {
         window.surfaces[which.index()].?.commit();
     }
 
+    /// Where the app draws an image of this size by itself, row after row (ADR 0159). `show_image`
+    /// or `drop_image` follows. Null when there is no memory for it.
+    pub fn lend_image(window: *WaylandWindow, which: WindowIndex, size: Size) ?[]u32 {
+        const surface = &window.surfaces[which.index()].?;
+        assert(surface.lent == null);
+        const memory = window.icons.memory orelse return null;
+        surface.lent = LentImage.init(memory, size) orelse return null;
+        return surface.lent.?.pixels();
+    }
+
+    pub fn show_image(window: *WaylandWindow, which: WindowIndex, size: Size) void {
+        const surface = &window.surfaces[which.index()].?;
+        const image = &surface.lent.?;
+        image.close();
+        // Nobody waits to hear of it: the frame of the graphics card asks for its own answer.
+        surface.place_image(size);
+        image.buffer.setListener(*WindowSurface, WindowSurface.on_image_released, surface);
+        surface.surface.attach(image.buffer, 0, 0);
+        surface.surface.damageBuffer(0, 0, @intCast(size.width), @intCast(size.height));
+        surface.surface.commit();
+        // The app may be busy for a while, and nobody else would send it.
+        _ = window.display.flush();
+    }
+
+    pub fn drop_image(window: *WaylandWindow, which: WindowIndex) void {
+        window.surfaces[which.index()].?.drop_image();
+    }
+
     /// One popup in each box, in order, and none after them. A popup the compositor refused or
     /// closed is not ready, and what it would show is drawn in the window.
     pub fn show_popups(window: *WaylandWindow, which: WindowIndex, boxes: []const PopupBox) !void {
@@ -620,6 +649,8 @@ const WindowSurface = struct {
     part: ?Size = null,
     /// The same for the one before, which is what is seen if the last one gets lost.
     part_before: ?Size = null,
+    /// What the app draws by itself, until the compositor is done with it.
+    lent: ?LentImage = null,
     /// What the viewport was told last. The compositor keeps it until it hears something else.
     viewport_told: struct { size: ?Size = null, part: ?Size = null } = .{},
     scale_120: u32 = scale_unit,
@@ -931,6 +962,7 @@ const WindowSurface = struct {
         if (surface.awake) |awake| awake.destroy();
         if (surface.effect) |effect| effect.destroy();
         surface.leave_role();
+        surface.drop_image();
         surface.icon.deinit();
         if (surface.scale) |scale| scale.destroy();
         if (surface.viewport) |viewport| viewport.destroy();
@@ -971,6 +1003,10 @@ const WindowSurface = struct {
         surface.frame = null;
         surface.frame = try surface.surface.frame();
         surface.frame.?.setListener(*WindowSurface, on_frame, surface);
+        surface.place_image(drawn);
+    }
+
+    fn place_image(surface: *WindowSurface, drawn: Size) void {
         surface.has_committed = true;
         if (surface.serial) |serial| surface.acknowledge(serial);
         if (surface.viewport) |viewport| {
@@ -983,6 +1019,17 @@ const WindowSurface = struct {
         }
         surface.part_before = surface.part;
         surface.part = drawn;
+    }
+
+    fn drop_image(surface: *WindowSurface) void {
+        if (surface.lent) |*image| image.deinit();
+        surface.lent = null;
+    }
+
+    fn on_image_released(_: *wl.Buffer, event: wl.Buffer.Event, surface: *WindowSurface) void {
+        switch (event) {
+            .release => surface.drop_image(),
+        }
     }
 
     fn show_part(surface: *WindowSurface, viewport: *wp.Viewport, part: Size) void {

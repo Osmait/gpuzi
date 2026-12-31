@@ -17,6 +17,7 @@ pub const svg = @import("svg.zig");
 
 /// Works out how much of each pixel the shapes of a drawing cover.
 pub const strips = @import("strips.zig");
+pub const cuts = @import("cuts.zig");
 
 /// The shapes of a drawing: how they are written, and how they are read again.
 pub const drawing = @import("drawing.zig");
@@ -1389,6 +1390,7 @@ test {
     _ = @import("jpeg_transform.zig");
     _ = svg;
     _ = strips;
+    _ = cuts;
     _ = @import("straight.zig");
     _ = drawing;
 }

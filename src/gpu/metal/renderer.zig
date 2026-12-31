@@ -156,10 +156,18 @@ pub const Renderer = struct {
         renderer.* = undefined;
     }
 
-    /// Where the pixels of new glyphs go before drawing. The slot must be free.
-    pub fn staging(renderer: *const Renderer, slot: u32) []u8 {
+    /// Where the pixels of new glyphs go before drawing, with `wanted` bytes if there is memory for
+    /// them. The slot must be free.
+    pub fn staging(renderer: *Renderer, slot: u32, wanted: u32) []u8 {
         assert(renderer.frames[slot].command == null);
-        return renderer.frames[slot].staging.bytes;
+        const buffer = &renderer.frames[slot].staging;
+        if (buffer.bytes.len < wanted) larger: {
+            // Without it, what does not fit goes on waiting as before.
+            const larger = renderer.device.create_buffer(wanted) catch break :larger;
+            buffer.deinit();
+            buffer.* = larger;
+        }
+        return buffer.bytes;
     }
 
     /// The slot must be free: its last frame was seen finished by `wait` or `is_finished`.

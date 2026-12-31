@@ -4,6 +4,7 @@ const std = @import("std");
 const vk = @import("vulkan");
 const stdx = @import("stdx");
 const system = @import("system.zig");
+const LineMarker = @import("line_marker.zig").LineMarker;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Size = @import("frame_schedule.zig").Size;
 const assert = stdx.assert;
@@ -92,6 +93,10 @@ pub const Device = struct {
     windows_count: u32 = 0,
     /// For the windows, one at a time. It is here because a device does not move.
     maker: PipelineMaker = .{},
+    /// Whether the lines of a frame with many of them are worked out here (ADR 0161).
+    marks_lines: bool = false,
+    /// For all the windows. It has nothing until one of them asks.
+    lines: LineMarker = .{},
 
     pub const Options = struct {
         loader: Loader,
@@ -106,6 +111,9 @@ pub const Device = struct {
         /// The windows want colors that are not of sRGB, if there is a way to tell the desktop.
         is_wide: bool = false,
         prefer: enum { fastest, software } = .fastest,
+        /// Who may work out many lines at once, instead of the processor. One that shares its
+        /// memory with the processor was never measured, and may be slower than it.
+        lines: enum { own_memory, any, none } = .own_memory,
         /// Without them the calls to the driver come always in the same order, for tests.
         in_threads: bool = true,
     };
@@ -126,6 +134,7 @@ pub const Device = struct {
         device.is_open = false;
         device.windows_count = 0;
         device.maker = .{};
+        device.lines = .{};
     }
 
     /// What it can draw. Something larger is shown stretched or without its end, which is better
@@ -166,6 +175,7 @@ pub const Device = struct {
         assert(device.is_open);
         assert(device.maker.task == null);
         device.is_open = false;
+        device.lines.deinit(device);
         device.handle.destroyDevice(null);
         device.deinit_instance();
     }
@@ -397,7 +407,16 @@ pub const Device = struct {
         device.instance.getPhysicalDeviceFeatures2(device.physical, &known);
         const mixes = known.features.dual_src_blend;
         device.mixes_each_color = mixes == .true;
-        const wanted: vk.PhysicalDeviceFeatures = .{ .dual_src_blend = mixes };
+        const properties = device.instance.getPhysicalDeviceProperties(device.physical);
+        device.marks_lines = known.features.logic_op == .true and switch (device.options.lines) {
+            .own_memory => properties.device_type == .discrete_gpu,
+            .any => true,
+            .none => false,
+        };
+        const wanted: vk.PhysicalDeviceFeatures = .{
+            .dual_src_blend = mixes,
+            .logic_op = if (device.marks_lines) .true else .false,
+        };
         const changes = vk.device_extensions.khr_incremental_present.name;
         device.tells_changes = shows and try device.has_device_extension(changes);
         const extensions = window_device_extensions ++ [_][*:0]const u8{changes};
@@ -420,7 +439,6 @@ pub const Device = struct {
         device.device_wrapper = .load(handle, loader);
         device.handle = .init(handle, &device.device_wrapper);
         device.queue = device.handle.getDeviceQueue(device.family, 0);
-        const properties = device.instance.getPhysicalDeviceProperties(device.physical);
         device.name = properties.device_name;
         device.side_max = properties.limits.max_image_dimension_2d;
         const measures = device.timestamp_bits > 0;

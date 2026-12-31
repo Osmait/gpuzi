@@ -87,12 +87,17 @@ pub fn add(page: *Page, context: *Context) void {
   is left out, with the same message once, and the rest of the window is shown.
 - One shape of a drawing may have more pixels than are worked out at once, such as a dense line in a wide chart
   on a screen with a larger scale. It is left out too, with a message that names `drawing_sheet`. Raise
-  `sheet_size` in `Ui.Options.drawings.raster`, and with it `upload_bytes`, because the sheet travels whole. A
+  `sheet_size` in `Ui.Options.drawings.raster`, and with it `upload_bytes_max`, because the sheet travels whole. A
   line with very many points may need `strips_max` there, and the one of `Ui.Options.drawings`.
 - What the shapes of the drawings became is remembered, for 1,024 of them in all the windows together. A chart
   with more, such as one with a color for each of its points, is shown whole, and some of its shapes are worked
   out again for each image. A message says so once: raise `shapes_max` in `Ui.Options.drawings`, and `strips_max`
   when they are large. What has the same color may also be painted at once, as a single shape.
+- The new pixels of a frame have `upload_bytes` of the glyphs, and twice as much each time that it is not enough, until
+  `upload_bytes_max`. What has no room waits for the next frame. With more than that in every frame some shapes are
+  never seen, and a message says so: raise `upload_bytes_max`.
+- The shapes of a frame with very many of them are worked out by several threads, `helpers` in `Ui.Options.drawings`.
+  Each one takes memory for its work once it helps. With zero there is only the thread of the app.
 - A shape that moves by whole pixels is not worked out again, wherever it is. In a map or a graph that somebody moves,
   round the place where it is to whole pixels when that is not seen.
 

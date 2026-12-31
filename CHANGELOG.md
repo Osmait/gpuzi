@@ -45,11 +45,22 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Where somebody writes is looked for when something changed, and not in each turn of the loop.
 - A shape that moves inside of its drawing is not worked out again, and each one costs what it takes and not what the
   drawing does (ADR 0155). Moving a map of 3,000 curves takes 0.3 ms for a frame instead of 7.8.
-- The edges of a shape that go down more than across are worked out four pixels at a time. Twelve charts of 1,300 points
-  that change in each frame take 6.2 ms instead of 11.
+- A line is drawn by samples and not by its edges (ADR 0157), and several threads work out the shapes of a frame with
+  very many of them (ADR 0158). Twelve charts of 1,300 points that change in each frame take 3.3 ms, and 8.4 with one
+  thread.
+- On a graphics card with its own memory, long lines that change in each frame are worked out there (ADR 0161). Twelve
+  moving charts take 37 % of a core instead of 57, and 2.5 ms for a frame instead of 3.3.
+- In Wayland, the first image of a window does not wait for the graphics card (ADR 0159). An app is seen 65 to 115 ms
+  after it starts, and 195 to 290 before.
+- In Linux and Windows, what holds letters and pictures in the graphics card starts small and becomes taller when it is
+  needed (ADR 0160). A page of photos takes 53 MB there instead of 112, and any app some 5 MB less.
+- A photo is made as large as its place six times faster. The slowest frames of a page of photos that is scrolled take
+  0.9 ms instead of 1.8.
 
 **Fixed**
 
+- An app with more than 256 KB of new shapes in each frame, such as twelve charts that move, shows all of them. The last
+  ones were missing all the time, and nothing said so. The memory for them grows until `upload_bytes_max`.
 - A shape is seen also when what is in sight of it is more than 4,096 pixels away from the corner of its drawing.
 - The shadow of something out of sight is painted where it is seen, also when what is beside it changes its size at the
   same time.

@@ -208,7 +208,9 @@ pub const Window = struct {
             .draw => |frame| {
                 // Before the app does its part, which would be for nothing.
                 const image = window.images.choose() orelse return null;
-                window.glyphs.start_frame(frame.slot, window.renderer.?.staging(frame.slot));
+                const wanted = window.glyphs.staging_wanted;
+                const staging = window.renderer.?.staging(frame.slot, wanted);
+                window.glyphs.start_frame(frame.slot, staging);
                 return .{ .frame = frame, .image = image };
             },
         };

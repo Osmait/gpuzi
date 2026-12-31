@@ -6,6 +6,9 @@
 //!
 //! When there is no room, the glyphs that were used longest ago leave, one by one. A glyph that
 //! some frame may still read never leaves (A10).
+//!
+//! The texture may start with less height than it may have. When what would leave is wanted again
+//! and again, a taller one is asked for (ADR 0160). Nothing moves when it comes.
 
 const std = @import("std");
 const scene = @import("scene");
@@ -18,6 +21,10 @@ pub const tile_side = 8;
 pub const side_max = 4_096;
 /// An index of a slot has to fit in the lower half of a bucket, after adding one.
 pub const entries_max = std.math.maxInt(u16) - 1;
+
+/// Something that several frames used, the last one of them not longer ago than this, will probably
+/// be used again. Four seconds, on most screens.
+const recent_frames = 240;
 
 const tiles_max = side_max / tile_side;
 /// One bit for each tile of a row, from left to right. Set when it is taken.
@@ -57,6 +64,8 @@ const Slot = struct {
     used: u64,
     /// Since when it is there. Zero in one that was given back.
     life: u64,
+    /// The first frame that asked for it.
+    born: u64,
     entry: Entry,
     /// The neighbours in the order of use. In a free slot, `older` is the next free one.
     newer: u32,
@@ -88,6 +97,11 @@ pub const Atlas = struct {
     side: u32,
     /// Which tiles are taken. Those beyond the right edge always are.
     rows: []Row,
+    /// How many of the rows the texture has now, and how many it had at first.
+    open: u32,
+    first: u32,
+    /// How many it should have. Never less than `open`.
+    wanted: u32,
     slots: []Slot,
     /// Open addressing, at most half full. Zero is free. Otherwise the lower half is the index of
     /// the slot plus one, and the upper half some bits of the hash that avoid most comparisons.
@@ -103,6 +117,7 @@ pub const Atlas = struct {
     count: u32 = 0,
     /// The GPU is done with this frame and with all before it.
     finished: u64 = 0,
+    can_grow: bool = true,
     /// How many glyphs ever got a place. It goes on when all are forgotten.
     life_last: u64 = 0,
     /// Since the start, for measuring.
@@ -125,6 +140,9 @@ pub const Atlas = struct {
         var atlas: Atlas = .{
             .side = options.side,
             .rows = rows,
+            .open = @intCast(rows.len),
+            .first = @intCast(rows.len),
+            .wanted = @intCast(rows.len),
             .slots = slots,
             .buckets = buckets,
         };
@@ -139,7 +157,51 @@ pub const Atlas = struct {
         atlas.* = undefined;
     }
 
-    /// The texture is gone, and no frame reads it any more.
+    /// For a texture that may grow, before anything is there. The height is in texels.
+    pub fn start_small(atlas: *Atlas, texels: u32) void {
+        assert(texels > 0);
+        assert(atlas.count == 0);
+        const rows = std.math.divCeil(u32, texels, tile_side) catch unreachable;
+        atlas.first = @min(rows, @as(u32, @intCast(atlas.rows.len)));
+        atlas.open = atlas.first;
+        atlas.wanted = atlas.first;
+    }
+
+    /// The height that the texture has now, in texels.
+    pub fn height_now(atlas: *const Atlas) u32 {
+        return atlas.open * tile_side;
+    }
+
+    /// The height that it may still have.
+    pub fn height_most(atlas: *const Atlas) u32 {
+        return if (atlas.can_grow) atlas.side else atlas.height_now();
+    }
+
+    /// The height that it should have before the next frame. Null when this one is enough.
+    pub fn wanted_height(atlas: *const Atlas) ?u32 {
+        return if (atlas.wanted > atlas.open) atlas.wanted * tile_side else null;
+    }
+
+    /// The texture has the height that was wanted, with all that was there in its place.
+    pub fn grown(atlas: *Atlas) void {
+        assert(atlas.wanted > atlas.open);
+        atlas.open = atlas.wanted;
+    }
+
+    /// There is no memory for it, and nobody should ask again.
+    pub fn cannot_grow(atlas: *Atlas) void {
+        atlas.wanted = atlas.open;
+        atlas.can_grow = false;
+    }
+
+    /// At least twice what there is, and room for `rows` more.
+    fn want_more(atlas: *Atlas, rows: u32) void {
+        const most: u32 = @intCast(atlas.rows.len);
+        if (!atlas.can_grow or atlas.open == most) return;
+        atlas.wanted = @max(atlas.wanted, @min(most, atlas.open + @max(atlas.open, rows)));
+    }
+
+    /// The texture is gone, and no frame reads it any more. The next one is as tall as the first.
     pub fn forget_all(atlas: *Atlas) void {
         const columns = atlas.side / tile_side;
         const inside = if (columns == tiles_max)
@@ -152,6 +214,9 @@ pub const Atlas = struct {
             slot.older = atlas.free_or_none(@intCast(next));
             slot.life = 0;
         }
+        atlas.open = atlas.first;
+        atlas.wanted = atlas.first;
+        atlas.can_grow = true;
         atlas.free = 0;
         atlas.newest = none;
         atlas.oldest = none;
@@ -224,10 +289,19 @@ pub const Atlas = struct {
         // Before throwing anything away for something that can never fit.
         if (shape.width > atlas.side or shape.height > atlas.side) return error.AtlasFull;
         const tiles: Tiles = .holding(shape.width, shape.height);
-        var place = atlas.find_room(tiles, .{ .first = 0, .end = @intCast(atlas.rows.len) });
+        if (tiles.rows > atlas.open) {
+            atlas.want_more(tiles.rows);
+            return error.AtlasFull;
+        }
+        var place = atlas.find_room(tiles, .{ .first = 0, .end = atlas.open });
         // Each turn throws one away, so there are no more turns than slots.
         while (place == null or atlas.free == none) {
-            const freed = atlas.evict_oldest() orelse return error.AtlasFull;
+            const lacks_place = place == null;
+            const freed = atlas.evict_oldest(lacks_place) orelse {
+                // One more would be too many, however tall it is.
+                if (lacks_place) atlas.want_more(tiles.rows);
+                return error.AtlasFull;
+            };
             // Any new room touches the rows that were freed.
             if (place == null) place = atlas.find_room(tiles, .{
                 .first = freed.first -| (tiles.rows - 1),
@@ -247,6 +321,7 @@ pub const Atlas = struct {
         atlas.slots[index].entry = entry;
         atlas.life_last += 1;
         atlas.slots[index].life = atlas.life_last;
+        atlas.slots[index].born = frame;
         atlas.link_newest(index, frame);
         atlas.insert_bucket(key, index);
         atlas.count += 1;
@@ -315,10 +390,12 @@ pub const Atlas = struct {
     }
 
     /// Returns the rows where there is room now. Null when all that is left is in use.
-    fn evict_oldest(atlas: *Atlas) ?Rows {
+    fn evict_oldest(atlas: *Atlas, lacks_place: bool) ?Rows {
         if (atlas.oldest == none) return null;
         const slot = atlas.slots[atlas.oldest];
         if (slot.used > atlas.finished) return null;
+        const is_recent = slot.used + recent_frames > atlas.finished;
+        if (lacks_place and is_recent and slot.used > slot.born) atlas.want_more(0);
         atlas.remove(atlas.oldest);
         atlas.evicted_count += 1;
         const first = slot.entry.y / tile_side;
@@ -340,7 +417,7 @@ pub const Atlas = struct {
     /// The first place from top to bottom whose upper row is one of `among`.
     fn find_room(atlas: *const Atlas, tiles: Tiles, among: Rows) ?Place {
         if (tiles.rows == 0) return .{ .column = 0, .row = 0 };
-        const end = @min(among.end, atlas.rows.len - (tiles.rows - 1));
+        const end = @min(among.end, atlas.open - (tiles.rows - 1));
         var row = among.first;
         while (row < end) : (row += 1) {
             var taken: Row = 0;

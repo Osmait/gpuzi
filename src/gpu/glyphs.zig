@@ -14,6 +14,8 @@ const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const atlas_entries_max = @import("atlas.zig").entries_max;
 const atlas_side_max = @import("atlas.zig").side_max;
 const tile_side = @import("atlas.zig").tile_side;
+const Cut = scene.cuts.Cut;
+const Room = scene.cuts.Room;
 const Videos = @import("videos.zig").Videos;
 const VideoSet = @import("videos.zig").VideoSet;
 const shown_in = @import("videos.zig").shown_in;
@@ -52,6 +54,9 @@ pub const Upload = struct {
     start: u32,
     entry: Entry,
     kind: Kind,
+    /// When it is not zero, what is there are so many `scene.cuts.Cut`, of which the graphics card
+    /// makes the pixels.
+    cuts_count: u32 = 0,
 };
 
 /// Vulkan wants a copy to start at a multiple of the size of a texel.
@@ -59,7 +64,11 @@ const alignment = 4;
 
 /// Wide enough for a large letter with stripes, in tiles of the atlas.
 const refused_columns = 32;
+/// Some 2,000 letters of a usual size, or four pictures of 512 pixels.
+const height_first = 512;
 const nobody_refused = std.math.maxInt(u16);
+/// Of frames in a row without room for all that is new. A second, on most screens.
+const short_max = 60;
 
 /// How many `Glyphs` this program ever made, in any thread.
 var made_count: std.atomic.Value(u64) = .init(0);
@@ -74,6 +83,7 @@ pub const limit_rules = .{
     .pictures_side = side_rule,
     .pictures_max = entries_rule,
     .upload_bytes = stdx.LimitRule{},
+    .upload_bytes_max = stdx.LimitRule{},
     .uploads_max = stdx.LimitRule{},
 };
 const side_rule: stdx.LimitRule = .{
@@ -83,6 +93,11 @@ const side_rule: stdx.LimitRule = .{
 };
 const entries_rule: stdx.LimitRule = .{ .most = atlas_entries_max };
 
+/// How tall the texture of a target that can make it taller is at first, in texels.
+pub fn first_height(limits: *const Glyphs.Limits, kind: Kind) u32 {
+    return @min(limits.side(kind), height_first);
+}
+
 pub const Glyphs = struct {
     atlases: std.EnumArray(Kind, Atlas),
     upload_list: []Upload,
@@ -90,6 +105,15 @@ pub const Glyphs = struct {
     /// Lent by the target for the frame being built. The GPU reads it, so nobody reads it here.
     staging: []u8 = &.{},
     staging_used: u32 = 0,
+    /// How much the next frames should be lent.
+    staging_wanted: u32,
+    /// How many frames in a row had no bytes left for a letter or a shape.
+    short_count: u32 = 0,
+    lacks_letter_bytes: bool = false,
+    /// Set by the target before each frame: it takes `add_cuts` too.
+    takes_cuts: bool = false,
+    /// Set by who would like to give some. A target that can takes them some frames later.
+    wants_cuts: bool = false,
     /// How much of it images took.
     images_used: u32 = 0,
     /// What the last piece took of it, until it is added.
@@ -146,8 +170,11 @@ pub const Glyphs = struct {
         /// The same two for images, drawings and letters of many colors.
         pictures_side: u32 = 1_024,
         pictures_max: u32 = 2_048,
-        /// Pixels that one frame may bring, in bytes.
+        /// Pixels that one frame may bring, in bytes. The others come with the next one.
         upload_bytes: u32 = 256 * 1_024,
+        /// Until where it grows when that happens in one frame after another, as with drawings that
+        /// are new each time: the next one would never bring what is missing.
+        upload_bytes_max: u32 = 4 * 1_024 * 1_024,
         uploads_max: u32 = 4_096,
 
         /// For a target that draws no text.
@@ -157,6 +184,7 @@ pub const Glyphs = struct {
             .pictures_side = 8,
             .pictures_max = 1,
             .upload_bytes = alignment,
+            .upload_bytes_max = alignment,
             .uploads_max = 1,
         };
 
@@ -185,8 +213,36 @@ pub const Glyphs = struct {
             .atlases = .init(.{ .letter = letters, .picture = pictures }),
             .upload_list = try stdx.reserve(allocator, Upload, limits.uploads_max),
             .limits = limits,
+            .staging_wanted = limits.upload_bytes,
             .id = made_count.fetchAdd(1, .monotonic) + 1,
         };
+    }
+
+    /// For a target whose textures have `first_height`, and which looks at `wanted_height` before
+    /// each frame. Those of the others have all their height from the start.
+    pub fn start_small(glyphs: *Glyphs) void {
+        for (std.enums.values(Kind)) |kind| {
+            glyphs.atlas_of(kind).start_small(first_height(&glyphs.limits, kind));
+        }
+    }
+
+    /// How tall a texture has to be before the next frame. `grown` or `cannot_grow` follows.
+    pub fn wanted_height(glyphs: *const Glyphs, kind: Kind) ?u32 {
+        return glyphs.atlases.getPtrConst(kind).wanted_height();
+    }
+
+    pub fn height_now(glyphs: *const Glyphs, kind: Kind) u32 {
+        return glyphs.atlases.getPtrConst(kind).height_now();
+    }
+
+    /// It is so tall now, and has what it had.
+    pub fn grown(glyphs: *Glyphs, kind: Kind) void {
+        glyphs.atlas_of(kind).grown();
+    }
+
+    /// There was no memory for it. From now on it lets go of more, as with a lower limit.
+    pub fn cannot_grow(glyphs: *Glyphs, kind: Kind) void {
+        glyphs.atlas_of(kind).cannot_grow();
     }
 
     pub fn deinit(glyphs: *Glyphs, allocator: std.mem.Allocator) void {
@@ -200,6 +256,11 @@ pub const Glyphs = struct {
     pub fn find(glyphs: *Glyphs, kind: Kind, key: u128) ?Entry {
         assert(glyphs.is_building);
         return glyphs.atlas_of(kind).find(key, glyphs.frame);
+    }
+
+    /// Whether it is there, without using it, so that several threads may look at once.
+    pub fn has(glyphs: *const Glyphs, kind: Kind, key: u128) bool {
+        return glyphs.atlases.getPtrConst(kind).contains(key);
     }
 
     /// As `find`, and what `use_again` wants in the next frames. It is looked for only once.
@@ -236,7 +297,6 @@ pub const Glyphs = struct {
         assert(glyphs.is_building);
         const share = glyphs.share_last;
         glyphs.share_last = 0;
-        const atlas = glyphs.atlas_of(kind);
         // Asking for another frame would not help.
         if (!glyphs.may_hold(kind, bitmap.width, bitmap.height)) return error.AtlasFull;
         const row_bytes = bitmap.width * kind.bytes_per_texel();
@@ -244,18 +304,38 @@ pub const Glyphs = struct {
         if (size > 0) {
             assert(bitmap.stride >= row_bytes);
             assert(bitmap.pixels.len >= bitmap.stride * (bitmap.height - 1) + row_bytes);
-            const is_full = size > glyphs.staging.len - glyphs.staging_used or
-                glyphs.upload_count == glyphs.upload_list.len;
-            if (is_full) {
+            const lacks_bytes = size > glyphs.staging.len - glyphs.staging_used;
+            if (lacks_bytes and kind == .letter) glyphs.lacks_letter_bytes = true;
+            if (lacks_bytes or glyphs.upload_count == glyphs.upload_list.len) {
                 glyphs.lacks_staging = true;
                 return error.UploadsFull;
             }
         }
-        const entry = atlas.reserve(key, .{
+        const entry = try glyphs.reserve(kind, key, bitmap, share);
+        if (size > 0) glyphs.upload(kind, key, entry, bitmap);
+        return entry;
+    }
+
+    /// A place in the atlas. `share` is what its piece of an image took of this frame.
+    fn reserve(
+        glyphs: *Glyphs,
+        kind: Kind,
+        key: u128,
+        bitmap: Bitmap,
+        share: u32,
+    ) error{ UploadsFull, AtlasFull }!Entry {
+        const atlas = glyphs.atlas_of(kind);
+        return atlas.reserve(key, .{
             .width = bitmap.width,
             .height = bitmap.height,
             .offset = bitmap.offset,
         }, glyphs.frame) catch |failure| {
+            if (atlas.wanted_height() != null) {
+                // The next frame has room for it.
+                if (kind == .picture) glyphs.images_used -= share;
+                glyphs.lacks_staging = true;
+                return error.UploadsFull;
+            }
             glyphs.lacks_room.set(kind, true);
             if (kind == .letter) glyphs.note_refused_letter(bitmap.width, bitmap.height);
             if (kind == .picture) {
@@ -265,7 +345,65 @@ pub const Glyphs = struct {
             }
             return failure;
         };
-        if (size > 0) glyphs.upload(kind, key, entry, bitmap);
+    }
+
+    /// Where the cuts of this frame go: what is left, but for some letters. Null when the target
+    /// takes none. Until `close_room` nothing else may be added.
+    pub fn open_room(glyphs: *const Glyphs) ?Room {
+        assert(glyphs.is_building);
+        if (!glyphs.takes_cuts) return null;
+        const left = glyphs.staging[glyphs.staging_used..];
+        const count = (left.len -| glyphs.limits.upload_bytes / 4) / @sizeOf(Cut);
+        const cuts: [*]Cut = @ptrCast(@alignCast(left.ptr));
+        return .{ .cuts = cuts[0..count] };
+    }
+
+    /// Returns where the first of its cuts is. When there was no room for all of them, the next
+    /// frame has more.
+    pub fn close_room(glyphs: *Glyphs, room: *const Room) u32 {
+        const start = glyphs.staging_used;
+        const asked = room.asked.raw;
+        const used = @min(asked, room.cuts.len);
+        glyphs.staging_used += @intCast(used * @sizeOf(Cut));
+        if (asked > used) {
+            const wanted = start +| asked *| @sizeOf(Cut) +| glyphs.limits.upload_bytes / 4;
+            const most = @max(glyphs.limits.upload_bytes, glyphs.limits.upload_bytes_max);
+            while (glyphs.staging_wanted < @min(wanted, most)) {
+                glyphs.staging_wanted = @min(glyphs.staging_wanted *| 2, most);
+            }
+        }
+        return start;
+    }
+
+    /// As `add`, for a letter whose pixels the graphics card makes of what is in the room. `start`
+    /// is the one that `close_room` gave.
+    pub fn add_cuts(
+        glyphs: *Glyphs,
+        key: u128,
+        sheet: *const scene.cuts.Sheet,
+        start: u32,
+    ) error{ UploadsFull, AtlasFull }!Entry {
+        assert(glyphs.is_building and glyphs.takes_cuts);
+        assert(sheet.count > 0 and sheet.width > 0);
+        if (!glyphs.may_hold(.letter, sheet.width, sheet.height)) return error.AtlasFull;
+        if (glyphs.upload_count == glyphs.upload_list.len) {
+            glyphs.lacks_staging = true;
+            return error.UploadsFull;
+        }
+        const entry = try glyphs.reserve(.letter, key, .{
+            .width = sheet.width,
+            .height = sheet.height,
+            .pixels = &.{},
+            .stride = 0,
+        }, 0);
+        glyphs.upload_list[glyphs.upload_count] = .{
+            .key = key,
+            .start = start + sheet.start * @sizeOf(Cut),
+            .entry = entry,
+            .kind = .letter,
+            .cuts_count = sheet.count,
+        };
+        glyphs.upload_count += 1;
         return entry;
     }
 
@@ -274,7 +412,8 @@ pub const Glyphs = struct {
     /// may always come. False when it has to wait for another frame.
     pub fn take_image_share(glyphs: *Glyphs, size: u32) bool {
         assert(glyphs.is_building);
-        const share = glyphs.staging.len - glyphs.staging.len / 4;
+        // Of what it is at first: with more, a frame would take longer to bring them.
+        const share = glyphs.limits.upload_bytes - glyphs.limits.upload_bytes / 4;
         if (glyphs.images_used > 0 and size > share -| glyphs.images_used) {
             glyphs.lacks_staging = true;
             return false;
@@ -315,8 +454,9 @@ pub const Glyphs = struct {
 
     /// False for what is too large for every frame, also for one with nothing else.
     pub fn may_hold(glyphs: *const Glyphs, kind: Kind, width: u32, height: u32) bool {
-        if (@max(width, height) > glyphs.limits.side(kind)) return false;
-        return width * kind.bytes_per_texel() * height <= glyphs.staging.len;
+        const atlas = glyphs.atlases.getPtrConst(kind);
+        if (width > atlas.side or height > atlas.height_most()) return false;
+        return width * kind.bytes_per_texel() * height <= glyphs.limits.upload_bytes;
     }
 
     fn upload(glyphs: *Glyphs, kind: Kind, key: u128, entry: Entry, bitmap: Bitmap) void {
@@ -388,25 +528,27 @@ pub const Glyphs = struct {
         glyphs.videos = null;
         glyphs.videos_named = .empty;
         glyphs.lacks_staging = false;
+        glyphs.lacks_letter_bytes = false;
         glyphs.has_stand_in = false;
         glyphs.lacks_room = .initFill(false);
         glyphs.release();
     }
 
-    /// `staging` belongs to the slot, whose last frame has to be finished.
+    /// `staging` belongs to the slot, whose last frame has to be finished. It should have
+    /// `staging_wanted` bytes, and may have fewer when there is no memory for them.
     pub fn start_frame(glyphs: *Glyphs, slot: u32, staging: []u8) void {
         assert(glyphs.slots[slot] == null);
-        assert(staging.len > 0);
+        assert(staging.len >= glyphs.limits.upload_bytes);
         // Before the new memory replaces the one of a frame that never ended.
         if (glyphs.is_building) glyphs.start_again() else glyphs.start_number();
         glyphs.staging = staging;
     }
 
     /// The first frame is built before the target has memory to lend (ADR 0083). This is the one
-    /// that it has now, as large as the other.
+    /// that it has now, not smaller than the other.
     pub fn move_staging(glyphs: *Glyphs, staging: []u8) void {
         assert(glyphs.is_building);
-        assert(staging.len == glyphs.staging.len);
+        assert(staging.len >= glyphs.staging.len);
         const used = glyphs.staging_used;
         @memcpy(staging[0..used], glyphs.staging[0..used]);
         glyphs.staging = staging;
@@ -440,6 +582,24 @@ pub const Glyphs = struct {
         glyphs.is_building = false;
         glyphs.upload_count = 0;
         glyphs.staging = &.{};
+        glyphs.note_bytes();
+    }
+
+    /// Much that is new at once comes in two frames or three, and that is all. What goes on is what
+    /// changes all the time.
+    fn note_bytes(glyphs: *Glyphs) void {
+        if (!glyphs.lacks_letter_bytes) {
+            glyphs.short_count = 0;
+            return;
+        }
+        glyphs.short_count +|= 1;
+        const most = @max(glyphs.limits.upload_bytes, glyphs.limits.upload_bytes_max);
+        if (glyphs.short_count > 1) glyphs.staging_wanted = @min(glyphs.staging_wanted *| 2, most);
+    }
+
+    /// Whether letters or shapes were missing for so many frames that they will not come.
+    pub fn has_too_many_bytes(glyphs: *const Glyphs) bool {
+        return glyphs.short_count >= short_max;
     }
 
     /// The GPU finished the frame of this slot. The frames may come in any order.
@@ -470,6 +630,7 @@ pub const Glyphs = struct {
         glyphs.is_building = false;
         glyphs.upload_count = 0;
         glyphs.staging = &.{};
+        glyphs.takes_cuts = false;
         glyphs.loss_count += 1;
     }
 

@@ -84,6 +84,53 @@ pub fn paint(
     return glyphs.wants_another_frame();
 }
 
+/// Before `paint`, for all that is in an image: works out the shapes of its drawings with help,
+/// when there are many.
+pub fn prepare_drawings(
+    drawings: *Drawings,
+    drawn: *const core.Drawings,
+    glyphs: *gpu.Glyphs,
+    scale: f32,
+    source: []const scene.Primitive,
+) void {
+    if (drawings.crew == null or drawn.words_used < drawings.ahead_words) return;
+    for (source) |*primitive| {
+        if (primitive.kind != .named_drawing) continue;
+        const place = place_of(primitive, drawn, scale);
+        // What does not fit is worked out when it is painted.
+        if (!drawings.look_ahead(drawn.shapes_of(primitive.name), place)) break;
+    }
+    drawings.work_ahead(glyphs);
+}
+
+/// Where a drawing goes. It starts at a whole pixel, so that what is known of it is good until its
+/// size changes.
+fn place_of(
+    primitive: *const scene.Primitive,
+    drawn: *const core.Drawings,
+    scale: f32,
+) Drawings.Place {
+    const inside = primitive.parameters;
+    const space = drawn.space_of(primitive.name) orelse inside[2..4].*;
+    return .{
+        .corner = .{
+            @round(primitive.bounds[0] * scale),
+            @round(primitive.bounds[1] * scale),
+        },
+        .width = to_pixels(primitive.bounds[2] * scale),
+        .height = to_pixels(primitive.bounds[3] * scale),
+        .clip = scene.clip_in_pixels(primitive.clip, scale),
+        .opacity = @as(f32, @floatFromInt(primitive.color.alpha)) / 255,
+        .before = .{
+            .a = if (space[0] > 0) inside[2] / space[0] else 1,
+            .d = if (space[1] > 0) inside[3] / space[1] else 1,
+            .e = inside[0],
+            .f = inside[1],
+        },
+        .scale = scale,
+    };
+}
+
 const Painter = struct {
     sources: Sources,
     glyphs: *gpu.Glyphs,
@@ -99,7 +146,6 @@ const Painter = struct {
     /// The size of the letter that was just asked for, when no frame may bring it.
     too_large: ?[2]u32 = null,
 
-    /// At whole pixels, so that it only has to be worked out again when its size changes.
     pub fn drawing(
         painter: *Painter,
         primitive: scene.Primitive,
@@ -107,25 +153,11 @@ const Painter = struct {
     ) error{SceneFull}!void {
         const drawings = painter.sources.drawings orelse return;
         const drawn = painter.sources.drawn orelse return;
-        const scale = painter.scale;
-        const x = @round(primitive.bounds[0] * scale);
-        const y = @round(primitive.bounds[1] * scale);
-        const inside = primitive.parameters;
-        const space = drawn.space_of(primitive.name) orelse inside[2..4].*;
-        drawings.paint(drawn.shapes_of(primitive.name), .{
-            .corner = .{ x, y },
-            .width = to_pixels(primitive.bounds[2] * scale),
-            .height = to_pixels(primitive.bounds[3] * scale),
-            .clip = scene.clip_in_pixels(primitive.clip, scale),
-            .opacity = @as(f32, @floatFromInt(primitive.color.alpha)) / 255,
-            .before = .{
-                .a = if (space[0] > 0) inside[2] / space[0] else 1,
-                .d = if (space[1] > 0) inside[3] / space[1] else 1,
-                .e = inside[0],
-                .f = inside[1],
-            },
-            .scale = scale,
-        }, painter.is_full, painter.glyphs, target) catch |failure| switch (failure) {
+        const place = place_of(&primitive, drawn, painter.scale);
+        const shapes = drawn.shapes_of(primitive.name);
+        const glyphs = painter.glyphs;
+        const is_full = painter.is_full;
+        drawings.paint(shapes, place, is_full, glyphs, target) catch |failure| switch (failure) {
             error.SceneFull => return error.SceneFull,
             error.UploadsFull => painter.is_full = true,
         };
