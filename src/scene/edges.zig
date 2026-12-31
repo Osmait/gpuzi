@@ -386,6 +386,11 @@ pub fn Edges(comptime Sink: type) type {
             }
 
             fn dashed(stroke: *Stroke, way: Way, side: Point, join: Join) void {
+                // One of its ends left the numbers when it was placed, so none of it is seen.
+                if (!std.math.isFinite(way.length)) {
+                    stroke.at = way.to;
+                    return;
+                }
                 var left = stroke.pass_over(&way, way.length);
                 while (left > 0) {
                     while (stroke.dash_left <= 0 and stroke.cuts_left > 0) {

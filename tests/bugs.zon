@@ -2880,6 +2880,13 @@
             .elsewhere = "In 264,057 texts of macOS in all its languages, compared with CoreText, these were the only circles that nobody wrote. The ones of what is a mistake stay, as in CoreText",
             .general = .{ .none = "HarfBuzz decides what is a mistake, and only another library that writes the same text can say that it is wrong" },
         },
+        .{
+            .what = "A dashed line of a drawing with points that stopped being numbers when they were placed stopped the app",
+            .class = .misuse,
+            .checks = .{"test.scene.strips: lines so far that their places are no numbers, with every end, corner and dash"},
+            .elsewhere = "The same line without dashes draws nothing, as what is not finite is left out where the edges are written. An SVG that leaves the numbers is refused when it is read",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

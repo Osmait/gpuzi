@@ -1106,3 +1106,55 @@ test "strips: passing over the dashes that nobody sees changes nothing" {
     }
     try std.testing.expect(painted > 100);
 }
+
+test "strips: lines so far that their places are no numbers, with every end, corner and dash" {
+    const allocator = std.testing.allocator;
+    var raster: Raster = try .init(allocator, .{ .width_max = 64, .height_max = 64 });
+    defer raster.deinit(allocator);
+    const sizes = [_]f32{ 0, 1, 5, 30, 64, 1e-38, 1e-20, 1e10, 1e19, 1e20, 1e30, 3e38 };
+    const scales = [_]f32{ 1, 1, 2, 1e-30, 1e30, 3e38 };
+    const all_dashes = [_][2]f32{
+        .{ 2, 3 }, .{ 0, 1e-30 }, .{ 1e30, 1 }, .{ 3e38, 1e-3 }, .{ 0, 5 }, .{ 3e38, 3e38 },
+    };
+    var prng: stdx.Prng = .init(7);
+    for (0..500) |round| {
+        errdefer std.debug.print("round {d}\n", .{round});
+        var words: [64]u32 = undefined;
+        var count: u32 = 0;
+        for (0..2 + prng.below(5)) |index| {
+            // To begin somewhere, a line, a curve, and back to the start.
+            const verb: u32 = if (index == 0) 0 else prng.below(4);
+            words[count] = verb;
+            count += 1;
+            const numbers: u32 = switch (verb) {
+                2 => 6,
+                3 => 0,
+                else => 2,
+            };
+            for (words[count..][0..numbers]) |*word| {
+                const size = sizes[prng.below(sizes.len)];
+                word.* = @bitCast(if (prng.below(2) == 0) -size else size);
+            }
+            count += numbers;
+        }
+        const dashes: [2]u32 = @bitCast(all_dashes[prng.below(all_dashes.len)]);
+        const outline: Outline = .{
+            .words = words[0..count],
+            .line = .{
+                .width = sizes[prng.below(sizes.len)],
+                .cap = @fromBackingInt(prng.below(3)),
+                .join = @fromBackingInt(prng.below(3)),
+                .offset = sizes[prng.below(sizes.len)],
+                .dashes = if (prng.below(4) == 0) &.{} else &dashes,
+            },
+            .before = .{
+                .a = scales[prng.below(scales.len)],
+                .d = scales[prng.below(scales.len)],
+            },
+            .matrix = .{ .a = 2, .d = 2 },
+        };
+        _ = raster.draw(64, 64, .nonzero, &outline) catch |failure| switch (failure) {
+            error.NoRoom => {},
+        };
+    }
+}
