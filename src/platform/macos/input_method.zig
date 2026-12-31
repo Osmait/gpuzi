@@ -12,6 +12,7 @@ const Event = @import("../event.zig").Event;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const KeyText = @import("../input.zig").KeyText;
+const MacPopups = @import("popups.zig").MacPopups;
 const MacWindow = @import("window.zig").MacWindow;
 const Selector = objc.Selector;
 const Writing = @import("../writing.zig").Writing;
@@ -238,8 +239,9 @@ pub const InputMethod = struct {
         return .{ .location = start, .length = units_of(text[0..caret.end]) - start };
     }
 
-    /// On the screen, where AppKit counts from the bottom.
-    fn place(method: *const InputMethod) objc.Rect {
+    /// On the screen, where AppKit counts from the bottom. A popup may be elsewhere than where the
+    /// window has it.
+    fn place(method: *const InputMethod, popups: *const MacPopups) objc.Rect {
         const nowhere: objc.Rect = .{
             .origin = .{ .x = 0, .y = 0 },
             .size = .{ .width = 0, .height = 0 },
@@ -252,6 +254,7 @@ pub const InputMethod = struct {
                 .height = @floatFromInt(writing.place.height),
             },
         };
+        if (popups.seen_in_any(inside)) |seen| return seen;
         const window = send(Id, method.view, "window", .{});
         const in_window = send(objc.Rect, method.view, "convertRect:toView:", .{
             inside, @as(Id, null),
@@ -270,7 +273,10 @@ fn byte_at(text: []const u8, units: u64) i32 {
 const range_type = "{_NSRange=QQ}";
 const rect_type = "{CGRect={CGPoint=dd}{CGSize=dd}}";
 
-pub fn MethodsOf(comptime method_of: fn (Id) ?*InputMethod) type {
+pub fn MethodsOf(
+    comptime method_of: fn (Id) ?*InputMethod,
+    comptime popups_of: fn (Id) ?*const MacPopups,
+) type {
     return struct {
         pub const list = [_]objc.Added{
             .{
@@ -360,7 +366,7 @@ pub fn MethodsOf(comptime method_of: fn (Id) ?*InputMethod) type {
 
         fn place_of(view: Id, _: Selector, _: Range, _: ?*Range) callconv(.c) objc.Rect {
             const method = method_of(view) orelse return std.mem.zeroes(objc.Rect);
-            return method.place();
+            return method.place(popups_of(view).?);
         }
 
         fn index_at(_: Id, _: Selector, _: objc.Point) callconv(.c) u64 {

@@ -2751,6 +2751,13 @@
             .elsewhere = "The name of all that a reader asks for has the same room now, 32 KiB, which is half of an answer of the bus. What is told by itself, as an alert, is still cut: its element can be asked for the rest",
             .general = .{ .none = "the random apps write short texts, and none of them is asked by a screen reader" },
         },
+        .{
+            .what = "On a Mac, the words to choose from appeared away from the caret when its field was in a popup that had moved to stay on the screen",
+            .class = .platform,
+            .checks = .{"mac_test.mac popups: the words to choose from go under the caret of a field in one that was moved"},
+            .elsewhere = "VoiceOver and the mouse ask the popup already. Windows paints what floats in the window, and X11 has no input method. Wayland tells the place in the window too, and where the compositor put a popup is not read: written down, not repaired, because there was no compositor to try",
+            .general = .{ .none = "where a popup is on the screen is of each system, and the desktop of the tests never moves one" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

@@ -182,6 +182,22 @@ pub const MacPopups = struct {
         };
     }
 
+    /// The same for what is in one of them, when nobody knows in which. Null when it is in none: a
+    /// tooltip over a field does not have it.
+    pub fn seen_in_any(popups: *const MacPopups, wanted: objc.Rect) ?objc.Rect {
+        var index: u8 = popups_max;
+        while (index > 0) {
+            index -= 1;
+            const slot = &popups.slots[index];
+            if (slot.window == null or !slot.box.takes_input) continue;
+            const box = slot.box;
+            const is_beside = wanted.origin.x < box.x or wanted.origin.x >= box.x + box.width;
+            const is_over = wanted.origin.y < box.y or wanted.origin.y >= box.y + box.height;
+            if (!is_beside and !is_over) return popups.on_screen(index, wanted);
+        }
+        return null;
+    }
+
     /// Whether the system calls one of them by this number.
     pub fn has_number(popups: *const MacPopups, number: isize) bool {
         for (&popups.slots) |*slot| {

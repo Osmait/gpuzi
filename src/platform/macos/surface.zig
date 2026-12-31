@@ -1043,7 +1043,7 @@ fn view_class() objc.Class {
         .{ .name = "windowDidBecomeKey:", .types = on_event, .function = @ptrCast(&on_focus) },
         .{ .name = "windowDidResignKey:", .types = on_event, .function = @ptrCast(&on_blur) },
     };
-    const all = of_pointer ++ of_reader ++ own ++ input_method.MethodsOf(method_of).list;
+    const all = of_pointer ++ of_reader ++ own ++ input_method.MethodsOf(method_of, popups_of).list;
     const made = objc.define("GpuziView", "NSView", &all);
     // Without it there is no input method for the view.
     objc.conform(made, "NSTextInputClient");
@@ -1057,6 +1057,11 @@ fn surface_of(view: Id) ?*Surface {
 fn method_of(view: Id) ?*InputMethod {
     const surface = surface_of(view) orelse return null;
     return &surface.owner.input_method;
+}
+
+fn popups_of(view: Id) ?*const MacPopups {
+    const surface = surface_of(view) orelse return null;
+    return &surface.popups;
 }
 
 fn says_yes(_: Id, _: Selector) callconv(.c) objc.Bool {

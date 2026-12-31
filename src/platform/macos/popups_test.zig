@@ -8,6 +8,7 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const Input = @import("../input.zig").Input;
 const MacWindow = @import("window.zig").MacWindow;
+const Range = @import("input_method.zig").Range;
 const Surface = @import("surface.zig").Surface;
 const objc = stdx.objc;
 const send = objc.send;
@@ -352,4 +353,45 @@ test "mac popups: one that takes no input leaves the mouse to what is behind it"
     const frame = case.frame(1);
     const inside: objc.Point = .{ .x = frame.origin.x + 1, .y = frame.origin.y + 1 };
     try expect_equal(0, case.surface().popups.at(inside));
+}
+
+test "mac popups: the words to choose from go under the caret of a field in one that was moved" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const view = case.surface().view;
+    send(void, view, "windowDidBecomeKey:", .{@as(Id, null)});
+    // The window is at the bottom of the screen, so the menu has to go up.
+    const area = case.visible();
+    case.move(.{ .x = area.origin.x + 100, .y = area.origin.y + 220 });
+    try case.window.show_popups(.main, &.{menu});
+    const asked = "firstRectForCharacterRange:actualRange:";
+    const nothing: struct { Range, ?*Range } = .{ .{ .location = 0, .length = 0 }, null };
+    // In a field of the menu, 10 from its left and 20 from its top.
+    case.window.tell_writing(.{
+        .session = 1,
+        .place = .{ .x = 260, .y = 200, .width = 2, .height = 10 },
+    });
+    const said = send(objc.Rect, view, asked, nothing);
+    const shown = case.frame(0);
+    try expect_equal(shown.origin.x + 10, said.origin.x);
+    try expect_equal(shown.origin.y + shown.size.height - 30, said.origin.y);
+    // In one of the window, next to the menu.
+    case.window.tell_writing(.{
+        .session = 1,
+        .place = .{ .x = 20, .y = 30, .width = 2, .height = 10 },
+    });
+    const own = send(objc.Rect, case.surface().object, "frame", .{});
+    const beside = send(objc.Rect, view, asked, nothing);
+    try expect_equal(own.origin.x + 20, beside.origin.x);
+    const inside = send(objc.Rect, view, "bounds", .{});
+    try expect_equal(own.origin.y + inside.size.height - 40, beside.origin.y);
+    // And where it was in the menu once that is closed.
+    try case.window.show_popups(.main, &.{});
+    case.window.tell_writing(.{
+        .session = 1,
+        .place = .{ .x = 260, .y = 200, .width = 2, .height = 10 },
+    });
+    const alone = send(objc.Rect, view, asked, nothing);
+    try expect_equal(own.origin.y + inside.size.height - 210, alone.origin.y);
 }
