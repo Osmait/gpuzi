@@ -82,12 +82,13 @@ pub const Window = struct {
         };
     }
 
-    /// With Vulkan a thread does it, because it is slow. Here the first frame does.
+    /// With Vulkan a thread does it from here on. On a Mac the device itself started before the
+    /// window was made (`Device.start_opening`), because that is what takes long.
     pub fn start_opening(_: *Window) void {}
 
     /// The device and what this window has in it. Asking again after a failure tries once more.
     pub fn need_open(window: *Window) Renderer.Error!void {
-        if (!window.device.is_open) try window.device.open();
+        if (window.device.opening != null or !window.device.is_open) try window.device.open();
         if (window.renderer == null) try window.create_objects();
     }
 

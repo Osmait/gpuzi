@@ -132,7 +132,10 @@ pub const Renderer = struct {
             .format = format,
         };
         errdefer renderer.deinit();
-        renderer.pipeline = try create_pipeline(device, format, "primitive_fragment");
+        renderer.pipeline = if (format == .bgra8 and device.pipeline != null)
+            objc.retain(device.pipeline)
+        else
+            try create_pipeline(device, format, "primitive_fragment");
         for (std.enums.values(Kind)) |kind| {
             const side = options.glyphs.side(kind);
             // Only what the processor writes and reads in one place is copied by it when it grows.
@@ -658,7 +661,7 @@ fn create_stored(
         error.OutOfDeviceMemory;
 }
 
-fn create_pipeline(
+pub fn create_pipeline(
     device: *const Device,
     format: Format,
     comptime painter: [:0]const u8,

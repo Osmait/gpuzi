@@ -259,6 +259,13 @@ pub const App = struct {
             .drop_bytes_max = limits.drop_bytes_max,
         });
         errdefer app.deinit_clipboard();
+        // The system takes long to make a window, and the graphics card does not need it.
+        const opens_first = comptime @hasDecl(gpu.Device, "start_opening");
+        if (opens_first) {
+            app.device.prepare(.{ .loader = system_loader, .in_threads = options.in_threads });
+            if (options.in_threads) app.device.start_opening();
+        }
+        errdefer if (opens_first) app.device.deinit();
         try app.window.init(&app.queue, stdx.hand_on(platform.Window.Options, options, .{
             .layer = options.linux.layer,
             .clipboard = &app.clipboard_memory,
@@ -288,7 +295,7 @@ pub const App = struct {
     /// The first frame opens the device, or waits for it.
     fn init_target(app: *App, options: *const Options) !void {
         const handles = app.window.handles();
-        app.device.prepare(.{
+        if (comptime !@hasDecl(gpu.Device, "start_opening")) app.device.prepare(.{
             .loader = options.vulkan.loader orelse system_loader,
             .in_threads = options.in_threads,
             .validation = options.vulkan.validation,

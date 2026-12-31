@@ -111,6 +111,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - Shortcuts with shift are heard with the letters of Turkish, Romanian, Vietnamese and many languages of Africa.
 - On a Mac, no letter is lost when an input method says more than one thing with the same key.
 - On a Mac, a web page or another view of the system is sharp wherever its element is.
+- On a Mac an app opens the graphics card while the system makes its window, so it starts sooner, above all the first time.
 - On a Mac the graphics card takes from 8 to 35% less for each frame, and half as much for a chat that scrolls.
 - A dashed line around a circle, an arc or a very round box has no lump where it starts or where its corners meet.
 - An SVG whose styles were written by a browser, as in `fill: url(&quot;#g&quot;)`, has its gradients and clips.

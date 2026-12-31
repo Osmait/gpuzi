@@ -3,6 +3,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const Id = objc.Id;
+const create_pipeline = @import("renderer.zig").create_pipeline;
 const objc = stdx.objc;
 const send = objc.send;
 const assert = stdx.assert;
@@ -40,6 +41,13 @@ pub const Device = struct {
     message_count: std.atomic.Value(u32) = .init(0),
     is_open: bool = false,
     windows_count: u32 = 0,
+    /// What draws in a window, made by the thread that opened the device. Null without one.
+    pipeline: Id = null,
+    /// The first start of an app waits long for its shader, so a thread does it while the system
+    /// makes the window.
+    opening: ?std.Thread = null,
+    /// Written by the thread, and read when it ended.
+    failure: ?Error = null,
 
     /// The same as with Vulkan, so that nobody above has to ask which one it is.
     pub const Options = struct {
@@ -68,6 +76,8 @@ pub const Device = struct {
 
     pub fn deinit(device: *Device) void {
         assert(device.windows_count == 0);
+        if (device.opening) |thread| thread.join();
+        device.opening = null;
         device.release_all();
         device.* = .{ .options = device.options };
     }
@@ -79,14 +89,43 @@ pub const Device = struct {
     }
 
     fn release_all(device: *Device) void {
-        inline for (.{ &device.library, &device.queue, &device.handle }) |object| {
+        inline for (.{
+            &device.pipeline, &device.library, &device.queue, &device.handle,
+        }) |object| {
             objc.release(object.*);
             object.* = null;
         }
         device.is_open = false;
     }
 
+    /// After `prepare`. The device may not move from here on. Without a thread the first frame does
+    /// the work.
+    pub fn start_opening(device: *Device) void {
+        assert(device.opening == null);
+        device.opening = std.Thread.spawn(.{}, open_in_thread, .{device}) catch null;
+    }
+
+    /// Whoever wants the device waits for it in `open`.
+    fn open_in_thread(device: *Device) void {
+        device.open_now() catch |failure| {
+            device.failure = failure;
+            return;
+        };
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        // Whoever draws tries again, and says why it cannot be.
+        device.pipeline = create_pipeline(device, .bgra8, "primitive_fragment") catch null;
+    }
+
     pub fn open(device: *Device) Error!void {
+        const thread = device.opening orelse return device.open_now();
+        thread.join();
+        device.opening = null;
+        defer device.failure = null;
+        if (device.failure) |failure| return failure;
+    }
+
+    fn open_now(device: *Device) Error!void {
         assert(!device.is_open);
         const pool: objc.Pool = .start();
         defer pool.end();
@@ -166,4 +205,42 @@ test "metal: a shader is not compiled as the newest version of the language" {
         \\static_assert(__METAL_VERSION__ <= 320, "a newer version");
     );
     objc.release(library);
+}
+
+test "metal: a device that a thread opens is there for the first who needs it, and for nobody" {
+    var device: Device = undefined;
+    for ([_]bool{ true, false }) |is_needed| {
+        device.prepare(.{ .loader = &nobody });
+        device.start_opening();
+        // An app whose window could not be made goes away without having asked for it.
+        defer device.deinit();
+        if (!is_needed) continue;
+        device.open() catch |failure| switch (failure) {
+            error.MetalMissing => return error.SkipZigTest,
+            else => return failure,
+        };
+        try std.testing.expect(device.is_open and device.pipeline != null);
+        // One that is lost is opened again without a thread.
+        try device.reopen();
+        try std.testing.expect(device.is_open and device.opening == null);
+    }
+}
+
+test "metal: what fails in the thread that opens is said once, and asking again tries again" {
+    const failing = struct {
+        fn open(device: *Device) void {
+            device.failure = error.MetalMissing;
+        }
+    };
+    var device: Device = undefined;
+    device.prepare(.{ .loader = &nobody });
+    defer device.deinit();
+    device.opening = try std.Thread.spawn(.{}, failing.open, .{&device});
+    try std.testing.expectError(error.MetalMissing, device.open());
+    try std.testing.expect(!device.is_open and device.opening == null);
+    device.open() catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    try std.testing.expect(device.is_open);
 }

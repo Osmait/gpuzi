@@ -37,6 +37,9 @@ The source of `primitive.metal` is inside of the program. So a build needs no Xc
 The first start of each app waits for it: 220 ms on an M3 Pro, and 380 when nobody says which version of the language
 to take. The next ones take what the system kept, and wait 2.
 
+A thread does it while the system makes the window, which takes some 70 ms and does not need the card. So here the
+device starts before the window, and on Linux after it (ADR 0083). What fails arrives from `App.run` in both.
+
 ## 7. The same reference pictures as on Linux
 
 `tests/golden` is compared with the pictures that Vulkan made, with the same tolerance. There are no pictures of
