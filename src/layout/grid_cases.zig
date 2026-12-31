@@ -4,6 +4,9 @@
 //! While this was written, 4,000 random trees of up to ten boxes, most of them with grids, were
 //! laid out in both browsers. The browsers differed from each other in 130 of them, and this engine
 //! always agreed with one of the two.
+//!
+//! The numbers of "a row is as high as what is in it with its margins" are of WebKit, in macOS
+//! 27.2.1.
 
 const std = @import("std");
 const Engine = @import("engine.zig").Engine;
@@ -992,6 +995,35 @@ const cases = [_]Case{
                 .parent = 0,
                 .style = .{ .content = .{ .width = 20, .height = 10 }, .position = .absolute },
                 .rect = .{ .x = 80, .y = 45, .width = 20, .height = 10 },
+            },
+        },
+    },
+    .{
+        .name = "a row is as high as what is in it with its margins",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{
+                    .align_content = .start,
+                    .justify_items = .start,
+                    .align_items = .start,
+                },
+                .grid = .{ .columns = &.{.{ .points = 50 }} },
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .content = .{ .width = 20, .height = 10 },
+                    .margin = .{ .top = 4, .bottom = 6 },
+                },
+                .rect = .{ .x = 0, .y = 4, .width = 20, .height = 10 },
+            },
+            .{
+                .parent = 0,
+                .style = .{ .content = .{ .width = 20, .height = 10 } },
+                .rect = .{ .x = 0, .y = 20, .width = 20, .height = 10 },
             },
         },
     },

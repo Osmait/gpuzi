@@ -35,6 +35,7 @@ pub const LayoutSystem = struct {
         "aspect_kept",
         "aspect_grows",
         "column_width",
+        "cells_apart",
     };
     /// Nodes are slots. An event about a slot that does not fit the state does nothing.
     pub const Event = union(enum) {
@@ -115,6 +116,10 @@ pub const LayoutSystem = struct {
         cells_joined,
         /// Something in a grid went after what was in its way.
         cell_avoided,
+        /// One with margins in a row that is as high as what is in it, over another row.
+        margins_in_row,
+        /// The same for the columns.
+        margins_in_column,
         /// Something changed, and most of the tree was left alone.
         part_changed,
         marked_for_nothing,
@@ -503,6 +508,7 @@ pub const LayoutSystem = struct {
             system.situations.getPtr(.cells_joined).* += @intFromBool(cells.has_joined);
             system.situations.getPtr(.cell_avoided).* += @intFromBool(cells.has_avoided);
             const items = cells.items[0..cells.count];
+            try system.check_apart(node, items);
             const style = system.style[node];
             for (items) |one| for (items) |other| {
                 const first = system.style[one.node];
@@ -531,6 +537,54 @@ pub const LayoutSystem = struct {
                 }
             };
         }
+    }
+
+    /// With its margins, what is in rows as high as what is in them ends before what is in the rows
+    /// that follow. The same for the columns.
+    fn check_apart(system: *LayoutSystem, node: u32, items: []const Cells.Item) !void {
+        const rects = system.engine.rects;
+        for (items) |one| for (items) |other| {
+            const first = system.style[one.node];
+            const second = system.style[other.node];
+            const upper = rects[one.node];
+            const lower = rects[other.node];
+            const is_over = one.row + one.rows <= other.row;
+            if (is_over and system.fits_rows(node, one) and system.fits_rows(node, other)) {
+                const after = if (first.margin_auto.bottom) 0 else first.margin.bottom;
+                const before = if (second.margin_auto.top) 0 else second.margin.top;
+                if (upper.y + upper.height + after > lower.y - before + 0.01) {
+                    return error.CellsOverlap;
+                }
+                system.situations.getPtr(.margins_in_row).* += @intFromBool(after + before != 0);
+            }
+            const is_left = one.column + one.columns <= other.column;
+            if (is_left and system.fits_columns(node, one) and system.fits_columns(node, other)) {
+                const after = if (first.margin_auto.right) 0 else first.margin.right;
+                const before = if (second.margin_auto.left) 0 else second.margin.left;
+                if (upper.x + upper.width + after > lower.x - before + 0.01) {
+                    return error.CellsOverlap;
+                }
+                system.situations.getPtr(.margins_in_column).* += @intFromBool(after + before != 0);
+            }
+        };
+    }
+
+    /// Whether nothing says that it may be higher than its row, or that its row may be lower.
+    fn fits_rows(system: *const LayoutSystem, grid: u32, item: Cells.Item) bool {
+        const style = &system.style[item.node];
+        const mode = style.align_self orelse system.style[grid].align_items;
+        if (item.rows != 1 or mode == .baseline or style.aspect != 0) return false;
+        if (system.cuts[item.node] or style.height == .percent) return false;
+        if (style.min_height != .auto or style.max_height != .auto) return false;
+        return templates[system.grid[grid]].track(.vertical, item.row) == .auto;
+    }
+
+    fn fits_columns(system: *const LayoutSystem, grid: u32, item: Cells.Item) bool {
+        const style = &system.style[item.node];
+        if (item.columns != 1 or style.aspect != 0) return false;
+        if (system.cuts[item.node] or style.width == .percent) return false;
+        if (style.min_width != .auto or style.max_width != .auto) return false;
+        return templates[system.grid[grid]].track(.horizontal, item.column) == .auto;
     }
 
     /// In a line, each item is after the one before it in the tree, or before it when the line goes
