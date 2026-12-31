@@ -19,6 +19,7 @@ const RowPlace = @import("measured.zig").RowPlace;
 const Source = @import("element.zig").Source;
 const Stays = @import("measured.zig").Stays;
 const Typed = @import("keys.zig").Typed;
+const group = @import("measured.zig").group;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
@@ -591,6 +592,12 @@ const Chat = struct {
         }
     }
 
+    fn described(chat: *const Chat) Builder.Range {
+        const id: ElementId = .{ .view = view, .key = list_key };
+        const rows = chat.frame.tree.scrolls.find(id).?.scroll.rows.?;
+        return .{ .first = rows.first, .end = rows.end };
+    }
+
     /// Where a message is seen, or null.
     fn place_of(chat: *const Chat, number: i64) ?f32 {
         for (chat.frame.scene.items()) |*primitive| {
@@ -676,6 +683,63 @@ test "scroll: a view knows its place however many frames in a row move its list"
         try expect_equal(place.number, chat.said.?.number);
         try expect_equal(place.is_at_end, chat.said.?.is_at_end);
     }
+}
+
+test "scroll: a step over tall messages describes a few more, and not as if all were low" {
+    for ([_]f32{ 10, -10 }) |step| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var chat: Chat = .{
+            .frame = window.frame,
+            .count = 400,
+            .stays = .at_its_start,
+            .height = 40,
+            .opens_at = .{ .number = 200 },
+        };
+        defer window.frame = chat.frame;
+        // Eight of them, or thirty of the lowest ones.
+        chat.frame.resize(.{ .width = 100, .height = 300 });
+        try chat.show();
+        var before = chat.described();
+        for (0..200) |_| {
+            chat.frame.scroll(50, 50, .{ .x = 0, .y = step });
+            try expect(try chat.show_one());
+            // Nothing is missing in the frame that is seen, so nobody asks for another.
+            try expect(!try chat.show_one());
+            const now = chat.described();
+            const more = (before.first -| now.first) + (now.end -| before.end);
+            try expect(more <= group);
+            before = now;
+        }
+    }
+}
+
+test "scroll: rows that are lower in another window fill it at once, also after a step" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{
+        .frame = window.frame,
+        .count = 400,
+        .stays = .at_its_start,
+        .height = 40,
+        .opens_at = .{ .number = 200 },
+    };
+    defer window.frame = chat.frame;
+    chat.frame.resize(.{ .width = 100, .height = 300 });
+    try chat.show();
+    // Until no more is here than what it takes.
+    for (0..200) |_| {
+        chat.frame.scroll(50, 50, .{ .x = 0, .y = 10 });
+        try chat.show();
+    }
+    const before = chat.described();
+    // As texts that take fewer lines in a wider one.
+    chat.height = 10;
+    chat.frame.resize(.{ .width = 400, .height = 300 });
+    chat.frame.scroll(50, 50, .{ .x = 0, .y = 280 });
+    try expect(try chat.show_one());
+    try expect(chat.described().end > before.end);
+    try expect(!try chat.show_one());
 }
 
 test "scroll: the focus goes over messages of any height, and each one is seen" {

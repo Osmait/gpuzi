@@ -12,7 +12,9 @@ Closes: nothing.
 3. **A list holds on to a row that is seen, not to a distance from its first row,** which nobody knows. It is
    the first row with its top in sight. When what is above it changes, it stays where it is.
 4. **The lowest height makes the first try enough.** The rows that are described cover what is seen even if
-   all of them are that low, so a list is not shown with a hole while it learns how tall its rows are.
+   all of them are that low, so a list is not shown with a hole while it learns how tall its rows are. While
+   only the place changed since the last layout, the rows that are here count as tall as they are, and just the
+   ones that come are taken for the lowest (added 2026-12-31).
 5. **Further than one window from the rows that are here, a jump is a guess,** by the mean of the rows that
    were seen. Nobody can tell, because those rows were never on the screen. Nearer than that it is exact.
 6. **The bar goes by rows and not by distance.** Of the rows that are not seen, it tells which part is before.

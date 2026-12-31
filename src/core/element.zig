@@ -430,6 +430,8 @@ pub const Builder = struct {
     /// Where each list is, to know which rows it needs. Null when nobody knows.
     scrolls: ?*const Scrolls = null,
     window_height: f32 = 0,
+    /// Each row that is here is as tall as the last layout left it.
+    has_same_rows: bool = false,
     /// What ended when `open` failed.
     full: Pool = .descriptions,
     /// Where the description of the current view starts.
@@ -735,7 +737,8 @@ pub const Builder = struct {
         const offset = if (entry) |known| known.down.offset else 0;
         const tallest = if (entry) |known| known.tallest(window) else window;
         const padding: RowsChosen.Padding = .of(&element.style);
-        const chosen = measured.choose(list, offset, tallest, padding.top);
+        const here = if (entry) |known| builder.rows_here(known, &list) else null;
+        const chosen = measured.choose(list, offset, tallest, padding.top, here);
         return builder.open_list(element, entry, .{
             .count = list.count,
             .height = list.least_height,
@@ -744,6 +747,20 @@ pub const Builder = struct {
             .padding = padding,
             .own = chosen.own,
         }, .of_caller());
+    }
+
+    /// Null when nobody can tell how tall they are now.
+    fn rows_here(
+        builder: *const Builder,
+        entry: *const ScrollEntry,
+        asked: *const measured_zig.Asked,
+    ) ?measured_zig.Here {
+        if (!builder.has_same_rows) return null;
+        const rows = entry.scroll.rows orelse return null;
+        const own = rows.own orelse return null;
+        const is_same = rows.count == asked.count and rows.height == asked.least_height and
+            own.numbered_from == asked.numbered_from;
+        return if (is_same) .{ .first = rows.first, .end = rows.end } else null;
     }
 
     fn check_list(style: *const layout.Style) void {

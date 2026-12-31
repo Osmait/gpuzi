@@ -282,6 +282,7 @@ pub const Update = struct {
             focus: ?ElementId,
             composed: stdx.Composed,
             window_height: f32,
+            has_same_rows: bool,
         },
     ) Error!void {
         update.builder.clear();
@@ -289,6 +290,7 @@ pub const Update = struct {
         update.builder.composing = options.composed;
         update.builder.scrolls = &tree.scrolls;
         update.builder.window_height = options.window_height;
+        update.builder.has_same_rows = options.has_same_rows;
         update.views_count = 0;
         update.opening_count = 0;
         update.released_count = 0;

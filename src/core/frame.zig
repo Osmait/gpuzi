@@ -430,6 +430,8 @@ pub const Frame = struct {
     /// The app or the window changed something since the last layout. A list that is at another
     /// place then is not there because of what its view said of the one before.
     is_moved_from_outside: bool = false,
+    /// Since the last layout nothing changed that could make a row of a list taller or lower.
+    has_same_rows: bool = false,
     /// Where a caret that goes up and down wants to be, so that after a short line it comes back
     /// to its column. It counts while the caret is where the last move left it.
     row_goal: ?RowGoal = null,
@@ -552,6 +554,7 @@ pub const Frame = struct {
         frame.window = window;
         frame.has_changed = true;
         frame.is_moved_from_outside = true;
+        frame.has_same_rows = false;
         for (frame.tree.scrolls.entries) |*entry| {
             if (entry.is_live and entry.lacks_rows(window.height)) frame.mark_again(entry.id.view);
         }
@@ -581,6 +584,7 @@ pub const Frame = struct {
     /// The content of `view` changed. A view that is not open needs no frame.
     pub fn mark(frame: *Frame, view: stdx.Handle) void {
         frame.is_moved_from_outside = true;
+        frame.has_same_rows = false;
         frame.mark_again(view);
     }
 
@@ -676,6 +680,7 @@ pub const Frame = struct {
             .focus = frame.focus.current,
             .composed = frame.composition.composed(),
             .window_height = frame.window.height,
+            .has_same_rows = frame.has_same_rows,
         }) catch |failure| switch (failure) {
             error.Refused => return update.refusal,
         };
@@ -692,6 +697,7 @@ pub const Frame = struct {
         if (root_changes or update.changes_stops) frame.stops_are_due = true;
         if (is_resized) needs_layout = true;
         frame.window_laid_out = frame.window;
+        frame.has_same_rows = true;
 
         frame.repaints_count = 0;
         for (update.described()) |view| {
@@ -1767,6 +1773,7 @@ pub const Frame = struct {
         if (keyed == none) return;
         if (!tree.few.keys.items[keyed].keys.measures_size) return;
         const owner = tree.nodes.items(.owner)[node];
+        frame.has_same_rows = false;
         frame.mark_again(tree.views[owner].handle);
     }
 
@@ -1822,6 +1829,7 @@ pub const Frame = struct {
         // It was about the other one.
         frame.composition.size = 0;
         frame.composition.session +%= 1;
+        frame.has_same_rows = false;
         if (before) |id| frame.mark_again(id.view);
         if (frame.focus.current) |id| frame.mark_again(id.view);
     }

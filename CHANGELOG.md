@@ -23,6 +23,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - An app is seen sooner: the fonts of the computer are looked for while the window opens, and on a Mac the first
   frame is drawn before the system does its own work.
 - While something moves, the main thread wakes up for what happens and not each millisecond.
+- Going down in a list whose rows have any height, a frame brings the rows that it lacks and not a whole window of the
+  lowest ones. The slowest frame of a chat went from 1.8 to 0.7 ms.
 - On a Mac a window paints only what changed, and gives back the memory of the images that are not seen while
   nothing moves: RexBots at rest went from 97 to 68 MB. A late frame no longer leaves the next ones one refresh
   behind.

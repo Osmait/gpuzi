@@ -19,6 +19,9 @@ pub const Stays = enum(u8) {
 /// Less than this is only what a layout rounds.
 const rounding = 0.5;
 
+/// What is described beyond what is asked for, because places are rounded on their way.
+const rounded_most = 2;
+
 /// How much a list that opens describes above its first row, at most. No screen is taller, and an
 /// app may ask for any place.
 const above_max = 4_096;
@@ -97,7 +100,7 @@ pub const Asked = struct {
 
     /// Rows that take at least this much, and a little more for what is rounded.
     fn enough(asked: Asked, distance: f64) u32 {
-        return whole(@ceil((distance + 2) / asked.least_height));
+        return whole(@ceil((distance + rounded_most) / asked.least_height));
     }
 };
 
@@ -105,6 +108,9 @@ pub const Asked = struct {
 pub const View = struct { offset: f64, height: f32 };
 
 pub const Chosen = struct { first: u32, end: u32, own: Own };
+
+/// The rows that the last layout measured, for a list where only the place changed since then.
+pub const Here = struct { first: u32, end: u32 };
 
 /// The rows as the last layout left them, one after the other from `first`.
 pub const Block = struct {
@@ -227,14 +233,15 @@ pub const Measured = struct {
         offset: f64,
         tallest: f32,
         padding_top: f32,
+        here: ?Here,
     ) Chosen {
-        const here = measured.choose_for(measured.aim, asked, offset, tallest, padding_top);
-        const row = measured.wished(asked.count) orelse return here;
+        const chosen = measured.choose_for(measured.aim, asked, offset, tallest, padding_top, here);
+        const row = measured.wished(asked.count) orelse return chosen;
         // It is measured where it is, and the list moves as little as possible.
-        if (row >= here.first and row < here.end) return here;
+        if (row >= chosen.first and row < chosen.end) return chosen;
         const number = asked.numbered_from + row;
-        const aim: Aim = if (row < here.first) .{ .first = number } else .{ .last = number };
-        return measured.choose_for(aim, asked, offset, tallest, padding_top);
+        const aim: Aim = if (row < chosen.first) .{ .first = number } else .{ .last = number };
+        return measured.choose_for(aim, asked, offset, tallest, padding_top, here);
     }
 
     /// The last row, if there are not so many. Null while there are none.
@@ -250,6 +257,7 @@ pub const Measured = struct {
         offset: f64,
         tallest: f32,
         padding_top: f32,
+        here: ?Here,
     ) Chosen {
         assert(asked.least_height > 0);
         var own: Own = .{
@@ -285,6 +293,12 @@ pub const Measured = struct {
         };
         var first = wanted.row -| asked.enough(wanted.above + padding_top);
         var end = wanted.row +| 1 +| asked.enough(@max(0, wanted.below));
+        if (here) |rows| if (own.aim == null and measured.knows(rows, wanted.row, anchor, offset)) {
+            const above = measured.block_top + padding_top - offset;
+            const below = offset + tallest - measured.block_top - measured.block_height;
+            first = @max(first, rows.first -| asked.enough(@max(-rounded_most, above)));
+            end = @min(end, rows.end +| asked.enough(@max(-rounded_most, below)));
+        };
         // At one of its ends the list goes back to fill what is seen.
         const window = asked.enough(tallest);
         if (end >= asked.count) first = @min(first, asked.count -| window);
@@ -294,6 +308,18 @@ pub const Measured = struct {
         end = @min(std.mem.alignForward(u64, end, group), asked.count);
         assert(first <= wanted.row and wanted.row < end);
         return .{ .first = first, .end = end, .own = own };
+    }
+
+    /// Whether the rows that are here go on from where they are, so that only what is before them
+    /// and after them has to be guessed.
+    fn knows(measured: *const Measured, rows: Here, row: u32, anchor: Anchor, offset: f64) bool {
+        // One that is to be seen moves the list, and what is around it is seen too.
+        if (measured.wish != null) return false;
+        // All of them move when the list is before its first row.
+        if (rows.first == 0 and offset < measured.block_top) return false;
+        const is_next = row == rows.end and
+            anchor.top == measured.block_top + measured.block_height;
+        return is_next or (row >= rows.first and row < rows.end);
     }
 
     /// A row that has to be there, and how much around it.

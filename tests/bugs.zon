@@ -2728,6 +2728,19 @@
             .elsewhere = "No other source is compiled while an app runs: the shaders of Vulkan are compiled with gpuzi",
             .general = .{ .none = "the system compiles in a program of its own, whose work nobody counts" },
         },
+        .{
+            .what = "Going down in a chat, the frame that lacked one row described as many as would fill the window if all were of the lowest height",
+            .class = .speed,
+            .checks = .{
+                "test.core.scroll: a step over tall messages describes a few more, and not as if all were low",
+                "test.core.scroll: rows that are lower in another window fill it at once, also after a step",
+                "simulation.rows.a_turn_brings_what_it_lacks",
+                "fault.rows_that_are_here_taken_for_the_lowest",
+                "fault.rows_taken_for_as_tall_as_before",
+            },
+            .elsewhere = "Upwards only what is missing counted already. A list whose rows are all as tall knows how many it needs",
+            .general = .{ .check = "simulation.rows.a_turn_brings_what_it_lacks" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

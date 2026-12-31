@@ -17,6 +17,8 @@ const seen_least = header + 8;
 const rows_max = 4_096;
 const seen_max = 512;
 const salts_count = 32;
+/// Rows are described so many at a time.
+const group = 8;
 
 const bar_color: scene.Color = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 };
 
@@ -77,6 +79,7 @@ pub const RowsSystem = struct {
         "nothing_jumps",
         "stays_at_the_end",
         "few_rows_are_described",
+        "a_turn_brings_what_it_lacks",
         "bar_follows",
         "opens_where_it_was_left",
         "asked_row_is_one_of_the_new_ones",
@@ -124,6 +127,7 @@ pub const RowsSystem = struct {
         everything_fits,
         described_nothing,
         described_again,
+        turned_to_new_rows,
         opened_again,
         opened_at_its_end,
         opened_without_rows,
@@ -169,6 +173,8 @@ pub const RowsSystem = struct {
     turned_for: f32 = 0,
     has_shown: bool = false,
     has_changed: bool = false,
+    /// Since the last `show` nothing happened but turns of the wheel.
+    has_only_turned: bool = false,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
@@ -289,6 +295,7 @@ pub const RowsSystem = struct {
 
     pub fn apply(system: *RowsSystem, _: std.mem.Allocator, event: Event) !u64 {
         const chat = &system.chat;
+        if (event != .wheel and event != .show) system.has_only_turned = false;
         switch (event) {
             .wheel => |distance| system.turn(@floatFromInt(distance)),
             .drag => |part| try system.drag(@as(f64, @floatFromInt(part)) / 1_000),
@@ -617,6 +624,10 @@ pub const RowsSystem = struct {
 
     fn show(system: *RowsSystem) !void {
         const described_before = system.described_count;
+        const rows_before = system.described;
+        const is_known = system.has_only_turned and !system.is_guess and !system.is_tie and
+            system.aim == null and system.wish == null;
+        const moved = @abs(system.offset - system.offset_before);
         try system.build();
         system.lay_out();
         const chat = &system.chat;
@@ -630,10 +641,12 @@ pub const RowsSystem = struct {
         if (times == 0) system.note(.described_nothing);
         if (times > 1) system.note(.described_again);
         if (times > 2) return error.DescribedTooOften;
+        if (times == 1 and is_known) try system.check_new_rows(rows_before, moved);
         try system.check();
         try system.check_wish();
         system.has_shown = true;
         system.has_changed = false;
+        system.has_only_turned = true;
         system.is_guess = false;
         system.is_tie = false;
         if (chat.count > 0) system.is_opening = false;
@@ -641,6 +654,16 @@ pub const RowsSystem = struct {
         system.hold(false);
         // Where it was left is what counts, and not the end of an empty list.
         if (system.aim != null) system.is_at_end = false;
+    }
+
+    /// How tall the rows that were here are was known, so only what came into sight is a guess.
+    fn check_new_rows(system: *RowsSystem, before: core.Builder.Range, moved: f64) !void {
+        const now = system.described;
+        // There the list describes what it needs to go back and be full.
+        if (now.first == 0 or now.end == system.laid.count) return;
+        const more: f64 = @floatFromInt((before.first -| now.first) + (now.end -| before.end));
+        if (more > 0) system.note(.turned_to_new_rows);
+        if (more > (moved + 2) / system.chat.least + 1 + group) return error.TooManyNewRows;
     }
 
     fn build(system: *RowsSystem) !void {
