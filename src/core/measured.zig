@@ -298,6 +298,8 @@ pub const Measured = struct {
             const below = offset + tallest - measured.block_top - measured.block_height;
             first = @max(first, rows.first -| asked.enough(@max(-rounded_most, above)));
             end = @min(end, rows.end +| asked.enough(@max(-rounded_most, below)));
+            // It may be the next one, which is not among the ones that are here.
+            end = @max(end, wanted.row +| 1);
         };
         // At one of its ends the list goes back to fill what is seen.
         const window = asked.enough(tallest);
@@ -627,6 +629,20 @@ fn row_of_part(part: f64, count: u32) struct { index: u32, inside: f64 } {
 
 fn whole(amount: f64) u32 {
     return @intFromFloat(@min(@floor(amount), std.math.maxInt(u32) - 1));
+}
+
+test "measured: the row to see is described also where a step is lost in a number so large" {
+    // One that was something else before may have been scrolled that far, and there adding the
+    // height of the window changes nothing.
+    const far = 1e20;
+    const measured: Measured = .{
+        .anchor = .{ .number = 32, .top = far },
+        .block_top = far,
+        .block_height = 600,
+    };
+    const asked: Asked = .{ .count = 1_000, .least_height = 10 };
+    const chosen = measured.choose(asked, far, 300, 0, .{ .first = 0, .end = 32 });
+    try std.testing.expect(chosen.first <= 32 and chosen.end > 32);
 }
 
 test "measured: until the next frame, the place of a list is where it goes" {

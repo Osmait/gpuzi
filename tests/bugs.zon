@@ -2836,6 +2836,13 @@
             .elsewhere = "A menu that waits over an entry forgets its timer in one place, and no app has the menu itself. No other control keeps a timer",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "A list of rows of any height stopped the app when what had its key before was scrolled so far that adding the height of the window changes nothing, as 1e20",
+            .class = .limit,
+            .checks = .{"test.core.measured: the row to see is described also where a step is lost in a number so large"},
+            .elsewhere = "A list with rows of one height works its rows out from the number of them, and ends where they do",
+            .general = .{ .check = "misuse.goes_on" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
