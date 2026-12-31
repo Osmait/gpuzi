@@ -31,6 +31,8 @@ const protocols = [_][]const u8{
     "unstable/xdg-output/xdg-output-unstable-v1.xml",
 };
 const script_extensions = [_][]const u8{ ".bash", ".fish", ".js", ".pl", ".py", ".sh", ".ts" };
+/// The website is the only part that is not in Zig, and nothing else uses it (ADR 0162).
+const website = "site/";
 pub const nightly = ".github/workflows/nightly.yml";
 const commit_size = 40;
 
@@ -45,6 +47,7 @@ pub fn check(
         const basename = std.fs.path.basename(file.path);
         for (script_extensions) |extension| {
             if (!std.mem.endsWith(u8, basename, extension)) continue;
+            if (std.mem.startsWith(u8, file.path, website)) continue;
             report.add(.script_language, file.path, 1, "tools are written in Zig");
         }
         if (std.mem.endsWith(u8, basename, ".zig")) {

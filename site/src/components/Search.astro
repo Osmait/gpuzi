@@ -1,0 +1,162 @@
+<div class="search" hidden>
+  <label class="hidden" for="q">Search the documents</label>
+  <input
+    id="q" type="search" placeholder="Search the documents" autocomplete="off" spellcheck="false"
+    role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" />
+  <div class="found" hidden>
+    <p role="status"></p>
+    <ul id="found" role="listbox" aria-label="Found"></ul>
+  </div>
+</div>
+
+<script>
+  type Row = [url: string, page: string, title: string, words: string];
+  const box = document.querySelector<HTMLElement>('.search')!;
+  const input = box.querySelector('input')!;
+  const panel = box.querySelector<HTMLElement>('.found')!;
+  const list = panel.querySelector('ul')!;
+  const status = panel.querySelector('p')!;
+  let asked: Promise<Row[]> | null = null;
+  let chosen = -1;
+  box.hidden = false;
+
+  function load() {
+    asked ??= fetch('/search.json').then((answer) => {
+      if (!answer.ok) throw new Error(String(answer.status));
+      return answer.json();
+    });
+    // The next letter asks again.
+    asked.catch(() => (asked = null));
+    return asked;
+  }
+
+  function points([, page, title, words]: Row, terms: string[]) {
+    const [head, body] = [title.toLowerCase(), words.toLowerCase()];
+    let sum = 0;
+    for (const term of terms) {
+      const at = head.indexOf(term);
+      const starts = at === 0 || (at > 0 && !/[a-z0-9]/.test(head[at - 1]));
+      if (head === term || head === `gpuzi.${term}`) sum += 60;
+      else if (starts) sum += 30;
+      else if (at > 0) sum += 15;
+      else if (page.toLowerCase().includes(term)) sum += 6;
+      else if (body.includes(`fn ${term}(`)) sum += 25;
+      else if (!body.includes(term)) return 0;
+      // A part that says it several times is more about it.
+      sum += Math.min(body.split(term).length - 1, 6);
+    }
+    return sum;
+  }
+
+  /** What is around the first word that was looked for. */
+  function around(words: string, terms: string[]) {
+    const at = Math.max(0, ...terms.map((term) => words.toLowerCase().indexOf(term)));
+    const from = at < 40 ? 0 : words.indexOf(' ', at - 40) + 1;
+    return (from > 0 ? '… ' : '') + words.slice(from, from + 110);
+  }
+
+  function choose(index: number) {
+    const rows = [...list.children] as HTMLElement[];
+    chosen = rows.length === 0 ? -1 : (index + rows.length) % rows.length;
+    rows.forEach((row, at) => row.setAttribute('aria-selected', String(at === chosen)));
+    rows[chosen]?.scrollIntoView({ block: 'nearest' });
+    if (chosen < 0) input.removeAttribute('aria-activedescendant');
+    else input.setAttribute('aria-activedescendant', rows[chosen].id);
+  }
+
+  function show(is_open: boolean) {
+    panel.hidden = !is_open;
+    input.setAttribute('aria-expanded', String(is_open));
+  }
+
+  async function search() {
+    const asked_for = input.value;
+    const terms = asked_for.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return show(false);
+    let rows: Row[];
+    try {
+      rows = await load();
+    } catch {
+      list.replaceChildren();
+      status.textContent = 'The search did not load. Write another letter to try again.';
+      return show(true);
+    }
+    if (input.value !== asked_for) return;
+    const found = rows
+      .map((row) => ({ row, sum: points(row, terms) }))
+      .filter(({ sum }) => sum > 0)
+      .sort((a, b) => b.sum - a.sum);
+    list.replaceChildren(
+      ...found.slice(0, 12).map(({ row: [url, page, title, words] }, index) => {
+        const item = document.createElement('li');
+        item.id = `found-${index}`;
+        item.role = 'option';
+        const link = document.createElement('a');
+        link.href = url;
+        link.tabIndex = -1;
+        const name = document.createElement('strong');
+        name.textContent = title;
+        const where = document.createElement('span');
+        where.textContent = page === title ? '' : page;
+        const text = document.createElement('small');
+        text.textContent = around(words, terms);
+        link.append(name, where, text);
+        item.append(link);
+        return item;
+      }),
+    );
+    status.textContent =
+      found.length === 0 ? `Nothing has “${asked_for.trim()}”.` : found.length > 12 ? `The first 12 of ${found.length}` : '';
+    show(true);
+    choose(0);
+  }
+
+  input.addEventListener('focus', () => load().catch(() => {}));
+  input.addEventListener('input', search);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') return show(false);
+    if (panel.hidden) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      choose(chosen + (event.key === 'ArrowDown' ? 1 : -1));
+    } else if (event.key === 'Enter') {
+      list.children[chosen]?.querySelector('a')!.click();
+    }
+  });
+  list.addEventListener('click', () => show(false));
+  document.addEventListener('pointerdown', (event) => {
+    if (!box.contains(event.target as Node)) show(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    const is_writing = (event.target as HTMLElement).matches('input, textarea, [contenteditable]');
+    if (event.key !== '/' || is_writing || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    input.focus();
+  });
+</script>
+
+<style>
+  .search { position: relative; flex: 1 1 260px; max-width: 420px; }
+  input {
+    width: 100%; border: 0; border-radius: 10px; background: var(--panel); color: var(--ink);
+    padding: 11px 14px; font: 400 16px/1.4 var(--sans); appearance: none;
+  }
+  input::placeholder { color: var(--quiet); opacity: 1; }
+  .found {
+    position: absolute; z-index: 5; top: calc(100% + 8px); left: 0; width: min(560px, 100vw - 2 * var(--side));
+    max-height: min(70vh, 620px); overflow-y: auto; overscroll-behavior: contain;
+    background: var(--panel); border-radius: 12px; padding: 8px; box-shadow: 0 18px 50px -12px #000;
+  }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .found p { margin: 0; padding: 6px 12px; color: var(--quiet); font-size: 15px; }
+  .found p:empty { display: none; }
+  .found :global(a) {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 9px 12px; border-radius: 8px;
+    color: var(--ink); text-decoration: none; line-height: 1.4;
+  }
+  .found :global(strong) { font-weight: 600; color: var(--white); overflow-wrap: anywhere; }
+  .found :global(span) { color: var(--quiet); font-size: 15px; }
+  .found :global(small) { flex: 1 0 100%; color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
+  .found :global([aria-selected='true'] a), .found :global(a:hover) { background: var(--lift); }
+  .found :global([aria-selected='true'] a *), .found :global(a:hover *) { color: var(--white); }
+</style>

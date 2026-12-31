@@ -1,0 +1,187 @@
+---
+import { Code } from 'astro:components';
+import About from '../components/About.astro';
+import Links from '../components/Links.astro';
+import Base from '../layouts/Base.astro';
+import { address, github, guide_docs, read } from '../lib/docs';
+import { night } from '../lib/night';
+
+const about = 'A native UI framework for Zig, drawn by the graphics card, and only where something changed.';
+const fetch_it = `zig fetch --save git+${github}`;
+
+// What the button of the sketch does in `examples/guide/first.zig`. Only the text is painted again.
+const press = `pub fn press(counter: *Counter, context: *Context) void {
+    counter.state.count += 1;
+    context.notify();
+}`;
+const describe = `const said = std.fmt.bufPrint(&room, "Pressed {d} times", .{
+    counter.state.count,
+}) catch unreachable;
+try builder.leaf(.{
+    .text = .{ .bytes = said, .style = theme.text },
+});
+try builder.leaf(.{
+    .key = 1,
+    .fill = theme.surface,
+    .on_click = context.on(.press),
+    .text = .{ .bytes = "Press me", .style = theme.text },
+});`;
+const squeeze = (text: string) => text.replace(/\s+/g, '').replace(/,$/, '');
+const program = squeeze(read('examples/guide/first.zig'));
+for (const line of `${press}\n${describe}`.split('\n')) {
+  if (!program.includes(squeeze(line))) throw new Error(`first.zig no longer has: ${line}`);
+}
+
+const has = [
+  ['Text', 'Any script, also from right to left, selected and copied'],
+  ['Controls', 'Fields, menus, dialogs, sliders, with the keyboard and a screen reader'],
+  ['Content', 'Lists of any length, photos, videos, SVG and drawings of your own'],
+  ['Desktop', 'Several windows, notifications, the tray, touch and dragging'],
+  ['Tools', 'An inspector, code that loads again in an open window, tests without a screen'],
+];
+---
+<Base title="gpuzi: a native UI framework for Zig" about={about} markdown="/llms.txt">
+  <div class="hero">
+    <header class="top"><a class="name" href="/">gpuzi</a><Links /></header>
+    <main id="content">
+      <div class="say">
+        <h1>Say what changed, and only that is drawn</h1>
+        <p>gpuzi is a native UI framework for Zig, drawn by the graphics card.</p>
+        <div class="go">
+          <a class="first" href="/docs/start/">Make a first app</a>
+          <button type="button" class="fetch" data-copy={fetch_it} aria-label={`Copy: ${fetch_it}`}>
+            <code>zig fetch --save git+https://…/gpuzi</code><span aria-live="polite"></span>
+          </button>
+        </div>
+      </div>
+      <div class="sketch">
+        <div class="window">
+          <span class="said" aria-live="polite">Pressed <span>0</span> times</span>
+          <button type="button">Press me</button>
+        </div>
+        <div class="code" tabindex="0" role="region" aria-label="The code of the button">
+          <Code code={press} lang="zig" theme={night} />
+          <Code code={describe} lang="zig" theme={night} />
+        </div>
+        <p>
+          A sketch in this page, of <a href={`${github}/blob/main/examples/guide/first.zig`}>first.zig</a>. The code
+          that runs again lights up, and so does what is painted.
+        </p>
+      </div>
+    </main>
+  </div>
+  <div class="rest">
+    <section>
+      <h2>What it has</h2>
+      <dl>{has.map(([name, what]) => <div><dt>{name}</dt><dd>{what}</dd></div>)}</dl>
+    </section>
+    <section>
+      <h2>Guide</h2>
+      <ul>
+        {
+          guide_docs.map((doc) => (
+            <li><a href={address(doc.slug, 'page')}><strong>{doc.label}</strong> <span>{doc.about}</span></a></li>
+          ))
+        }
+      </ul>
+    </section>
+  </div>
+  <About />
+</Base>
+
+<script>
+  const sketch = document.querySelector<HTMLElement>('.sketch')!;
+  const count = sketch.querySelector('.said span')!;
+  let timer = 0;
+  sketch.querySelector('button')!.addEventListener('click', () => {
+    count.textContent = String(Number(count.textContent) + 1);
+    sketch.classList.add('lit');
+    clearTimeout(timer);
+    timer = window.setTimeout(() => sketch.classList.remove('lit'), 700);
+  });
+
+  const fetch_it = document.querySelector<HTMLElement>('.fetch')!;
+  const answer = fetch_it.querySelector('span')!;
+  let shown = 0;
+  fetch_it.addEventListener('click', async () => {
+    const text = fetch_it.dataset.copy!;
+    try {
+      await navigator.clipboard.writeText(text);
+      answer.textContent = 'Copied';
+    } catch {
+      // Without the clipboard, the whole line is there to be selected.
+      fetch_it.querySelector('code')!.textContent = text;
+      return;
+    }
+    fetch_it.classList.add('copied');
+    clearTimeout(shown);
+    shown = window.setTimeout(() => {
+      fetch_it.classList.remove('copied');
+      answer.textContent = '';
+    }, 1600);
+  });
+</script>
+
+<style>
+  .hero {
+    min-height: 820px; display: flex; flex-direction: column;
+    background: linear-gradient(to top, var(--coral) 0, var(--coral) 2px, #7a3557 3px, #1a2358 34px, #0a0f2a 120px, var(--night) 260px);
+  }
+  .hero .top, main, .rest { width: 100%; max-width: 1240px; margin: 0 auto; }
+  main {
+    flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 48px 72px;
+    align-items: center; padding: 40px var(--side) 130px;
+  }
+  .say { display: flex; flex-direction: column; align-items: flex-start; gap: 26px; }
+  h1 { margin: 0; font-size: clamp(36px, 4.6vw, 62px); line-height: 1.06; letter-spacing: -0.035em; }
+  .say p { margin: 0; font-size: 20px; line-height: 1.45; max-width: 38ch; }
+  .go { display: flex; flex-wrap: wrap; gap: 12px; }
+  .first {
+    background: var(--white); color: var(--night); font-weight: 600; text-decoration: none; padding: 13px 24px;
+    border-radius: 999px;
+  }
+  .first:hover { background: var(--peach); color: var(--night); }
+  .fetch {
+    position: relative; border: 1px solid #3b4570; border-radius: 999px; background: transparent; color: var(--ink);
+    padding: 13px 20px; text-align: left;
+  }
+  .fetch:hover { border-color: var(--ink); color: var(--white); }
+  .fetch code { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+  .fetch span { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; }
+  .fetch.copied code { visibility: hidden; }
+
+  .sketch { min-width: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--night); }
+  .window {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 34px 32px 36px;
+    background: #181825; color: #cdd6f4;
+  }
+  .window button {
+    border: 0; border-radius: 8px; background: #313244; color: #cdd6f4; padding: 11px 18px; font-weight: 500;
+  }
+  .window button:hover { background: #45475a; }
+  .said { padding: 3px 8px; margin: -3px -8px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+  .code { overflow-x: auto; padding: 22px 0; }
+  .code :global(pre) {
+    margin: 0; padding: 0 24px; width: max-content; min-width: 100%; overflow: visible !important;
+    background: transparent !important; font-size: 13px; line-height: 1.7;
+  }
+  .code :global(pre + pre) { margin-top: 22px; }
+  .said, .code :global(pre) { transition: background-color 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
+  .lit .said, .lit .code :global(pre) { transition: none; }
+  .lit .said { background: rgb(247 116 95 / 0.42); }
+  .lit .code :global(pre) { background: rgb(247 116 95 / 0.16) !important; }
+  .sketch > p { margin: 0; border-top: 1px solid var(--line); padding: 12px 24px; font-size: 15px; color: var(--quiet); }
+
+  .rest {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 72px 88px;
+    padding: clamp(56px, 7vw, 96px) var(--side);
+  }
+  .rest h2 { margin: 0 0 18px; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+  dl, ul { margin: 0; padding: 0; list-style: none; }
+  dl div, li a { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 20px; border-top: 1px solid var(--line); padding: 11px 0; }
+  dt, li strong { font-weight: 500; color: var(--white); }
+  dd, li span { margin: 0; color: var(--quiet); }
+  li a { text-decoration: none; }
+  li a:hover strong { text-decoration: underline; }
+  li a:hover span { color: var(--ink); }
+</style>

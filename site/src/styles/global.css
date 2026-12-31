@@ -1,0 +1,52 @@
+:root {
+  color-scheme: dark;
+  --night: #05070f;
+  --panel: #0d1330;
+  --line: #1f2747;
+  --lift: #1a2358;
+  --ink: #dfe5f7;
+  --white: #fff;
+  --quiet: #98a3c7;
+  --coral: #f7745f;
+  --code-word: #ff9d8c;
+  --peach: #ffd9c2;
+  --side: clamp(16px, 4vw, 56px);
+  --sans: 'Figtree Variable', 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html {
+  background: var(--night);
+  scroll-padding-top: 24px;
+  scrollbar-color: #3b4570 var(--night);
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 400 17px/1.55 var(--sans);
+  caret-color: var(--coral);
+}
+a { color: var(--peach); text-underline-offset: 3px; }
+a:hover { color: var(--white); }
+::selection { background: var(--coral); color: #1a0a1c; }
+:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; }
+button { font: inherit; cursor: pointer; }
+h1, h2, h3 { color: var(--white); font-weight: 500; text-wrap: balance; }
+code, pre { font-family: var(--mono); font-variant-ligatures: none; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.skip:not(:focus) { position: absolute; clip-path: inset(50%); }
+.skip:focus { position: absolute; z-index: 9; left: 16px; top: 12px; padding: 8px 14px; background: var(--night); }
+
+.top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 32px;
+  width: 100%; padding: 14px var(--side);
+}
+.top .name { color: var(--white); font: 600 22px/1 var(--sans); text-decoration: none; padding: 10px 0; }
+.top nav { display: flex; flex-wrap: wrap; gap: 0 24px; font-weight: 500; }
+.top nav a { color: inherit; text-decoration: none; padding: 9px 0; }
+.top nav a:hover, .top nav a[aria-current] { color: var(--white); text-decoration: underline; }
+.about { border-top: 1px solid var(--line); color: var(--quiet); }
+.about p { margin: 0 auto; padding: 28px var(--side) 48px; max-width: var(--page, 1240px); }
+.about strong { font-weight: 600; color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

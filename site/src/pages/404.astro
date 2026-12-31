@@ -1,0 +1,16 @@
+---
+import Links from '../components/Links.astro';
+import Base from '../layouts/Base.astro';
+---
+<Base title="Not found · gpuzi" about="There is no page here">
+  <header class="top"><a class="name" href="/">gpuzi</a><Links /></header>
+  <main id="content">
+    <h1>There is no page here</h1>
+    <p>It may have another name now. <a href="/docs/">The guide</a> has all of them.</p>
+  </main>
+</Base>
+
+<style>
+  main { padding: clamp(56px, 12vw, 160px) var(--side); }
+  h1 { margin: 0 0 16px; font-size: clamp(36px, 5vw, 60px); line-height: 1.06; letter-spacing: -0.03em; }
+</style>

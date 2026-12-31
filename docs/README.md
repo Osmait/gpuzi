@@ -6,6 +6,7 @@
 | Move an app to a newer version | [migrating.md](migrating.md), and [the changelog](../CHANGELOG.md) |
 | Choose between frameworks | [BENCHMARKS.md](BENCHMARKS.md), with what gpuzi loses |
 | See every public name | [api.txt](api.txt), which a tool writes |
+| Change the website | [site](../site/README.md), which shows these documents |
 | Send a change | [CONTRIBUTING.md](../CONTRIBUTING.md), and then [AGENTS.md](../AGENTS.md) |
 | Know where things are | [ARCHITECTURE.md](ARCHITECTURE.md): the layers and what each may use |
 | Write code that passes | [STYLE.md](STYLE.md) |

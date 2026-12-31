@@ -1,0 +1,148 @@
+---
+import About from '../components/About.astro';
+import Links from '../components/Links.astro';
+import Search from '../components/Search.astro';
+import { address, docs, github, start } from '../lib/docs';
+import Base from './Base.astro';
+
+interface Props {
+  slug: string;
+  title: string;
+  about: string;
+  parts: { id: string; name: string }[];
+}
+const { slug, title, about, parts } = Astro.props;
+
+type Link = { name: string; to: string; slug?: string };
+const pages = (group: string): Link[] =>
+  docs
+    .filter((doc) => doc.group === group)
+    .map((doc) => ({ name: doc.label, to: address(doc.slug, 'page'), slug: doc.slug }));
+const groups: [string, Link[]][] = [
+  ['Guide', [{ name: 'What to expect', to: '/docs/', slug: 'index' }, ...pages('Guide')]],
+  [
+    'Reference',
+    [
+      { name: 'API', to: '/docs/api/', slug: 'api' },
+      ...pages('Reference'),
+      { name: 'Changes', to: `${github}/blob/main/CHANGELOG.md` },
+    ],
+  ],
+  [
+    'Working on gpuzi',
+    [...pages('Working on gpuzi'), { name: 'Decisions', to: `${github}/tree/main/docs/adr` }],
+  ],
+];
+const order = [start, ...docs.filter((doc) => doc.group === 'Guide')];
+const at = order.findIndex((doc) => doc.slug === slug);
+const before = at > 0 ? order[at - 1] : null;
+const after = at >= 0 ? order[at + 1] : null;
+const name = (doc: typeof start) => (doc.slug === 'index' ? 'What to expect' : doc.label);
+---
+<Base title={`${title} · gpuzi`} about={about} markdown={address(slug, 'markdown')}>
+  <header class="bar">
+    <div class="top">
+      <a class="name" href="/">gpuzi</a>
+      <Search />
+      <Links />
+    </div>
+  </header>
+  <div class="page">
+    <a class="to-pages" href="#pages">All the pages</a>
+    <main id="content">
+      <slot />
+      {
+        (before || after) && (
+          <nav class="turn" aria-label="The next pages">
+            {before && <a href={address(before.slug, 'page')} rel="prev">{name(before)}</a>}
+            {after && <a class="next" href={address(after.slug, 'page')} rel="next">{name(after)}</a>}
+          </nav>
+        )
+      }
+    </main>
+    <nav class="pages" id="pages" aria-label="Documents">
+      {
+        groups.map(([group, links]) => (
+          <section>
+            <h2>{group}</h2>
+            {links.map((link) => (
+              <a href={link.to} aria-current={link.slug === slug ? 'page' : undefined}>{link.name}</a>
+            ))}
+          </section>
+        ))
+      }
+    </nav>
+    {
+      parts.length > 1 && (
+        <nav class="parts" aria-labelledby="parts">
+          <h2 id="parts">On this page</h2>
+          {parts.map((part) => <a href={`#${part.id}`}>{part.name}</a>)}
+        </nav>
+      )
+    }
+  </div>
+  <About />
+</Base>
+
+<style>
+  :global(body) { --page: 1500px; }
+  .bar { border-bottom: 2px solid var(--coral); color: var(--white); }
+  .page {
+    display: grid; grid-template-columns: 184px minmax(0, 780px) minmax(0, 200px); gap: 0 clamp(32px, 5vw, 72px);
+    justify-content: space-between; align-items: start; padding: 36px var(--side) 72px;
+    max-width: 1500px; margin: 0 auto;
+  }
+  main { grid-column: 2; grid-row: 1; min-width: 0; }
+  .pages { grid-column: 1; grid-row: 1; font-size: 16px; line-height: 1.4; }
+  .pages h2 { margin: 0 0 8px; font-size: 19px; line-height: 1.2; }
+  .pages section + section { margin-top: 26px; }
+  .pages a {
+    display: block; padding: 8px 12px; margin: 0 -12px; border-radius: 10px; color: inherit; text-decoration: none;
+  }
+  .pages a:hover { color: var(--white); text-decoration: underline; }
+  .pages a[aria-current] { background: var(--lift); color: var(--white); font-weight: 600; text-decoration: none; }
+  .parts {
+    grid-column: 3; grid-row: 1; position: sticky; top: 0; max-height: 100vh; overflow-y: auto; margin-top: -24px;
+    padding: 24px 6px 24px 4px; font-size: 15px; line-height: 1.4;
+  }
+  .parts h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+  .parts a { display: block; padding: 6px 0; color: var(--quiet); text-decoration: none; overflow-wrap: anywhere; }
+  .parts a:hover { color: var(--white); text-decoration: underline; }
+  .to-pages { display: none; }
+  .turn {
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 56px;
+    border-top: 1px solid var(--line); padding-top: 18px; font-size: 20px; font-weight: 500;
+  }
+  .turn .next { margin-left: auto; }
+  @media (max-width: 1180px) {
+    .page { grid-template-columns: 184px minmax(0, 780px); justify-content: start; }
+    .parts { display: none; }
+  }
+  @media (max-width: 800px) {
+    .page { display: flex; flex-direction: column; align-items: stretch; padding-top: 12px; }
+    .to-pages { display: block; align-self: flex-start; padding: 10px 0; margin-bottom: 14px; }
+    .pages { border-top: 1px solid var(--line); margin-top: 48px; padding-top: 32px; }
+  }
+
+  main :global(h1) { margin: 0 0 24px; font-size: clamp(38px, 5vw, 58px); line-height: 1.04; letter-spacing: -0.03em; }
+  main :global(h2) { margin: 52px 0 12px; font-size: 28px; line-height: 1.15; letter-spacing: -0.02em; }
+  main :global(h3) { margin: 36px 0 10px; font-size: 21px; line-height: 1.25; }
+  main :global(p), main :global(ul), main :global(ol) { margin: 0 0 16px; max-width: 70ch; }
+  main :global(li) { margin: 0 0 8px; }
+  main :global(li::marker) { color: var(--quiet); }
+  main :global(:not(pre) > code) {
+    font-size: 0.88em; font-weight: 500; background: var(--panel); padding: 2px 4px; border-radius: 4px;
+    overflow-wrap: break-word;
+  }
+  main :global(pre) {
+    margin: 0 0 22px; overflow-x: auto; border-radius: 10px; padding: 20px 22px; background: var(--panel);
+    font-size: 14px; line-height: 1.65;
+  }
+  main :global(.from) { margin: 0 0 8px; font-size: 15px; color: var(--quiet); }
+  main :global(table) { display: block; overflow-x: auto; margin: 0 0 22px; border-collapse: collapse; line-height: 1.45; }
+  main :global(th), main :global(td) {
+    border-bottom: 1px solid var(--line); padding: 10px 20px 10px 0; text-align: left; vertical-align: top;
+  }
+  main :global(th) { color: var(--white); font-weight: 600; }
+  main :global(td) { min-width: 140px; }
+</style>

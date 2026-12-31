@@ -1,0 +1,37 @@
+---
+import Docs from '../../layouts/Docs.astro';
+import { api } from '../../lib/api';
+
+const { entries } = api();
+const parts = entries.map((entry) => ({ id: entry.id, name: entry.name.replace(/^gpuzi\./, '') }));
+/** `fn` and `const` look as they do in the code of the other pages. */
+const words = (line: string) => /^(\s*)(fn|const)( .*)$/.exec(line);
+---
+<Docs slug="api" title="API" about="Every public name of gpuzi, with its type" parts={parts}>
+  <h1>API</h1>
+  <p>
+    Every name that an app can use, with its type. A check of the build holds this list against the code.{' '}
+    <a href="/docs/">The guide</a> says how to use them.
+  </p>
+  {
+    entries.map((entry) => (
+      <section>
+        <h2 id={entry.id}>{entry.name}</h2>
+        {entry.kind && <p>{entry.kind}</p>}
+        {entry.lines.length > 0 && (
+          <pre tabindex="0"><code>{entry.lines.map((line) => {
+            const parts = words(line);
+            return parts ? <>{parts[1]}<b>{parts[2]}</b>{parts[3]}{'\n'}</> : <>{line}{'\n'}</>;
+          })}</code></pre>
+        )}
+      </section>
+    ))
+  }
+</Docs>
+
+<style>
+  section { content-visibility: auto; contain-intrinsic-size: auto 220px; }
+  section h2 { font-family: var(--mono); font-size: 20px; letter-spacing: 0; overflow-wrap: anywhere; }
+  section p { color: var(--quiet); margin-bottom: 10px; }
+  b { font-weight: inherit; color: var(--code-word); }
+</style>

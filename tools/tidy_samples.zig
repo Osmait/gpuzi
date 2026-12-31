@@ -103,8 +103,8 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .good = file("src/core/core.zig", ""),
     },
     .script_language = .{
-        .bad = file("tools/run.sh", ""),
-        .good = file("docs/run.md", ""),
+        .bad = file("tools/site/run.ts", ""),
+        .good = file("docs/run.md", "") ++ file("site/src/run.ts", ""),
     },
     .dependency_allowlist = .{
         .bad = file("build.zig.zon", ".{ .dependencies = .{ .glfw = .{ .hash = \"a\" } } }"),
