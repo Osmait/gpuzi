@@ -342,7 +342,7 @@
                 "golden.gallery",
             } },
         },
-        .{ .id = "G7.1", .lock = "deac79e1", .verification = .attested },
+        .{ .id = "G7.1", .lock = "c011662e", .verification = .attested },
         .{
             .id = "G8.1",
             .lock = "7924ea96",
