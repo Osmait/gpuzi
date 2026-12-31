@@ -2800,6 +2800,13 @@
             .elsewhere = "The fonts of the computer, where only a Mac had it. `is_italic` is still not looked for in such a file",
             .general = .{ .none = "the fonts of the tests have one weight each, and what is asked of a file is only seen in one that has several" },
         },
+        .{
+            .what = "On a Mac both atlases of a window had all their height from the first frame, 8 MB whatever it showed",
+            .class = .speed,
+            .checks = .{"mac_test.metal: the atlas of a window becomes taller, also of one that opens later"},
+            .elsewhere = "What is painted without a window had it too, and `golden` looks at every pixel of it while it grows, now with Metal as well. A Mac with a graphics card that has a memory of its own keeps all the height: there was none to try it",
+            .general = .{ .none = "the memory of a graphics card is of its driver, and `limits.memory` counts what the allocator of the app gives" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

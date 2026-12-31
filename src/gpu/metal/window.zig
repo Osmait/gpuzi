@@ -72,7 +72,8 @@ pub const Window = struct {
         options: Options,
     ) std.mem.Allocator.Error!Window {
         assert(device.windows_count == 0);
-        const glyphs: Glyphs = try .init(allocator, options.glyphs);
+        var glyphs: Glyphs = try .init(allocator, options.glyphs);
+        glyphs.start_small();
         device.windows_count = 1;
         return .{
             .device = device,
@@ -99,6 +100,7 @@ pub const Window = struct {
             .schedule = .init(options.size),
             .glyphs = glyphs,
         };
+        window.glyphs.start_small();
         try window.create_objects();
         device.windows_count += 1;
         return window;
@@ -208,6 +210,7 @@ pub const Window = struct {
             .draw => |frame| {
                 // Before the app does its part, which would be for nothing.
                 const image = window.images.choose() orelse return null;
+                window.renderer.?.grow(&window.glyphs);
                 const wanted = window.glyphs.staging_wanted;
                 const staging = window.renderer.?.staging(frame.slot, wanted);
                 window.glyphs.start_frame(frame.slot, staging);

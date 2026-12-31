@@ -27,6 +27,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
   lowest ones. The slowest frame of a chat went from 1.8 to 0.7 ms.
 - On a Mac each window takes 3 MB less, and each menu that is open some 5 MB less: the shapes have the room that a frame
   needs, and not the one of all that there may be.
+- On a Mac each window takes 5 MB less: its atlases start with 512 rows and become taller when they need it, as on the
+  other systems (ADR 0160).
 - On a Mac a window paints only what changed, and gives back the memory of the images that are not seen while
   nothing moves: RexBots at rest went from 97 to 68 MB. A late frame no longer leaves the next ones one refresh
   behind.

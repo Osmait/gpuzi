@@ -54,7 +54,6 @@ pub fn check(arena: std.mem.Allocator, device: *const gpu.Device) !void {
         last.* = count;
     }
     for (slots, 0..) |count, slot| try check_pixels(try offscreen.wait(@intCast(slot)), count.?);
-    if (!gpu.has_vulkan) return;
     if (offscreen.glyphs.height_now(.letter) <= before) return error.NeverGrew;
     if (offscreen.glyphs.atlas_of(.letter).evicted_count > 0) return error.ThrownAwayWithRoom;
 }

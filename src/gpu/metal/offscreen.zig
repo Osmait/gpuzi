@@ -54,6 +54,7 @@ pub const Offscreen = struct {
         assert(size.height <= side_max);
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
         errdefer glyphs.deinit(allocator);
+        glyphs.start_small();
         var renderer: Renderer = try .init(device, .rgba8, .{
             .primitives_max = options.primitives_max,
             .glyphs = options.glyphs,
@@ -81,6 +82,7 @@ pub const Offscreen = struct {
     /// last frame must have been waited for.
     pub fn start(offscreen: *Offscreen) u32 {
         const slot = offscreen.slot_next;
+        offscreen.renderer.grow(&offscreen.glyphs);
         const wanted = offscreen.glyphs.staging_wanted;
         offscreen.glyphs.start_frame(slot, offscreen.renderer.staging(slot, wanted));
         return slot;

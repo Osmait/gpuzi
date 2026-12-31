@@ -17,6 +17,8 @@ const Held = @import("video_textures.zig").Held;
 const VideoSet = @import("../videos.zig").VideoSet;
 const VideoTextures = @import("video_textures.zig").VideoTextures;
 const Videos = @import("../videos.zig").Videos;
+const atlas_side_max = @import("../atlas.zig").side_max;
+const first_height = @import("../glyphs.zig").first_height;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
 const popups_max = @import("../popups.zig").popups_max;
@@ -82,6 +84,9 @@ pub const Target = struct {
 /// graphics card reads a buffer all of it counts as memory of the app, used or not.
 const shapes_first = 1_024;
 
+/// How many rows of an atlas are copied in one call, when it becomes taller. On the stack.
+const rows_at_once = 8;
+
 const FrameResources = struct {
     /// The shapes, and at its end one more for what is behind, when only a part is painted.
     instances: Buffer = .{},
@@ -126,12 +131,13 @@ pub const Renderer = struct {
         renderer.pipeline = try create_pipeline(device, format);
         for (std.enums.values(Kind)) |kind| {
             const side = options.glyphs.side(kind);
-            const size: Size = .{ .width = side, .height = side };
-            const texels: Format = switch (kind) {
-                .letter => .r8,
-                .picture => .rgba8,
-            };
-            renderer.textures.set(kind, try create_atlas(device, size, texels));
+            // Only what the processor writes and reads in one place is copied by it when it grows.
+            const height = if (device.has_one_memory())
+                first_height(&options.glyphs, kind)
+            else
+                side;
+            const size: Size = .{ .width = side, .height = height };
+            renderer.textures.set(kind, try create_atlas(device, size, texels_of(kind)));
         }
         for (&renderer.frames) |*frame| {
             frame.instances = try renderer.create_instances(0);
@@ -175,6 +181,56 @@ pub const Renderer = struct {
         for (renderer.textures.values) |texture| objc.release(texture);
         objc.release(renderer.pipeline);
         renderer.* = undefined;
+    }
+
+    /// Before each frame: makes the textures as tall as the glyphs want (ADR 0160). It happens a
+    /// few times in the life of an app. One for which there is no memory stays as it is.
+    pub fn grow(renderer: *Renderer, glyphs: *Glyphs) void {
+        for (std.enums.values(Kind)) |kind| {
+            const height = glyphs.wanted_height(kind) orelse continue;
+            renderer.grow_one(kind, .{
+                .width = glyphs.limits.side(kind),
+                .height = height,
+            }, glyphs.height_now(kind)) catch {
+                glyphs.cannot_grow(kind);
+                continue;
+            };
+            glyphs.grown(kind);
+        }
+    }
+
+    /// What was drawn with the one that ends keeps it until the graphics card is done.
+    fn grow_one(renderer: *Renderer, kind: Kind, size: Size, height: u32) Error!void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const before = renderer.textures.get(kind);
+        // A graphics card with a memory of its own has all of it from the start.
+        if (send(usize, before, "height", .{}) >= size.height) return;
+        const taller = try create_atlas(renderer.device, size, texels_of(kind));
+        // The graphics card may still have to copy the glyphs of a frame.
+        for (&renderer.frames) |*frame| send(void, frame.command, "waitUntilCompleted", .{});
+        // Not with a copy of the graphics card, for what `write_uploads` says.
+        var pixels: [rows_at_once * atlas_side_max * 4]u8 = undefined;
+        const row_bytes: usize = size.width * kind.bytes_per_texel();
+        var row: u32 = 0;
+        while (row < height) : (row += rows_at_once) {
+            const part: Region = .{
+                .origin = .{ .x = 0, .y = row, .z = 0 },
+                .size = .{
+                    .width = size.width,
+                    .height = @min(rows_at_once, height - row),
+                    .depth = 1,
+                },
+            };
+            send(void, before, "getBytes:bytesPerRow:fromRegion:mipmapLevel:", .{
+                @as(*anyopaque, &pixels), row_bytes, part, @as(usize, 0),
+            });
+            send(void, taller, "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", .{
+                part, @as(usize, 0), @as(*const anyopaque, &pixels), row_bytes,
+            });
+        }
+        objc.release(before);
+        renderer.textures.set(kind, taller);
     }
 
     /// Where the pixels of new glyphs go before drawing, with `wanted` bytes if there is memory for
@@ -550,10 +606,16 @@ pub fn create_texture(
     return create_stored(device, size, format, usage, storage_private);
 }
 
+fn texels_of(kind: Kind) Format {
+    return switch (kind) {
+        .letter => .r8,
+        .picture => .rgba8,
+    };
+}
+
 /// One that the processor writes.
 fn create_atlas(device: *const Device, size: Size, format: Format) Device.Error!Id {
-    const is_unified = objc.is_yes(send(objc.Bool, device.handle, "hasUnifiedMemory", .{}));
-    const storage = if (is_unified) storage_shared else storage_managed;
+    const storage = if (device.has_one_memory()) storage_shared else storage_managed;
     return create_stored(device, size, format, usage_read, storage);
 }
 

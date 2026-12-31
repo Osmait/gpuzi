@@ -121,6 +121,11 @@ pub const Device = struct {
         return error.ShaderRefused;
     }
 
+    /// Whether the processor and the graphics card share it, as in every Mac made by Apple itself.
+    pub fn has_one_memory(device: *const Device) bool {
+        return objc.is_yes(send(objc.Bool, device.handle, "hasUnifiedMemory", .{}));
+    }
+
     /// Memory that the processor writes and the graphics card reads, or the other way round. On a
     /// Mac with one memory nothing is copied.
     pub fn create_buffer(device: *const Device, size: u32) Error!Buffer {

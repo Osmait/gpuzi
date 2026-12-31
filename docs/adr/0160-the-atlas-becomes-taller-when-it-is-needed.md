@@ -15,7 +15,9 @@ Closes: nothing.
    other texture, copies what there was and lets go of the old one. Everything stays in its place, so nobody has to know.
 4. **Without memory for it nothing breaks:** the one that there is stays, as if the limit were lower.
 5. **It never becomes smaller**, until the device is lost.
-6. Not yet on a Mac, where they have all their height from the start: it could not be tried there.
+6. **On a Mac too,** where the processor copies what there was: the first copy that the graphics card makes costs an app
+   64 MB there. One with a graphics card that has a memory of its own has all the height from the start, for no such
+   Mac was there to try it.
 
 ## Why
 
@@ -30,6 +32,9 @@ again when it came back.
 | Processor, of one core | 1.6 % | 3.4 % | 1.7 % | 3.8 % |
 
 After ten seconds of scrolling and opening photos it is 109 MB, and 166 in GPUI. An empty app takes 47 there, and 66.
+
+On a Mac (M3 Pro) the chat of the examples took 148.8 MB after its first frame and takes 143.6, within 0.2 in five rounds.
+There a texture counts whole once the graphics card reads it, whatever was written.
 
 ## Consequences
 

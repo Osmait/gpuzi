@@ -14,6 +14,7 @@ const growing = @import("growing.zig");
 const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
 const straight_lines = @import("straight_lines.zig");
+const taller = @import("taller.zig");
 const repainted = @import("repainted.zig");
 const window_images = @import("window_images.zig");
 
@@ -31,6 +32,7 @@ pub fn main(init: std.process.Init) !void {
     const failures = try golden.draw_all(arena, init.io, &device, arguments);
     try video_flight.check(arena, &device);
     try growing.check(arena, &device);
+    try taller.check(arena, &device);
     try wide_colors.check(arena, &device);
     try straight;
     try posed_pieces.check(arena, &device);
