@@ -101,6 +101,8 @@ Say too for which Macs it is. Without `-Dtarget` it is only for a macOS as new a
 zig build bundle -Doptimize=safe -Dtarget=aarch64-macos.14.0
 ```
 
+Use `safe` or `fast` for a Mac with ARM, and not `small`: Zig 0.17.1 makes a mistake of its own there.
+
 macOS 14 is the oldest one for gpuzi. A Mac with an Intel processor needs another app, with
 `-Dtarget=x86_64-macos.14.0`.
 

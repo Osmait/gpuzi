@@ -30,7 +30,8 @@ For people and for coding agents alike.
 - `tests/limits.zon` changes in the commit that needs it, which says why it is worth it.
 - Do not split a file or a function only to please `tidy`. Move out what stands alone.
 - Never write a file in `evidence/` about something that nobody measured or saw.
-- `experiments/` is in the branch `phase-0`. Its code is thrown away: read it, do not copy it.
+- The branch `phase-0` has the experiments of before the framework. Their code is thrown away: read it, do not
+  copy it.
 - A new dependency needs a decision record first.
 - A change that breaks an app goes to `docs/migrating.md`, and `docs/api.txt` shows it.
 - Everything in the repository is written in English.

@@ -1,6 +1,31 @@
 # gpuzi on macOS: the report
 
-2026-12-23, on a MacBook Pro with an M3 Pro, macOS 27.2 and Zig 0.17.1. Branch `macos`.
+## Where it is on 2026-12-31
+
+macOS is being tried, and 1.0 does not promise it ([ADR 0093](../adr/0093-macos-is-in-main-and-not-in-1.0.md)). It is
+in `main` and in the same code. It needs macOS 14 or newer.
+
+**What it has,** beside what the stages below tell: several windows, the menus at the top of the screen, the tray,
+shortcuts of any app, secrets in the keychain, videos, views of the system inside of the window, the picture of
+another screen, VoiceOver, and an app signed for other Macs. [The guide](../guide/outside.md) says how each one is
+used, and [packing.md](../guide/packing.md) how an app is given to others.
+
+**How it is checked:** `zig build test` passes on a MacBook Pro with an M3 Pro and macOS 27.2.1. From Linux,
+`zig build ci` only sees that the code of the Mac compiles.
+
+**What nobody has done yet:**
+
+- Heard an app with VoiceOver. Only tests ask its objects.
+- Used it on a Mac with an Intel processor, or with a macOS older than 27.2.
+- Sent an app to the notary of Apple with this build.
+- Published an app in `small` mode: on ARM, Zig 0.17.1 makes a mistake of its own there. `fast` and `safe` are right.
+
+The rest of this page is the report of the port, as it was written on 2026-12-23. Where it says something else, what
+is above is right.
+
+## The port, 2026-12-23
+
+On a MacBook Pro with an M3 Pro, macOS 27.2 and Zig 0.17.1, in the branch `macos`.
 
 **gpuzi draws, hears and closes on a Mac, and no public name had to change.** The same `examples/basket.zig` is
 for both systems, and `examples/counter.zig`, which was written for Linux, runs without touching a line.
@@ -214,7 +239,8 @@ Sizes: *small* is one file and its test, *medium* is a few files, *large* is a s
 
 Known faults of what is there:
 
-- The first frame waits for Metal to compile the shader, in the thread of the window.
+- ~~The first frame waits for Metal to compile the shader, in the thread of the window.~~ Another thread does it now,
+  while the system makes the window.
 
 ## Where the public API only fits Linux
 

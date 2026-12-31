@@ -14,14 +14,14 @@ zig build dashboard-app      # leaves zig-out/bin/gpuzi-bench, always optimized
 zig build check-dashboard    # its tests
 ```
 
-## What gpuzi lacks for it
+## What it builds by hand
 
-The bench marks what an app had to build by hand. Here it is:
+The bench marks what an app had to build by hand. This one was written on 2026-12-19, when gpuzi had none of these. It
+has all of them now, and the app stays as it was, so that its numbers can be compared with the older ones:
 
-- **Switches, checkboxes and the menu** are boxes with a click. gpuzi only has the text field.
-- **The turning square** is 25 circles that move, because nothing rotates.
-- **The upper corners of the table** are round and the lower ones are not. A radius is of the four corners,
-  so a second box covers the lower ones.
+- **Switches, checkboxes and the menu** are boxes with a click.
+- **The turning square** is 25 circles that move.
+- **The upper corners of the table** are round and the lower ones are not: a second box covers the lower ones.
 
 ## How it is made
 

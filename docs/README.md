@@ -2,7 +2,7 @@
 
 | To | Read |
 | --- | --- |
-| Make an app | [guide](guide/README.md): twelve pages, from an empty folder to a package |
+| Make an app | [guide](guide/README.md): eleven pages, from an empty folder to a package |
 | Move an app to a newer version | [migrating.md](migrating.md), and [the changelog](../CHANGELOG.md) |
 | Choose between frameworks | [BENCHMARKS.md](BENCHMARKS.md), with what gpuzi loses |
 | See every public name | [api.txt](api.txt), which a tool writes |
@@ -16,7 +16,7 @@
 
 | System | What works and what does not |
 | --- | --- |
-| macOS | [macos/REPORT.md](macos/REPORT.md) |
+| macOS | [macos/REPORT.md](macos/REPORT.md), whose first part is how it is today |
 | X11 | [ADR 0134](adr/0134-x11.md) |
 | Windows | [ADR 0141](adr/0141-windows.md) |
 

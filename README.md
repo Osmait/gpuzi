@@ -91,11 +91,17 @@ A handler changes the state and says so with `context.notify()`. Only that view 
 
 ## Use it
 
-You need **Zig 0.17.1**, `glslc` and the development files of a few libraries. In Ubuntu 24.04:
+You need **Zig 0.17.1** and the development files of a few libraries. In Ubuntu 24.04:
 
 ```sh
 sudo apt-get install glslc libvulkan-dev libwayland-dev wayland-protocols \
   libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig-dev
+```
+
+On a Mac, the command line tools of Xcode and these:
+
+```sh
+brew install freetype harfbuzz pkgconf
 ```
 
 In the folder of your project:
@@ -111,7 +117,7 @@ const gpuzi = b.dependency("gpuzi", .{ .target = target, .optimize = optimize })
 app.root_module.addImport("gpuzi", gpuzi.module("gpuzi"));
 ```
 
-To open a window you need a driver of Vulkan 1.3. [The guide](docs/guide/start.md) goes step by step, from an
+To open a window on Linux you need a driver of Vulkan 1.3. [The guide](docs/guide/start.md) goes step by step, from an
 empty folder.
 
 ## See it work
@@ -136,21 +142,23 @@ input to the frame; lower is better.
 
 | | gpuzi | zui | dvui | GPUI |
 | --- | ---: | ---: | ---: | ---: |
-| Mouse over a row | 0.20 | **0.18** | 20.9 | 200 |
-| A key | 0.31 | **0.16** | 40.2 | 126 |
-| Filter | **1.12** | 3.18 | 18.3 | 259 |
-| Sort | **1.29** | 1.99 | 20.9 | 202 |
-| At rest, memory (MB) | 149 | **100** | 142 | 333 |
+| Mouse over a row | 0.18 | 0.19 | 21.5 | 198 |
+| A key | 0.24 | **0.19** | 40.7 | 133 |
+| Filter | **1.24** | 2.58 | 18.9 | 253 |
+| Sort | **1.38** | 2.35 | 21.6 | 202 |
+| Start, to the first full frame | 179 | **171** | 317 | 769 |
+| At rest, memory (MB) | 130 | **112** | 154 | 344 |
 
-Measured on 2026-12-22 with an older gpuzi, on one computer. The author of gpuzi wrote its app and the one of
-dvui; the others are by other people. The 3,000 rows are all real elements, which is a hard case on purpose:
-with a virtual list every one of them is fast. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the six apps that
-were measured, all the steps, what gpuzi loses, and how to repeat it.
+Measured on 2026-12-27, on one computer. What is in bold wins by more than 0.02. What gpuzi changed since then
+is not there. The author of gpuzi wrote its app and the one of dvui; the others are by other people. The 3,000
+rows are all real elements, which is a hard case on purpose: with a virtual list every one of them is fast.
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the six apps that were measured, all the steps, what gpuzi loses,
+and how to repeat it.
 
 ## How it is tested
 
 A simulator uses every part at random and repeats any failure from its seed. Whole apps are used the same way.
-Over 350 mistakes are put in the code on purpose, one at a time, and a check has to notice each one. What is
+Over 400 mistakes are put in the code on purpose, one at a time, and a check has to notice each one. What is
 drawn is compared with pictures. [docs/TESTING.md](docs/TESTING.md) says how.
 
 ## Read more

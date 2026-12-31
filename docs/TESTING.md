@@ -5,7 +5,7 @@ There are two speeds:
 | Command | When | What |
 | --- | --- | --- |
 | `zig build check` | After each change | Format, style, unit tests, the interface, and 300 seeds of the simulator. About a minute |
-| `zig build ci` | Before `main` | Everything on this page. Some twenty to forty minutes with nothing compiled before |
+| `zig build ci` | Before `main` | Everything on this page. Some forty minutes with twelve processors |
 
 On GitHub seven computers share the second one: `-Dshard=none` leaves the faults out, and `-Dshard=2/6` tries
 the second sixth of them ([ADR 0145](adr/0145-several-computers-share-the-checks.md)).

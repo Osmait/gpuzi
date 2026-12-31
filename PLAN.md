@@ -20,7 +20,7 @@ so the work of a frame depends on what changed and not on the size of the window
 **Two programs prove version 0.1:** a search tool over 3,000 records driven by keyboard, and a desktop
 bar for Hyprland.
 
-**Out of scope until 1.0:** macOS and X11, which are being tried, Windows, web, a markup language of our own
+**Out of scope until 1.0:** macOS, X11 and Windows, which are being tried, web, a markup language of our own
 and a large widget library.
 
 ### What makes it different
@@ -307,7 +307,7 @@ personal machine of a maintainer.
 
 ## 6. Phase 0: experiments
 
-Throwaway code in the `phase-0` branch, which is not merged and is seen in `experiments/`. What stays is
+Throwaway code in the `phase-0` branch, which is not merged, with a folder for each one. What stays is
 the ADR. **The criteria are fixed here, before measuring.**
 
 | Experiment | Priority | Question | Accepted if |
@@ -563,9 +563,8 @@ gpuzi/
 │              migrating.md  api.txt  adr/  budgets/  phases/  macos/
 ├── evidence/  measurements and statements that close criteria
 ├── src/       stdx/  layout/  text/  scene/  core/  elements/  runtime/
-│              platform/  gpu/  simulator/  gpuzi.zig
+│              platform/  gpu/ with its shaders/  simulator/  gpuzi.zig
 ├── tools/     tidy, plan verifier, test runner, fault injector
-├── shaders/   GLSL and its SPIR-V; CI checks that they match
 ├── examples/  notes  gallery  chat  search  windows  bar  guide/
 ├── tests/     external_consumer/  golden/  whole_app/  faults.zon  bugs.zon
 └── bench/

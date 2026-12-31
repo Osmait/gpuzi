@@ -48,7 +48,7 @@ right in them, and are not in the tables.
 
 An app written by the author of a competitor can be unfair to the other framework, even without
 meaning to be. The code of the dvui and gooey apps is in the branch `phase-0`, in
-`experiments/s6_compare`, for anybody to check.
+`s6_compare`, for anybody to check.
 
 ## Results
 
@@ -316,5 +316,5 @@ This is about the first tables, with the six apps.
 
 ## Repeating it
 
-`experiments/s6_compare` in the branch `phase-0` has the two apps, the change to the runner of
+`s6_compare` in the branch `phase-0` has the two apps, the change to the runner of
 gui-bench, the versions of each project and the steps. `bench/README.md` explains the app of gpuzi.

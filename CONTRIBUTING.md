@@ -36,7 +36,7 @@ validation layer and a Vulkan driver in software, such as lavapipe. In Ubuntu 24
 sudo apt-get install vulkan-validationlayers mesa-vulkan-drivers xkb-data libx11-data
 ```
 
-`zig build ci` takes twenty to forty minutes the first time, and some 20 GB of disk in `.zig-cache`. If your
+`zig build ci` takes forty minutes or more with twelve processors, and some 20 GB of disk in `.zig-cache`. If your
 computer cannot, send the change with `check` passing and say so: GitHub runs everything.
 
 Zig writes `failed command` after a test that left a warning on the screen, also when it passed. What counts is

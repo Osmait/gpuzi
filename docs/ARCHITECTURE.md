@@ -20,7 +20,7 @@ layout text scene
   └──┼────┘
     stdx       pools, allocator with phases, generator, assert
 
-platform → wayland | headless        gpu → vulkan | recorder
+platform → wayland | x11 | macos | windows | headless        gpu → vulkan | metal | recorder
 ```
 
 | Layer | State |
@@ -30,8 +30,8 @@ platform → wayland | headless        gpu → vulkan | recorder
 | `text` | `Composer`: from bytes to glyphs (ADR 0015 and 0017). `Lines` and `GlyphStore` (ADR 0018) |
 | `scene` | `Scene`: the list of shapes of a frame, in paint order (ADR 0004). The readers of images (ADR 0049 and 0061), and drawings (ADR 0060) |
 | `core` | `Store` with the entities (ADR 0012), `Frame` with the tree and what is seen (ADR 0014) |
-| `platform` | `EventQueue`, the windows `WaylandWindow`, `X11Window` (ADR 0134) and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022 and 0056), and what is dragged between programs, `DropNews` (ADR 0057). `Sources`: the time of day and other programs (ADR 0023) |
-| `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
+| `platform` | `EventQueue`, the windows `WaylandWindow`, `X11Window` (ADR 0134), `MacWindow` (ADR 0093), `WinWindow` (ADR 0141) and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022 and 0056), and what is dragged between programs, `DropNews` (ADR 0057). `Sources`: the time of day and other programs (ADR 0023) |
+| `gpu` | `Window` and `Offscreen`, with Vulkan or with Metal, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016), which start small and become taller (ADR 0160) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
 | `elements` | `TextField` and `TextArea`, with `Editor` and `History` to undo (ADR 0025). Controls, menus and the title bar. Built only with what any app has |
 
@@ -44,7 +44,8 @@ result. Time, input, tasks and chance reach them only through the event queue.
    no memory (ADR 0072 and 0084).
 2. `App.init` opens the window. A thread opens the GPU, which is the longest part (ADR 0083).
 3. `App.run` describes and draws the first view meanwhile. Its glyphs wait in memory of our own.
-4. When the GPU is open, the images of the window and the pipeline are made at once (ADR 0073), and the frame
+4. In Wayland, the processor paints that first frame, and the window shows it while the GPU opens (ADR 0159).
+5. When the GPU is open, the images of the window and the pipeline are made at once (ADR 0073), and the frame
    goes. What failed while opening is an error of `App.run`.
 
 ## From a click to the screen
@@ -62,7 +63,8 @@ result. Time, input, tasks and chance reach them only through the event queue.
 5. The scene goes to the GPU. The frame starts to answer clicks when the compositor takes it. If it was
    lost, it is drawn again.
 6. What did not change since the last frame is not worked out again: neither the pixels of each shape (ADR 0077)
-   nor the commands for the driver (ADR 0076).
+   nor the commands for the driver (ADR 0076). A frame that would show what is on the screen already is not sent
+   (ADR 0150).
 
 When nothing changed, the loop sleeps and draws nothing. An element may have another fill under the mouse
 (`hovered_fill`, ADR 0029). Then `Frame` only paints again the views where that changes, without asking the
@@ -124,7 +126,8 @@ A text of more than 512 bytes is kept in sections, so a letter in a long one sha
 3. One that moves reads its next frame when it is due. When nobody sees it, nobody wakes up.
 
 What an app draws by itself (`Builder.open_drawing`) becomes strips of covered pixels, worked out by the processor
-and kept in the atlas of the letters (ADR 0060).
+and kept in the atlas of the letters (ADR 0060). Several threads share a frame with very many of them (ADR 0158), and
+a graphics card with its own memory works out the long lines that change in each frame (ADR 0161).
 
 ## What moves
 

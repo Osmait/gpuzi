@@ -64,6 +64,9 @@ Until 1.0, a new middle number may break an app and a new last number never does
   needed (ADR 0160). A page of photos takes 53 MB there instead of 112, and any app some 5 MB less.
 - A photo is made as large as its place six times faster. The slowest frames of a page of photos that is scrolled take
   0.9 ms instead of 1.8.
+- On a Mac a window that shows no video uses 8 MB less.
+- On a Mac an app opens the graphics card while the system makes its window, so it starts sooner, above all the first time.
+- On a Mac the graphics card takes from 8 to 35% less for each frame, and half as much for a chat that scrolls.
 
 **Fixed**
 
@@ -107,12 +110,9 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - On a Mac, command goes by the letters that the layout has with it, as in Dvorak - QWERTY ⌘ or in Devanagari.
 - On a Mac, a rare Chinese letter that no font can draw no longer stops the app for some ms each time.
 - Fading a color with a spring, a timer of no time and other numbers outside of their ends no longer stop the app.
-- On a Mac a window that shows no video uses 8 MB less.
 - Shortcuts with shift are heard with the letters of Turkish, Romanian, Vietnamese and many languages of Africa.
 - On a Mac, no letter is lost when an input method says more than one thing with the same key.
 - On a Mac, a web page or another view of the system is sharp wherever its element is.
-- On a Mac an app opens the graphics card while the system makes its window, so it starts sooner, above all the first time.
-- On a Mac the graphics card takes from 8 to 35% less for each frame, and half as much for a chat that scrolls.
 - A dashed line around a circle, an arc or a very round box has no lump where it starts or where its corners meet.
 - An SVG whose styles were written by a browser, as in `fill: url(&quot;#g&quot;)`, has its gradients and clips.
 - A box with an `aspect` that clips or scrolls keeps its shape in a row that is full, whatever is inside of it.
