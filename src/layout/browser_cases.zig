@@ -9,8 +9,8 @@
 //! While the engine was written, 30,000 random trees of up to ten boxes were compared in the same
 //! way. Seven differed, in combinations that nobody writes on purpose.
 //!
-//! The numbers of "what is not stretched in a column leaves room for its margins" are of WebKit, in
-//! macOS 27.2.1, and not of Firefox.
+//! The numbers of the last four, from "what is not stretched in a column leaves room for its
+//! margins" on, are of WebKit, in macOS 27.2.1, and not of Firefox.
 
 const std = @import("std");
 const Engine = @import("engine.zig").Engine;
@@ -1813,6 +1813,86 @@ const cases = [_]Case{
                 .parent = 1,
                 .style = .{ .shrink = 0, .content = .{ .width = 14, .height = 10 } },
                 .rect = .{ .x = 0, .y = 10, .width = 14, .height = 10 },
+            },
+        },
+    },
+    .{
+        .name = "an aspect follows the height that the padding of its row leaves",
+        .available = .{ .width = 200, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{
+                    .direction = .row,
+                    .height = .{ .points = 100 },
+                    .padding = .{ .top = 10, .bottom = 20 },
+                },
+                .rect = .{ .x = 0, .y = 0, .width = 200, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{ .direction = .row, .aspect = 1 },
+                .rect = .{ .x = 0, .y = 10, .width = 70, .height = 70 },
+            },
+        },
+    },
+    .{
+        .name = "an aspect does not follow the height of a row that wraps",
+        .available = .{ .width = 200, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{ .direction = .row, .wrap = true, .height = .{ .points = 100 } },
+                .rect = .{ .x = 0, .y = 0, .width = 200, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{ .direction = .row, .align_items = .start, .aspect = 1 },
+                .rect = .{ .x = 0, .y = 0, .width = 20, .height = 100 },
+            },
+            .{
+                .parent = 1,
+                .style = .{ .shrink = 0, .content = .{ .width = 20, .height = 10 } },
+                .rect = .{ .x = 0, .y = 0, .width = 20, .height = 10 },
+            },
+        },
+    },
+    .{
+        .name = "the letters of the first of two lines inside of the padding of their row",
+        .available = .{ .width = 200, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{ .direction = .row, .align_items = .baseline },
+                .rect = .{ .x = 0, .y = 0, .width = 200, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .direction = .row,
+                    .wrap = true,
+                    .width = .{ .points = 20 },
+                    .height = .{ .points = 60 },
+                    .padding = .{ .top = 5, .bottom = 15 },
+                    .align_content = .space_around,
+                    .align_items = .baseline,
+                },
+                .rect = .{ .x = 0, .y = 0, .width = 20, .height = 60 },
+            },
+            .{
+                .parent = 1,
+                .style = .{ .shrink = 0, .content = .{ .width = 20, .height = 10 } },
+                .rect = .{ .x = 0, .y = 10, .width = 20, .height = 10 },
+            },
+            .{
+                .parent = 1,
+                .style = .{ .shrink = 0, .content = .{ .width = 20, .height = 10 } },
+                .rect = .{ .x = 0, .y = 30, .width = 20, .height = 10 },
+            },
+            .{
+                .parent = 0,
+                .style = .{ .shrink = 0, .content = .{ .width = 10, .height = 10 } },
+                .rect = .{ .x = 20, .y = 10, .width = 10, .height = 10 },
             },
         },
     },

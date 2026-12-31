@@ -36,6 +36,8 @@ pub const LayoutSystem = struct {
         "aspect_grows",
         "column_width",
         "cells_apart",
+        "aspect_in_row",
+        "absolute_in_grid",
     };
     /// Nodes are slots. An event about a slot that does not fit the state does nothing.
     pub const Event = union(enum) {
@@ -105,6 +107,11 @@ pub const LayoutSystem = struct {
         height_followed,
         /// What is inside needed more than that.
         height_grew,
+        /// A width came from the height of the row where it is, and one did not because it wraps.
+        width_from_row,
+        width_from_inside,
+        /// One out of the flow of a grid, at one end of it, with a margin there.
+        absolute_in_corner,
         /// A width came from a height, and the same.
         width_followed,
         width_grew,
@@ -463,6 +470,8 @@ pub const LayoutSystem = struct {
         try system.check_lines();
         try system.check_absolutes();
         try system.check_columns();
+        try system.check_rows();
+        try system.check_corners();
         if (allowed) |limit| {
             if (engine.visited_count > limit) return error.WorkWithoutReason;
             if (engine.changed_count > 0 and !is_any_apart) return error.ChangedForNothing;
@@ -689,6 +698,78 @@ pub const LayoutSystem = struct {
             if (@abs(width - expected) > 0.01) return error.WrongWidth;
             const is_short = margins != 0 and width < range.max + padding - 0.01;
             system.situations.getPtr(.column_child_wrapped).* += @intFromBool(is_short);
+        }
+    }
+
+    /// What has an `aspect` and says nothing more follows the height of its row, when that says one
+    /// and has only one line. With several lines nobody knows the height of each one yet, so it is
+    /// as wide as it wants.
+    fn check_rows(system: *LayoutSystem) !void {
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            const parent = system.parent[node];
+            if (parent == none or system.grid[parent] != none) continue;
+            const outer = &system.style[parent];
+            const style = &system.style[node];
+            if (outer.direction != .row or outer.height != .points) continue;
+            if (outer.min_height != .auto or outer.max_height != .auto) continue;
+            if (style.position == .absolute or style.aspect == 0 or style.grow != 0) continue;
+            if (style.width != .auto or style.height != .auto or style.basis != .auto) continue;
+            if (style.min_width != .auto or style.max_width != .auto) continue;
+            if (style.min_height != .auto or style.max_height != .auto) continue;
+            const padding = style.padding.left + style.padding.right;
+            const range = system.engine.nodes[node].range;
+            const rect = system.engine.rects[node];
+            if (outer.wrap) {
+                if (rect.width > range.max + padding + 0.01) return error.WrongAspect;
+                system.situations.getPtr(.width_from_inside).* += 1;
+                continue;
+            }
+            const mode = style.align_self orelse outer.align_items;
+            if (mode != .stretch or style.margin_auto.top or style.margin_auto.bottom) continue;
+            // It may be another one than it says, when what is around stretches or shrinks it.
+            const said = outer.height.points;
+            if (@abs(system.engine.rects[parent].height - said) > 0.001) continue;
+            const followed = @max(rect.height * style.aspect, padding);
+            const inside = if (system.inside_counts(node)) range.min + padding else 0;
+            const expected = @max(followed, inside);
+            if (rect.width > expected + 0.05) return error.WrongAspect;
+            // With no room for it, one that cuts what is inside gives way.
+            const gives_way = system.cuts[node] and style.shrink != 0;
+            if (!gives_way and rect.width < expected - 0.05) return error.WrongAspect;
+            system.situations.getPtr(.width_from_row).* += 1;
+        }
+    }
+
+    /// What is out of the flow of a grid and says no place is at one end of it, or in the middle,
+    /// with the margin of that end between them.
+    fn check_corners(system: *LayoutSystem) !void {
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            const parent = system.parent[node];
+            if (parent == none or system.grid[parent] == none) continue;
+            const outer = &system.style[parent];
+            const style = &system.style[node];
+            if (style.position != .absolute) continue;
+            const rect = system.engine.rects[node];
+            const autos = style.margin_auto;
+            if (style.inset.left == .auto and style.inset.right == .auto and
+                (outer.justify_items == .start or outer.justify_items == .stretch))
+            {
+                const margin = if (autos.left) 0 else style.margin.left;
+                if (@abs(rect.x - margin) > 0.01) return error.WrongCorner;
+                system.situations.getPtr(.absolute_in_corner).* += @intFromBool(margin != 0);
+            }
+            const mode = style.align_self orelse outer.align_items;
+            if (style.inset.top == .auto and style.inset.bottom == .auto and
+                (mode == .start or mode == .stretch))
+            {
+                const margin = if (autos.top) 0 else style.margin.top;
+                if (@abs(rect.y - margin) > 0.01) return error.WrongCorner;
+                system.situations.getPtr(.absolute_in_corner).* += @intFromBool(margin != 0);
+            }
         }
     }
 

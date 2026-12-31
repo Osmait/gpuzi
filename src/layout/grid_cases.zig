@@ -5,8 +5,8 @@
 //! laid out in both browsers. The browsers differed from each other in 130 of them, and this engine
 //! always agreed with one of the two.
 //!
-//! The numbers of "a row is as high as what is in it with its margins" are of WebKit, in macOS
-//! 27.2.1.
+//! The numbers of the last two, from "a row is as high as what is in it with its margins" on, are
+//! of WebKit, in macOS 27.2.1.
 
 const std = @import("std");
 const Engine = @import("engine.zig").Engine;
@@ -1024,6 +1024,32 @@ const cases = [_]Case{
                 .parent = 0,
                 .style = .{ .content = .{ .width = 20, .height = 10 } },
                 .rect = .{ .x = 0, .y = 20, .width = 20, .height = 10 },
+            },
+        },
+    },
+    .{
+        .name = "an absolute box without insets keeps its margins",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{
+                    .padding = .{ .left = 10, .top = 10, .right = 10, .bottom = 10 },
+                    .justify_items = .start,
+                    .align_items = .start,
+                },
+                .grid = .{},
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .shrink = 0,
+                    .content = .{ .width = 20, .height = 10 },
+                    .position = .absolute,
+                    .margin = .{ .left = 3, .top = 4, .right = 20, .bottom = 30 },
+                },
+                .rect = .{ .x = 3, .y = 4, .width = 20, .height = 10 },
             },
         },
     },
