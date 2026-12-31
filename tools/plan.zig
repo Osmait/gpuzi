@@ -153,10 +153,13 @@ fn append_away(repository: Repository, names: *std.ArrayList([]const u8)) !void 
         .{ "src/platform/windows", "windows_test" },
         .{ "src/platform/macos", "mac_test" },
         .{ "src/gpu/metal", "mac_test" },
+        .{ "src/runtime/voice_over_test.zig", "mac_test" },
     };
     for (systems) |system| {
         var paths: std.ArrayList([]const u8) = .empty;
-        try append_files(repository, system[0], &paths);
+        if (std.mem.endsWith(u8, system[0], ".zig")) {
+            try paths.append(repository.arena, system[0]);
+        } else try append_files(repository, system[0], &paths);
         for (paths.items) |path| {
             if (!std.mem.endsWith(u8, path, ".zig")) continue;
             var lines = std.mem.tokenizeScalar(u8, try repository.read(path), '\n');
