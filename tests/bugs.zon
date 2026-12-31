@@ -2970,6 +2970,16 @@
             .elsewhere = "Images, videos and drawings were at whole pixels. The place of the caret for an input method is also between two of them, and nobody draws it",
             .general = .{ .none = "nobody else reads where a view of the system goes, and what the system draws of it is in no image of ours" },
         },
+        .{
+            .what = "A line with dashes and round joins had a disc on it where a box with corners as large as its side, a circle or two arcs of an app were joined, because the next piece started a bit before the last one ended",
+            .class = .limit,
+            .checks = .{
+                "test.scene.svg: how lines are joined changes nothing in a box whose corners are all of it",
+                "test.scene.drawing: an arc ends where the next one starts, and a whole circle where it started",
+            },
+            .elsewhere = "The arcs and the circles of an SVG end at a point that is given to them. Boxes without round corners have no side of no length",
+            .general = .{ .none = "the drawings of the check of images are compared with what browsers made of them, and none has a line like this; the first test compares 300 boxes at random with another way to draw the same" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

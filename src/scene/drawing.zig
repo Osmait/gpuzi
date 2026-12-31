@@ -153,17 +153,31 @@ pub const Writer = struct {
     /// Around a center, from one angle to another, in radians and clockwise on the screen. A line
     /// goes from where the pen was to where it starts.
     pub fn arc(writer: *Writer, center: [2]f32, radius: [2]f32, from: f32, to: f32) Error!void {
+        return writer.turn_around(center, radius, .{ from, to }, on_ellipse(center, radius, to));
+    }
+
+    /// `end` is where the second angle is. What the steps add up to is beside it by a bit, and what
+    /// comes next would go back to it, which is a corner that nobody asked for.
+    fn turn_around(
+        writer: *Writer,
+        center: [2]f32,
+        radius: [2]f32,
+        angles: [2]f32,
+        end: [2]f32,
+    ) Error!void {
+        const from, const to = angles;
         try writer.line(on_ellipse(center, radius, from));
         const turn = shorter_turn(from, to);
         const count = std.math.clamp(@ceil(@abs(turn) / (std.math.pi / 2.0)), 1, arc_curves_max);
         const step = turn / count;
         const pull = 4.0 / 3.0 * @tan(step / 4);
         if (!std.math.isFinite(pull)) return writer.refuse();
-        for (0..@intFromFloat(count)) |index| {
+        const curves: u32 = @intFromFloat(count);
+        for (0..curves) |index| {
             const a = from + step * @as(f32, @floatFromInt(index));
             const b = a + step;
             const p = on_ellipse(center, radius, a);
-            const q = on_ellipse(center, radius, b);
+            const q = if (index + 1 == curves) end else on_ellipse(center, radius, b);
             try writer.cubic(.{
                 p[0] - pull * radius[0] * @sin(a),
                 p[1] + pull * radius[1] * @cos(a),
@@ -177,7 +191,8 @@ pub const Writer = struct {
     /// A whole one, as another part of the outline.
     pub fn ellipse(writer: *Writer, center: [2]f32, radius: [2]f32) Error!void {
         writer.is_open = false;
-        try writer.arc(center, radius, 0, 2 * std.math.pi);
+        const start = on_ellipse(center, radius, 0);
+        try writer.turn_around(center, radius, .{ 0, 2 * std.math.pi }, start);
         try writer.close();
     }
 
@@ -554,5 +569,31 @@ test "drawing: an arc of any number of turns stays on its circle and ends where 
         // An even number of turns less, or `evenodd` would paint the opposite.
         const pairs = (@as(f64, angles[1]) - angles[0] - turned) / (4 * std.math.pi);
         try std.testing.expectApproxEqAbs(@round(pairs), pairs, 0.001);
+    }
+}
+
+test "drawing: an arc ends where the next one starts, and a whole circle where it started" {
+    // A piece between both, however short, turns round where nothing does. A line with dashes shows
+    // what joins it.
+    var prng: stdx.Prng = .init(1);
+    const part = struct {
+        fn of(random: *stdx.Prng, first: u32, last: u32) f32 {
+            return @as(f32, @floatFromInt(random.between(first, last))) / 100;
+        }
+    }.of;
+    for (0..1_000) |_| {
+        const center = [2]f32{ part(&prng, 0, 9_000), part(&prng, 0, 9_000) };
+        const radius = [2]f32{ part(&prng, 100, 9_000), part(&prng, 100, 9_000) };
+        const from = part(&prng, 0, 628);
+        const to = from + part(&prng, 0, 700) - 3.5;
+        var words: [200]u32 = undefined;
+        var writer: Writer = .{ .words = &words };
+        try writer.arc(center, radius, from, to);
+        try std.testing.expectEqual(on_ellipse(center, radius, to), writer.at);
+        writer = .{ .words = &words };
+        try writer.ellipse(center, radius);
+        // Where the pen came to before it was closed.
+        const last: [2]f32 = @bitCast(words[writer.count - 3 ..][0..2].*);
+        try std.testing.expectEqual(on_ellipse(center, radius, 0), last);
     }
 }

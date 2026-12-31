@@ -385,3 +385,39 @@ test "svg: a value of a name that nobody says is the one after its comma, or non
         try std.testing.expectError(error.Unsupported, pixel_of(file));
     }
 }
+
+test "svg: how lines are joined changes nothing in a box whose corners are all of it" {
+    // It has no corner, so nothing is joined.
+    var prng: stdx.Prng = .init(1);
+    const part = struct {
+        fn of(random: *stdx.Prng, first: u32, last: u32) f32 {
+            return @as(f32, @floatFromInt(random.between(first, last))) / 100;
+        }
+    }.of;
+    for (0..300) |_| {
+        var numbers: [7]f32 = undefined;
+        for (numbers[0..2]) |*corner| corner.* = part(&prng, 1_000, 3_000);
+        for (numbers[2..4]) |*side| side.* = part(&prng, 2_000, 6_000);
+        for (numbers[4..]) |*of_line| of_line.* = part(&prng, 100, 1_400);
+        var pixels: [2][100 * 100 * 4]u8 = undefined;
+        for ([_][]const u8{ "round", "bevel" }, &pixels) |join, *each| {
+            var file: [512]u8 = undefined;
+            const bytes = try std.fmt.bufPrint(&file, "<svg width='100' height='100'>" ++
+                "<rect x='{d:.2}' y='{d:.2}' width='{d:.2}' height='{d:.2}' rx='99' fill='none' " ++
+                "stroke='red' stroke-width='{d:.1}' stroke-dasharray='{d:.1} {d:.1}' " ++
+                "stroke-linejoin='{s}'/></svg>", .{
+                numbers[0], numbers[1], numbers[2], numbers[3],
+                numbers[4], numbers[5], numbers[6], join,
+            });
+            var all: [4_096]u32 = undefined;
+            var words: Words = .{ .all = &all };
+            _ = try read(bytes, &words);
+            var room: [room_size(100)]u32 = undefined;
+            draw(words.all[0..words.used], &room, each, 100, 100);
+        }
+        errdefer std.debug.print("{any}\n", .{numbers});
+        for (pixels[0], pixels[1]) |one, other| {
+            try std.testing.expect(@max(one, other) - @min(one, other) <= 64);
+        }
+    }
+}

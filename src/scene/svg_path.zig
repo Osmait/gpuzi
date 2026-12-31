@@ -395,13 +395,16 @@ pub const Outline = struct {
         }
         const radii: Point = .{ .x = @min(rx, size.x / 2), .y = @min(ry, size.y / 2) };
         const x, const y = .{ radii.x, radii.y };
+        // Never before the first one, or a side that has no length would go backwards by a bit.
+        const far_x = @max(corner.x + x, right - x);
+        const far_y = @max(corner.y + y, bottom - y);
         try outline.move(.{ .x = corner.x + x, .y = corner.y });
-        try outline.line(.{ .x = right - x, .y = corner.y });
+        try outline.line(.{ .x = far_x, .y = corner.y });
         try outline.arc(radii, 0, false, true, .{ .x = right, .y = corner.y + y });
-        try outline.line(.{ .x = right, .y = bottom - y });
-        try outline.arc(radii, 0, false, true, .{ .x = right - x, .y = bottom });
+        try outline.line(.{ .x = right, .y = far_y });
+        try outline.arc(radii, 0, false, true, .{ .x = far_x, .y = bottom });
         try outline.line(.{ .x = corner.x + x, .y = bottom });
-        try outline.arc(radii, 0, false, true, .{ .x = corner.x, .y = bottom - y });
+        try outline.arc(radii, 0, false, true, .{ .x = corner.x, .y = far_y });
         try outline.line(.{ .x = corner.x, .y = corner.y + y });
         try outline.arc(radii, 0, false, true, .{ .x = corner.x + x, .y = corner.y });
         try outline.close();
