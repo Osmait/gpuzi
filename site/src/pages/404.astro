@@ -1,12 +1,13 @@
 ---
 import Links from '../components/Links.astro';
 import Base from '../layouts/Base.astro';
+import { at } from '../lib/place';
 ---
 <Base title="Not found · gpuzi" about="There is no page here">
-  <header class="top"><a class="name" href="/">gpuzi</a><Links /></header>
+  <header class="top"><a class="name" href={at('/')}>gpuzi</a><Links /></header>
   <main id="content">
     <h1>There is no page here</h1>
-    <p>It may have another name now. <a href="/docs/">The guide</a> has all of them.</p>
+    <p>It may have another name now. <a href={at('/docs/')}>The guide</a> has all of them.</p>
   </main>
 </Base>
 

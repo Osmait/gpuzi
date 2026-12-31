@@ -165,7 +165,7 @@ drawn is compared with pictures. [docs/TESTING.md](docs/TESTING.md) says how.
 
 | | |
 | --- | --- |
-| [docs/guide](docs/guide/README.md) | How to make an app |
+| [docs/guide](docs/guide/README.md) | How to make an app. It is also [a website](https://osmait.github.io/gpuzi/), with a search |
 | [docs](docs/README.md) | Everything else that is written, and what each part is for |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to report an error or send a change |
 | [CHANGELOG.md](CHANGELOG.md) | What each version brought |

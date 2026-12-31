@@ -3,6 +3,7 @@ import About from '../components/About.astro';
 import Links from '../components/Links.astro';
 import Search from '../components/Search.astro';
 import { address, docs, github, start } from '../lib/docs';
+import { at } from '../lib/place';
 import Base from './Base.astro';
 
 interface Props {
@@ -19,11 +20,11 @@ const pages = (group: string): Link[] =>
     .filter((doc) => doc.group === group)
     .map((doc) => ({ name: doc.label, to: address(doc.slug, 'page'), slug: doc.slug }));
 const groups: [string, Link[]][] = [
-  ['Guide', [{ name: 'What to expect', to: '/docs/', slug: 'index' }, ...pages('Guide')]],
+  ['Guide', [{ name: 'What to expect', to: at('/docs/'), slug: 'index' }, ...pages('Guide')]],
   [
     'Reference',
     [
-      { name: 'API', to: '/docs/api/', slug: 'api' },
+      { name: 'API', to: at('/docs/api/'), slug: 'api' },
       ...pages('Reference'),
       { name: 'Changes', to: `${github}/blob/main/CHANGELOG.md` },
     ],
@@ -34,15 +35,15 @@ const groups: [string, Link[]][] = [
   ],
 ];
 const order = [start, ...docs.filter((doc) => doc.group === 'Guide')];
-const at = order.findIndex((doc) => doc.slug === slug);
-const before = at > 0 ? order[at - 1] : null;
-const after = at >= 0 ? order[at + 1] : null;
+const number = order.findIndex((doc) => doc.slug === slug);
+const before = number > 0 ? order[number - 1] : null;
+const after = number >= 0 ? order[number + 1] : null;
 const name = (doc: typeof start) => (doc.slug === 'index' ? 'What to expect' : doc.label);
 ---
 <Base title={`${title} · gpuzi`} about={about} markdown={address(slug, 'markdown')}>
   <header class="bar">
     <div class="top">
-      <a class="name" href="/">gpuzi</a>
+      <a class="name" href={at('/')}>gpuzi</a>
       <Search />
       <Links />
     </div>

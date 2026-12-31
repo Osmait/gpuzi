@@ -1,4 +1,7 @@
-<div class="search" hidden>
+---
+import { at } from '../lib/place';
+---
+<div class="search" data-rows={at('/search.json')} hidden>
   <label class="hidden" for="q">Search the documents</label>
   <input
     id="q" type="search" placeholder="Search the documents" autocomplete="off" spellcheck="false"
@@ -21,7 +24,7 @@
   box.hidden = false;
 
   function load() {
-    asked ??= fetch('/search.json').then((answer) => {
+    asked ??= fetch(box.dataset.rows!).then((answer) => {
       if (!answer.ok) throw new Error(String(answer.status));
       return answer.json();
     });

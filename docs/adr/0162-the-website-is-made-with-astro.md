@@ -13,6 +13,8 @@ Closes: nothing.
 3. **Only there may something be written in TypeScript.** The rule `script_language` goes on for the rest, and `tidy`
    does not look at what building the site leaves.
 4. **A document is written once.** The site reads the `.md` files of `docs`, and does not have a copy.
+5. **It is served by GitHub Pages.** `.github/workflows/site.yml` builds it after each push to `main`. When it does not
+   build, the one that was there stays.
 
 ## Why
 
@@ -23,5 +25,6 @@ our own in Zig would be one more program to take care of, which does not make gp
 ## Consequences
 
 - The site is written in another language, and `zig build ci` does not build it. A link of a document that goes nowhere
-  is still found by `tidy`, and a page that does not build is found when the site is.
+  is still found by `tidy`, and a page that does not build is found by GitHub after the push.
 - Its packages have to be renewed by hand.
+- It is in a folder of `osmait.github.io`, and robots only read the `robots.txt` of the first one, so it has none.

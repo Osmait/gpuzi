@@ -1,10 +1,11 @@
 ---
 import { github } from '../lib/docs';
+import { at } from '../lib/place';
 const path = Astro.url.pathname;
-const is_api = path === '/docs/api/';
+const is_api = path === at('/docs/api/');
 ---
 <nav aria-label="Site">
-  <a href="/docs/" aria-current={path.startsWith('/docs/') && !is_api ? 'true' : undefined}>Guide</a>
-  <a href="/docs/api/" aria-current={is_api ? 'page' : undefined}>API</a>
+  <a href={at('/docs/')} aria-current={path.startsWith(at('/docs/')) && !is_api ? 'true' : undefined}>Guide</a>
+  <a href={at('/docs/api/')} aria-current={is_api ? 'page' : undefined}>API</a>
   <a href={github}>GitHub</a>
 </nav>

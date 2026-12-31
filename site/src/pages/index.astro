@@ -18,6 +18,7 @@ import spring from '../films/spring.webp';
 import Base from '../layouts/Base.astro';
 import { address, github, guide_docs, read } from '../lib/docs';
 import { night } from '../lib/night';
+import { at } from '../lib/place';
 
 const about = 'A native UI framework for Zig, drawn by the graphics card. Say what changed, and the rest stays as it is.';
 const fetch_it = `zig fetch --save git+${github}`;
@@ -75,16 +76,16 @@ const lacks: [string, string][] = [
   ['Every system', 'It is made for Linux with Wayland. X11 and macOS are being tried, and Windows has only run in wine.'],
 ];
 ---
-<Base title="gpuzi: a native UI framework for Zig" about={about} markdown="/llms.txt">
+<Base title="gpuzi: a native UI framework for Zig" about={about} markdown={at('/llms.txt')}>
   <div class="hero">
     <i class="dawn" aria-hidden="true"></i>
-    <header class="top"><a class="name" href="/">gpuzi</a><Links /></header>
+    <header class="top"><a class="name" href={at('/')}>gpuzi</a><Links /></header>
     <main id="content">
       <div class="say">
         <h1><span>Say what changed.</span> <span>The rest stays as&nbsp;it&nbsp;is.</span></h1>
         <p>gpuzi is a native UI framework for Zig, drawn by the graphics card.</p>
         <div class="go">
-          <a class="first" href="/docs/start/">Make a first app</a>
+          <a class="first" href={at('/docs/start/')}>Make a first app</a>
           <button type="button" class="fetch" data-copy={fetch_it} aria-label={`Copy: ${fetch_it}`}>
             <code>zig fetch --save git+https://…/gpuzi</code><span aria-live="polite"></span>
           </button>
@@ -117,7 +118,7 @@ const lacks: [string, string][] = [
       <p>
         gpuzi thinks in the same way. A view is described again when it says that it changed. The layout, the letters
         and the shapes of all the others are kept, and nothing works them out again. When nothing changes, the app
-        sleeps. <a href="/docs/model/#when-a-view-is-described-again">When a view is described again</a>
+        sleeps. <a href={at('/docs/model/#when-a-view-is-described-again')}>When a view is described again</a>
       </p>
     </div>
     <Film film={notes_film} picture={notes} parts={notes_parts} pace={620} about="An editor of notes, with a list of three notes and a text with titles, bold words and a link" />
@@ -145,7 +146,7 @@ const lacks: [string, string][] = [
     </div>
     <p class="note">
       From <a href={`${blob}/examples/guide/menus.zig`}>menus.zig</a>. The pictures are of the same steps in a real
-      window. <a href="/docs/tools/">More about tests</a>
+      window. <a href={at('/docs/tools/')}>More about tests</a>
     </p>
   </section>
 

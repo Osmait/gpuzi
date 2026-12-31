@@ -5,7 +5,7 @@ folder ([ADR 0162](../docs/adr/0162-the-website-is-made-with-astro.md)). You nee
 
 ```sh
 npm ci --ignore-scripts
-npm run dev      # http://localhost:4321, and it follows what you change
+npm run dev      # http://localhost:4321/gpuzi/, and it follows what you change
 npm run build    # writes dist
 ```
 
@@ -24,11 +24,13 @@ npm run build    # writes dist
 
 ## For programs that read it
 
-`/llms.txt` lists every page, `/llms-full.txt` has all of them, and each page is also Markdown: `/docs/model/` is
+In the folder of the site, `/llms.txt` lists every page, `/llms-full.txt` has all of them, and each page is also Markdown: `/docs/model/` is
 `/docs/model.md`. The pages do not show it, because it is not for a person.
 
 ## Rules
 
 - It has no times and names no other framework, except that the model is inspired by GPUI.
-- In Vercel, the root directory is `site`, and the files outside of it have to be there too. Somewhere else,
-  `SITE_URL` says the address of the site.
+- It is in <https://osmait.github.io/gpuzi/>, and
+  [site.yml](../.github/workflows/site.yml) puts it there after each push to `main`. To have it somewhere else,
+  `SITE_URL` says its address, with a slash at the end. An address inside of the site goes through `at` of
+  `src/lib/place.ts`.

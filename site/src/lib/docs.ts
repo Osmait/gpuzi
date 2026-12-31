@@ -2,6 +2,7 @@
 // only source: a page and its `.md` come out of the same text.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { at } from './place';
 
 export const root = path.resolve(process.cwd(), '..');
 if (!existsSync(path.join(root, 'build.zig.zon'))) {
@@ -85,9 +86,9 @@ export const title_of = (text: string) => /^# (.+)$/m.exec(text)![1].replaceAll(
 
 /** Where a document is on the site, as a page or as Markdown. */
 export function address(slug: string, as: 'page' | 'markdown') {
-  if (slug === 'api') return as === 'page' ? '/docs/api/' : '/docs/api.txt';
-  if (as === 'markdown') return `/docs/${slug}.md`;
-  return slug === 'index' ? '/docs/' : `/docs/${slug}/`;
+  if (slug === 'api') return as === 'page' ? at('/docs/api/') : at('/docs/api.txt');
+  if (as === 'markdown') return at(`/docs/${slug}.md`);
+  return at(slug === 'index' ? '/docs/' : `/docs/${slug}/`);
 }
 
 const by_address = new Map([start, ...docs].map((doc) => [address(doc.slug, 'page'), doc]));

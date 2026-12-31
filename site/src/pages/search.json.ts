@@ -28,7 +28,7 @@ export async function GET() {
     });
   }
   for (const entry of api().entries) {
-    rows.push([`/docs/api/#${entry.id}`, 'API', entry.name, entry.lines.join(' ')]);
+    rows.push([`${address('api', 'page')}#${entry.id}`, 'API', entry.name, entry.lines.join(' ')]);
   }
   return new Response(JSON.stringify(rows), { headers: { 'Content-Type': 'application/json' } });
 }

@@ -1,6 +1,7 @@
 ---
 import Docs from '../../layouts/Docs.astro';
 import { api } from '../../lib/api';
+import { at } from '../../lib/place';
 
 const { entries } = api();
 const parts = entries.map((entry) => ({ id: entry.id, name: entry.name.replace(/^gpuzi\./, '') }));
@@ -11,7 +12,7 @@ const words = (line: string) => /^(\s*)(fn|const)( .*)$/.exec(line);
   <h1>API</h1>
   <p>
     Every name that an app can use, with its type. A check of the build holds this list against the code.{' '}
-    <a href="/docs/">The guide</a> says how to use them.
+    <a href={at('/docs/')}>The guide</a> says how to use them.
   </p>
   {
     entries.map((entry) => (

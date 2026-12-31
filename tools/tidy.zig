@@ -64,11 +64,11 @@ pub const Report = struct {
 };
 
 const file_size_max = 1 << 20;
-/// `experiments` and `.claude` hold other branches, checked out for convenience. The last four are
+/// `experiments` and `.claude` hold other branches, checked out for convenience. The last three are
 /// what building the website leaves (ADR 0162).
 const skipped = [_][]const u8{
     ".claude", ".git",         ".zig-cache", "experiments", "zig-out", "zig-pkg",
-    ".astro",  "node_modules", "dist",       ".vercel",
+    ".astro",  "node_modules", "dist",
 };
 
 pub fn main(init: std.process.Init) !void {

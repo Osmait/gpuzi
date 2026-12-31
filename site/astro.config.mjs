@@ -1,13 +1,11 @@
 import { satteri } from '@astrojs/markdown-satteri';
 import { defineConfig } from 'astro/config';
 import { night } from './src/lib/night.ts';
-
-// Vercel says where the site is. Somewhere else, `SITE_URL` does.
-const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-const site = process.env.SITE_URL ?? (host ? `https://${host}` : 'http://localhost:4321');
+import { place } from './src/lib/place.ts';
 
 export default defineConfig({
-  site,
+  site: place.origin,
+  base: place.pathname,
   trailingSlash: 'always',
   markdown: {
     // The documents are shown as they are written: no curly quotes in what somebody may copy.

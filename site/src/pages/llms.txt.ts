@@ -1,8 +1,8 @@
-import type { APIRoute } from 'astro';
 import { address, docs, github, title_of, read, version, zig } from '../lib/docs';
+import { place, whole } from '../lib/place';
 
-export const GET: APIRoute = ({ site }) => {
-  const to = (path: string) => new URL(path, site).href;
+export const GET = () => {
+  const to = (path: string) => place.origin + path;
   const groups = [...new Set(docs.map((doc) => doc.group))].map((group) => {
     const lines = docs
       .filter((doc) => doc.group === group)
@@ -20,7 +20,7 @@ export const GET: APIRoute = ({ site }) => {
 - Version ${version}, before 1.0: a new version may break something. It needs Zig ${zig} and no other version.
 - Linux with Wayland is what it is made for. X11 and macOS are being tried. Windows has only run in wine.
 - Add it with \`zig fetch --save git+${github}\`. The license is Apache 2.0.
-- [Everything in one file](${to('/llms-full.txt')}), and [the code](${github}) with
+- [Everything in one file](${whole('/llms-full.txt')}), and [the code](${github}) with
   [an example for each page of the guide](${github}/tree/main/examples/guide).
 
 ${groups.join('\n\n')}
