@@ -734,7 +734,7 @@ pub const Surface = struct {
         surface.push_input(.focus_gained);
         const flags = send(usize, objc.class("NSEvent"), "modifierFlags", .{});
         const held = @as(Flags, @bitCast(@as(u64, flags))).held();
-        surface.push_input(.{ .modifiers_changed = held });
+        surface.tell_held(held);
         const has_caps_lock = @as(Flags, @bitCast(@as(u64, flags))).caps_lock;
         surface.push_input(.{ .caps_lock_changed = has_caps_lock });
     }
@@ -766,10 +766,21 @@ pub const Surface = struct {
         surface.push_input(.{ .key_pressed = pressed });
     }
 
+    fn tell_held(surface: *Surface, held: stdx.Modifiers) void {
+        surface.note_held(held);
+        surface.push_input(.{ .modifiers_changed = held });
+    }
+
+    fn note_held(surface: *Surface, held: stdx.Modifiers) void {
+        if (std.meta.eql(held, surface.owner.held)) return;
+        surface.owner.held = held;
+        surface.owner.ends_inertia = true;
+    }
+
     fn modifier_changed(surface: *Surface, event: Id) void {
         const code = send(c_ushort, event, "keyCode", .{});
         const flags = flags_of(event);
-        surface.push_input(.{ .modifiers_changed = flags.held() });
+        surface.tell_held(flags.held());
         surface.push_input(.{ .caps_lock_changed = flags.caps_lock });
         const is_down = keys.is_down(code, flags) orelse return;
         const key = keys.key_of(code) orelse return;
@@ -780,6 +791,11 @@ pub const Surface = struct {
     }
 
     fn scrolled(surface: *Surface, view: Id, event: Id) void {
+        // The system goes on after the fingers went away. With other keys held that would be
+        // something else, as to make larger what was going down, and nobody asked for it.
+        const is_inertia = send(usize, event, "momentumPhase", .{}) != 0;
+        if (!is_inertia) surface.owner.ends_inertia = false;
+        if (surface.owner.ends_inertia) return;
         const is_exact = objc.is_yes(send(objc.Bool, event, "hasPreciseScrollingDeltas", .{}));
         const unit: f64 = if (is_exact) 1 else wheel_line;
         // AppKit says how the content moves, and gpuzi how far the view goes.
@@ -1335,6 +1351,8 @@ fn on_focus(view: Id, _: Selector, _: Id) callconv(.c) void {
 fn on_blur(view: Id, _: Selector, _: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
     surface.owner.input_method.leave(view);
+    // For the app no key is held without the focus.
+    surface.note_held(.{});
     surface.push_input(.focus_lost);
 }
 

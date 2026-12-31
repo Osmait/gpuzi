@@ -2853,6 +2853,13 @@
             .elsewhere = "`move_rows` stopped it with a caret after the end of the text, and now it is brought to the end. No other call of an app looks at a number that way. The absurd values only tried what a view describes and 5 of the 13 controls: now they try all, their functions, and 21 kinds of calls",
             .general = .{ .check = "misuse.goes_on" },
         },
+        .{
+            .what = "On a Mac, a key such as ctrl that was pressed while the inertia of a flick went on made larger what was under the pointer, and shift sent it sideways",
+            .class = .platform,
+            .checks = .{"mac_test.mac only: the inertia of the wheel ends once other keys are held than with the fingers"},
+            .elsewhere = "The inertia also goes to whatever is under the pointer now, and not to what the fingers moved: to repair it the event has to say that it is inertia, which is a proposal. Wayland and X11 leave the inertia to the app, and gpuzi has none",
+            .general = .{ .none = "what the wheel does after the fingers went away is only of a Mac, and no simulation has a trackpad" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

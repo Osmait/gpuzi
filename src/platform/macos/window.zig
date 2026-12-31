@@ -76,6 +76,10 @@ pub const MacWindow = struct {
     /// Null for an app that neither drags nor takes what is dragged.
     drag: ?MacDrag = null,
     input_method: InputMethod,
+    /// The keys that the app knows to be held, in whichever of its windows has the focus.
+    held: stdx.Modifiers = .{},
+    /// They are not the ones of when the fingers last turned the wheel.
+    ends_inertia: bool = false,
     /// What a title bar of the app asks of the system.
     title_bar: TitleBar = .{},
     around: MacSurroundings = .{},

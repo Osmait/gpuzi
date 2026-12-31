@@ -7,6 +7,7 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const MacWindow = @import("window.zig").MacWindow;
 const Surface = @import("surface.zig").Surface;
+const cf = @import("core_foundation.zig");
 const platform_input = @import("../input.zig");
 const objc = stdx.objc;
 const send = objc.send;
@@ -577,4 +578,72 @@ test "mac only: a dialog is over the first window while both are on the screen" 
     case.window.close_window(dialog);
     const children = send(Id, first, "childWindows", .{});
     try expect_equal(0, send(usize, children, "count", .{}));
+}
+
+const turned_by_fingers: i64 = 0;
+const turned_by_inertia: i64 = 2;
+const field_is_exact: u32 = 88;
+const field_inertia: u32 = 123;
+extern fn CGEventCreateScrollWheelEvent2(
+    source: ?cf.Ref,
+    unit: u32,
+    count: u32,
+    down: i32,
+    across: i32,
+    other: i32,
+) callconv(.c) ?cf.Ref;
+extern fn CGEventSetIntegerValueField(event: cf.Ref, field: u32, value: i64) callconv(.c) void;
+
+/// How many times the app hears that the wheel turned, after the trackpad says so once.
+fn turn(case: *Case, inertia: i64) !u32 {
+    const event = CGEventCreateScrollWheelEvent2(null, 0, 1, -20, 0, 0) orelse
+        return error.NoEvent;
+    defer cf.CFRelease(event);
+    CGEventSetIntegerValueField(event, field_is_exact, 1);
+    CGEventSetIntegerValueField(event, field_inertia, inertia);
+    const turned = send(Id, objc.class("NSEvent"), "eventWithCGEvent:", .{event});
+    send(void, case.surface().view, "scrollWheel:", .{turned});
+    var count: u32 = 0;
+    while (case.queue.pop()) |entry| switch (entry.event) {
+        .input => |input| if (input == .scrolled) {
+            count += 1;
+        },
+        else => {},
+    };
+    return count;
+}
+
+fn hold(case: *Case, flags: usize) void {
+    const name = "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:" ++
+        "characters:charactersIgnoringModifiers:isARepeat:keyCode:";
+    const flags_changed: usize = 12;
+    const control_code: c_ushort = 59;
+    const nothing = objc.string("");
+    const event = send(Id, objc.class("NSEvent"), name, .{
+        flags_changed, objc.Point{ .x = 0, .y = 0 }, flags,   @as(f64, 0),         @as(isize, 0),
+        @as(Id, null), nothing,                      nothing, objc.bool_of(false), control_code,
+    });
+    send(void, case.surface().view, "flagsChanged:", .{event});
+}
+
+test "mac only: the inertia of the wheel ends once other keys are held than with the fingers" {
+    const control: usize = 1 << 18;
+    const caps_lock: usize = 1 << 16;
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    try expect_equal(1, try turn(&case, turned_by_fingers));
+    try expect_equal(1, try turn(&case, turned_by_inertia));
+    // It changes nothing of what the wheel does.
+    hold(&case, caps_lock);
+    try expect_equal(1, try turn(&case, turned_by_inertia));
+    // With this one it could make larger what was only going down.
+    hold(&case, control);
+    try expect_equal(0, try turn(&case, turned_by_inertia));
+    // And when it was making it larger, it would go down once the key goes up.
+    try expect_equal(1, try turn(&case, turned_by_fingers));
+    try expect_equal(1, try turn(&case, turned_by_inertia));
+    hold(&case, 0);
+    try expect_equal(0, try turn(&case, turned_by_inertia));
+    try expect_equal(1, try turn(&case, turned_by_fingers));
 }
