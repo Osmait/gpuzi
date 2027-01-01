@@ -481,9 +481,13 @@ pub const ScrollSystem = struct {
         const x, const y = if (is_across) .{ along, beside } else .{ beside, along };
         const grabbed = system.frame.thumb_at(x, y) orelse return error.NoBar;
         const moved: [2]f32 = if (is_across) .{ distance, 0 } else .{ 0, distance };
-        system.frame.drag_thumb(grabbed, x + moved[0], y + moved[1]);
+        const to: [2]f32 = .{ x + moved[0], y + moved[1] };
+        system.frame.drag_thumb(grabbed, to[0], to[1]);
         const position = if (is_across) &system.list_across else &system.list;
-        const further = distance / bar.travel * position.offset_max();
+        // A pointer is at a place of 32 bits: it goes a little less or more than it was asked. With
+        // a list of millions of pixels behind a bar of seven, that is seen.
+        const went: f64 = if (is_across) @as(f64, to[0]) - x else @as(f64, to[1]) - y;
+        const further = went / bar.travel * position.offset_max();
         _ = position.move(further);
         // The frame only knows how far the bar goes in 32 bits. Half a pixel may round either way,
         // so from here on the model has what the frame has.
