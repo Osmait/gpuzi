@@ -11,6 +11,15 @@ pub const ColorScheme = enum(u8) {
     light,
 };
 
+/// Whether the desktop shows the notices of the app. The person may still have them silenced.
+pub const NoticeAccess = enum(u8) {
+    /// Nobody said it yet. A Mac asks the person with the first notice.
+    unknown,
+    allowed,
+    /// The person said no, or nothing on this computer shows them.
+    blocked,
+};
+
 /// How hot the computer is. An app that draws a lot does less from `serious` on.
 pub const Heat = enum(u8) { usual, fair, serious, critical };
 

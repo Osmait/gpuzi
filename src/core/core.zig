@@ -84,6 +84,7 @@ pub const WindowPicture = @import("stdx").WindowPicture;
 pub const WindowState = @import("stdx").WindowState;
 pub const TitleButtons = @import("stdx").TitleButtons;
 pub const Heat = @import("stdx").Heat;
+pub const NoticeAccess = @import("stdx").NoticeAccess;
 pub const Secret = @import("stdx").Secret;
 pub const ScreenAsked = @import("stdx").ScreenAsked;
 pub const ScreenNews = @import("stdx").ScreenNews;

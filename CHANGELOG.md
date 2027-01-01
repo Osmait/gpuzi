@@ -9,6 +9,8 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Added**
 
+- `Context.notice_access` says whether the desktop shows the notices of the app, so that it can tell a person who
+  waits for one that will not come. The app asks for it with `.hears_notice_access = true`.
 - `Context.set_badge` shows a count on the app icon on macOS and on Linux docks that support it.
 - `Notice.sound` lets an app ask for a short system sound or for silence.
 - The guide has a whole window without a strip for its title, with the three buttons of a Mac inside of its side bar.

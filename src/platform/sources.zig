@@ -50,6 +50,9 @@ pub const Sources = struct {
         /// To hear when the computer sleeps and wakes up, how hot it is, and whether it saves
         /// energy. On Linux that is one more connection.
         hears_power: bool = false,
+        /// To hear whether the desktop shows the notices of the app. On a Mac the system is asked
+        /// again each time that the person comes back to the app.
+        hears_notice_access: bool = false,
         /// The room for `Context.show_tray`. Null for an app without an icon in the tray.
         tray: ?stdx.TrayOptions = null,
         /// How many `Context.ask_global_shortcuts` may ask for, up to 64.
@@ -86,6 +89,7 @@ pub const Sources = struct {
             .windows = options.windows,
             .address = options.linux.session_bus,
             .hears_power = wanted_desktop.hears_power,
+            .hears_notice_access = wanted_desktop.hears_notice_access,
             .system_address = options.linux.system_bus,
             .tray = wanted_desktop.tray,
             .global_shortcuts = wanted_desktop.global_shortcuts,

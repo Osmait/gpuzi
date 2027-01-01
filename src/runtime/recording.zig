@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 13;
+pub const version = 14;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const hidden_shift = 2;
@@ -349,6 +349,7 @@ pub const Recording = struct {
                 recording.put(u8, @backingInt(button));
             },
             .heat => |heat| recording.put(u8, @backingInt(heat)),
+            .notice_access => |access| recording.put(u8, @backingInt(access)),
             .keyboard_layout => |name| recording.put_short(name),
             .menu => |action| {
                 recording.put(u64, action.group);
@@ -579,6 +580,7 @@ pub const Reader = struct {
                 return .{ .title_buttons = .{ .left = buttons[0..3].*, .right = buttons[3..].* } };
             },
             .heat => .{ .heat = try reader.option(stdx.Heat) },
+            .notice_access => .{ .notice_access = try reader.option(stdx.NoticeAccess) },
             .keyboard_layout => .{ .keyboard_layout = try reader.short() },
             .menu => .{ .menu = .{
                 .group = try reader.int(u64),

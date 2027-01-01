@@ -81,6 +81,7 @@ gpuzi.Context(T): struct, used through its functions
   fn title_buttons(*const Context(T)) TitleButtons
   fn saves_power(*const Context(T)) bool
   fn heat(*const Context(T)) Heat
+  fn notice_access(*const Context(T)) NoticeAccess
   fn keyboard_layout(*const Context(T)) []const u8
   fn display(*const Context(T), u8) ?Display
   fn set_shortcuts(*Context(T), []const Shortcut) error{ShortcutsFull}!void
@@ -1314,6 +1315,11 @@ gpuzi.Heat: enum
   .serious
   .critical
 
+gpuzi.NoticeAccess: enum
+  .unknown
+  .allowed
+  .blocked
+
 gpuzi.Secret: struct
   account: []const u8
   secret: []const u8
@@ -1827,6 +1833,7 @@ gpuzi.testing.DesktopNews: union
   sleeps: bool
   saves_power: bool
   heat: Heat
+  notice_access: NoticeAccess
   secret: testing.DesktopNews.secret
   keyboard_layout: []const u8
   display: testing.DesktopNews.display
@@ -2801,6 +2808,7 @@ gpuzi.low.Sources.DesktopOptions: struct
   name: []const u8
   id: []const u8
   hears_power: bool
+  hears_notice_access: bool
   tray: ?TrayOptions
   global_shortcuts: u8
 

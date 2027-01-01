@@ -530,6 +530,13 @@ pub fn Context(comptime T: type) type {
             return if (context.reads_desktop()) context.inner.heat else .usual;
         }
 
+        /// Whether the desktop shows the notices of the app, so that it can say when they do not
+        /// arrive. The app says in `Sources.DesktopOptions.hears_notice_access` that it wants to
+        /// know.
+        pub fn notice_access(context: *const Self) stdx.NoticeAccess {
+            return if (context.reads_desktop()) context.inner.notice_access else .unknown;
+        }
+
         /// The name of what the keyboard writes with, such as "English (US)". Empty until a desktop
         /// says it.
         pub fn keyboard_layout(context: *const Self) []const u8 {
@@ -1105,6 +1112,7 @@ pub const Store = struct {
     title_buttons: stdx.TitleButtons = .{},
     saves_power: bool = false,
     heat: stdx.Heat = .usual,
+    notice_access: stdx.NoticeAccess = .unknown,
     keyboard_layout: stdx.ShortName = .{},
     displays: [stdx.displays_max]?stdx.Display = @splat(null),
     /// Null for an app that asks the desktop for nothing.

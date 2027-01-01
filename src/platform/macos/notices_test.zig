@@ -23,6 +23,10 @@ const Permission = extern struct {
     head: [2]usize,
     invoke: *const fn (*const anyopaque, objc.Bool, Id) callconv(.c) void,
 };
+const Settings = extern struct {
+    head: [2]usize,
+    invoke: *const fn (*const anyopaque, Id) callconv(.c) void,
+};
 const Added = extern struct {
     head: [2]usize,
     invoke: *const fn (*const anyopaque, Id) callconv(.c) void,
@@ -35,6 +39,9 @@ const Center = struct {
     var options: usize = 0;
     var asked_count: u32 = 0;
     var permission: ?*const anyopaque = null;
+    /// What the system says when it is asked, and how many times it was.
+    var status: isize = 0;
+    var status_count: u32 = 0;
     var requests: Id = null;
     var added: ?*const anyopaque = null;
     var categories: Id = null;
@@ -58,6 +65,12 @@ const Center = struct {
                 .name = "addNotificationRequest:withCompletionHandler:",
                 .types = on_two,
                 .function = @ptrCast(&add),
+            },
+            .{ .name = "authorizationStatus", .types = "q@:", .function = @ptrCast(&status_of) },
+            .{
+                .name = "getNotificationSettingsWithCompletionHandler:",
+                .types = "v@:@?",
+                .function = @ptrCast(&say_status),
             },
             .{
                 .name = "setNotificationCategories:",
@@ -93,6 +106,16 @@ const Center = struct {
         added = _Block_copy(handler);
     }
 
+    /// The center is its own settings.
+    fn say_status(itself: Id, _: objc.Selector, block: *const Settings) callconv(.c) void {
+        status_count += 1;
+        block.invoke(block, itself);
+    }
+
+    fn status_of(_: Id, _: objc.Selector) callconv(.c) isize {
+        return status;
+    }
+
     fn set_categories(_: Id, _: objc.Selector, all: Id) callconv(.c) void {
         objc.release(categories);
         categories = objc.retain(all);
@@ -110,6 +133,8 @@ const Center = struct {
         object = send(Id, send(Id, class(), "alloc", .{}), "init", .{});
         requests = send(Id, send(Id, objc.class("NSMutableArray"), "alloc", .{}), "init", .{});
         asked_count = 0;
+        status = 0;
+        status_count = 0;
         removed_size = 0;
     }
 
@@ -316,6 +341,42 @@ test "mac notices: the person is asked with the first one, and it is shown as it
     const name = "userNotificationCenter:willPresentNotification:withCompletionHandler:";
     send(void, Center.delegate, name, .{ Center.object, @as(Id, null), &block });
     try expect_equal(8 | 16, Response.options);
+}
+
+test "mac notices: an app that wants to know hears whether they are shown, and nobody is asked" {
+    const allocator = std.testing.allocator;
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    // Who does not want to know asks the system for nothing.
+    try expect_equal(0, Center.status_count);
+    case.desktop.deinit(allocator);
+    case.desktop = try .init(allocator, .{ .name = "test", .hears_notice_access = true });
+    case.desktop.notices.find_center = &Center.find;
+    while (case.news()) |news| try expect(news != .notice_access);
+    try expect_equal(1, Center.status_count);
+    const others = send(Id, objc.class("NSNotificationCenter"), "defaultCenter", .{});
+    const came_back = objc.string("NSApplicationDidBecomeActiveNotification");
+    for ([_]isize{ 1, 2, 1, 3, 1, 4 }) |status| {
+        Center.status = status;
+        send(void, others, "postNotificationName:object:", .{ came_back, @as(Id, null) });
+        const wanted: stdx.NoticeAccess = if (status == 1) .blocked else .allowed;
+        try expect_equal(wanted, case.news().?.notice_access);
+        try expect_equal(null, case.news());
+    }
+    try expect_equal(0, Center.asked_count);
+    // What the person answers to the first notice says it too.
+    const ticket = case.desktop.show_notice(.{ .title = "News" });
+    try Center.answer(false);
+    try expect_equal(.blocked, case.news().?.notice_access);
+    try expect_equal(ticket, case.news().?.notice.ticket);
+    // Without a center nobody shows them.
+    case.desktop.deinit(allocator);
+    case.desktop = try .init(allocator, .{ .name = "test", .hears_notice_access = true });
+    const access = while (case.news()) |news| {
+        if (news == .notice_access) break news.notice_access;
+    } else return error.NothingWasSaid;
+    try expect_equal(.blocked, access);
 }
 
 test "mac notices: only the one that asks for a sound gets it, also in front" {

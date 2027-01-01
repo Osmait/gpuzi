@@ -216,6 +216,19 @@ The person can turn sounds off.
   `.system` asks for the default sound, also when the app is in front.
 - On Windows, `.system` plays the system information sound. The notice itself still closes at once.
 
+### Whether notices arrive
+
+An app that calls the person should say when it cannot. With `.hears_notice_access = true` in the options of the
+desktop, `context.notice_access()` is `.allowed`, `.blocked`, or `.unknown` until somebody says it. A view that reads
+it is described again when it changes.
+
+- On Linux it is `.blocked` when no program shows notices, and changes when one starts or ends.
+- On a Mac it is what the person chose, and it is read again each time that they come back to the app. It is
+  `.unknown` until the first notice, because that is when the system asks them. Without a bundle it is `.blocked`.
+- On Windows it is `.blocked`, as gpuzi shows no notices there yet.
+
+`.allowed` is no promise: the person may have them silenced for a while, and no desktop tells that to an app.
+
 ### A number on the icon
 
 A chat app can call `context.set_badge(unread)` with a `u32` count and `context.set_badge(0)` when
@@ -255,6 +268,7 @@ A view that reads one of these is described again when it changes. All of them n
 | `context.reduces_motion()` | Whether what moves should be still |
 | `context.saves_power()` | Whether to spend as little as possible. Needs `.hears_power = true` |
 | `context.heat()` | How hot the computer is, only on a Mac. Needs `.hears_power = true` |
+| `context.notice_access()` | Whether notices are shown. Needs `.hears_notice_access = true` |
 | `context.keyboard_layout()` | What the keyboard writes with, such as "English (US)" |
 | `context.display(number)` | A screen: its name, place, size, scale and speed |
 | `context.title_buttons()` | Which buttons a title bar has, and at which side |

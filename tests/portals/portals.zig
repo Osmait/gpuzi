@@ -40,8 +40,12 @@ var sound: gpuzi.Notice.Sound = .automatic;
 var leaves = false;
 
 /// What the view read the last time that it was described.
-var seen: struct { text_scale: f32 = 0, buttons: gpuzi.TitleButtons = .{}, saves: bool = false } =
-    .{};
+var seen: struct {
+    text_scale: f32 = 0,
+    buttons: gpuzi.TitleButtons = .{},
+    saves: bool = false,
+    notices: gpuzi.NoticeAccess = .unknown,
+} = .{};
 
 /// Each row asks for one thing.
 const Asker = struct {
@@ -103,6 +107,7 @@ const Asker = struct {
             .text_scale = context.text_scale(),
             .buttons = context.title_buttons(),
             .saves = context.saves_power(),
+            .notices = context.notice_access(),
         };
         try builder.open(.{ .style = .{ .direction = .column } });
         for (std.enums.values(Wish)) |wish| try builder.leaf(.{
@@ -202,6 +207,7 @@ const Case = struct {
                     .name = "Asker",
                     .id = "org.example.Asker",
                     .hears_power = system != null,
+                    .hears_notice_access = true,
                 },
                 // This desktop has no screen reader to talk to.
                 .voice = null,
@@ -850,6 +856,47 @@ fn sounds(gpa: std.mem.Allocator) !void {
     try std.testing.expectEqualStrings(prefix ++ " | -1", desk.asked());
 }
 
+/// Whether somebody shows the notices, each time that it changes.
+fn notice_access(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    const expect_access = struct {
+        fn expect_access(wanted: gpuzi.NoticeAccess) !void {
+            try std.testing.expectEqual(wanted, seen.notices);
+        }
+    }.expect_access;
+    try expect_access(.unknown);
+    try desk.capabilities(&.{"body"});
+    try case.hear();
+    try expect_access(.allowed);
+    // It ended, and another one takes its place, which has to say it.
+    desk.change_owner(notifier_name, "");
+    try case.hear();
+    try expect_access(.blocked);
+    desk.start_owner(notifier_name, Desk.portal_sender);
+    try case.hear();
+    try expect_access(.blocked);
+    try desk.capabilities(&.{});
+    try case.hear();
+    try expect_access(.allowed);
+    // Nobody has the name, and nobody can start it.
+    desk.change_owner(notifier_name, "");
+    desk.start_owner(notifier_name, Desk.portal_sender);
+    try case.hear();
+    desk.refuse_capabilities("org.freedesktop.DBus.Error.Spawn.ExecFailed");
+    try case.hear();
+    try expect_access(.blocked);
+    // One that does not know the question shows them too.
+    desk.change_owner(notifier_name, "");
+    desk.start_owner(notifier_name, Desk.portal_sender);
+    try case.hear();
+    desk.refuse_capabilities("org.freedesktop.DBus.Error.UnknownMethod");
+    try case.hear();
+    try expect_access(.allowed);
+}
+
 fn notices(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
     try case.init(gpa);
@@ -1250,6 +1297,7 @@ pub fn main(init: std.process.Init) !void {
     try dialogs_given_up(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try sounds(gpa);
+    try notice_access(gpa);
     try notices(gpa);
     try closes_too_late(gpa);
     std.debug.print("portals: notices are shown, pressed, taken away and closed\n", .{});

@@ -67,6 +67,7 @@ pub const MacDesktop = struct {
     /// Hears that the person changed what they prefer. Null until the first wait.
     listener: Id = null,
     hears_power: bool,
+    hears_notice_access: bool,
     /// The question that the keychain has.
     secret_job: ?*SecretJob = null,
 
@@ -79,11 +80,14 @@ pub const MacDesktop = struct {
         if (is_own) asked.address = "";
         // Nor of a second one.
         if (is_own) asked.hears_power = false;
+        // The center of the system says it, not a bus.
+        if (is_own) asked.hears_notice_access = false;
         return .{
             .books = try .init(allocator, asked),
             .is_own = is_own,
             .is_scripted = options.is_scripted,
             .hears_power = is_own and options.hears_power,
+            .hears_notice_access = is_own and options.hears_notice_access,
         };
     }
 
@@ -401,6 +405,7 @@ pub const MacDesktop = struct {
                 .function = @ptrCast(&on_appearance),
             },
             .{ .name = "motionChanged:", .types = "v@:@", .function = @ptrCast(&on_motion) },
+            .{ .name = "cameBack:", .types = "v@:@", .function = @ptrCast(&on_return) },
             .{ .name = "willSleep:", .types = "v@:@", .function = @ptrCast(&on_sleep) },
             .{ .name = "didWake:", .types = "v@:@", .function = @ptrCast(&on_wake) },
             .{ .name = "powerSaid:", .types = "v@:@", .function = @ptrCast(&on_power_said) },
@@ -423,6 +428,30 @@ pub const MacDesktop = struct {
         desktop.read_scheme();
         desktop.read_motion();
         if (desktop.hears_power) desktop.listen_to_power(center);
+        if (desktop.hears_notice_access) desktop.listen_to_access();
+    }
+
+    /// The person changes it in the settings of the system, so it is asked again when they come
+    /// back to the app.
+    fn listen_to_access(desktop: *MacDesktop) void {
+        const others = send(Id, objc.class("NSNotificationCenter"), "defaultCenter", .{});
+        send(void, others, "addObserver:selector:name:object:", .{
+            desktop.listener,
+            objc.selector("cameBack:"),
+            objc.string("NSApplicationDidBecomeActiveNotification"),
+            @as(Id, null),
+        });
+        desktop.ask_access();
+    }
+
+    fn ask_access(desktop: *MacDesktop) void {
+        if (desktop.notices.ask_access()) {
+            desktop.own_hearers();
+        } else desktop.hear_access(.blocked);
+    }
+
+    pub fn hear_access(desktop: *MacDesktop, access: stdx.NoticeAccess) void {
+        if (desktop.hears_notice_access) desktop.books.notice_access.hear(access);
     }
 
     fn listen_to_power(desktop: *MacDesktop, workspace_center: Id) void {
@@ -483,6 +512,13 @@ fn on_appearance(
 ) callconv(.c) void {
     const desktop = objc.owner_of(MacDesktop, listener) orelse return;
     desktop.read_scheme();
+    post_wake(shared_application());
+}
+
+fn on_return(listener: Id, _: objc.Selector, _: Id) callconv(.c) void {
+    const desktop = objc.owner_of(MacDesktop, listener) orelse return;
+    desktop.ask_access();
+    // Without a center it is known at once.
     post_wake(shared_application());
 }
 

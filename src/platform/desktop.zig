@@ -71,6 +71,8 @@ pub const DesktopNews = union(enum(u8)) {
     /// The person, or a battery that is almost empty, wants less energy spent.
     saves_power: bool,
     heat: stdx.Heat,
+    /// Whether what the app shows as a notice is shown.
+    notice_access: stdx.NoticeAccess,
     /// `told` is what `stdx.Secret.parse` reads, and only when something was found.
     secret: struct { answer: stdx.SecretAnswer, told: []const u8 = "" },
     /// These two come from `Surroundings`, which keeps what they say until the next one. A name
@@ -155,6 +157,8 @@ pub const Desktop = struct {
     power_news: PowerNews = .{},
     heat: stdx.Heat = .usual,
     heat_is_news: bool = false,
+    hears_notice_access: bool,
+    notice_access: Setting(stdx.NoticeAccess) = .{ .value = .unknown },
     secrets: Secrets = .{},
     /// Whether another process of the app was here before, and what others give this one to open.
     instance: Instance,
@@ -202,6 +206,8 @@ pub const Desktop = struct {
         address: ?[]const u8 = null,
         /// Whether the app hears when the computer sleeps, and whether it saves energy.
         hears_power: bool = false,
+        /// Whether the app hears if somebody shows its notices.
+        hears_notice_access: bool = false,
         /// Null for the bus of the system.
         system_address: ?[]const u8 = null,
         /// Null for an app without an icon in the tray.
@@ -280,6 +286,7 @@ pub const Desktop = struct {
             .name = options.name,
             .id = options.id,
             .is_scripted = options.is_scripted,
+            .hears_notice_access = options.hears_notice_access,
             .dialogs = dialogs,
             .instance = instance,
             .power = power,
@@ -303,8 +310,10 @@ pub const Desktop = struct {
 
     fn connect(desktop: *Desktop, address: ?[]const u8) void {
         var room: [256]u8 = undefined;
-        const found = address orelse session_address(&room) orelse return;
-        if (desktop.bus.connect(found)) desktop.greet();
+        if (address orelse session_address(&room)) |found| {
+            if (desktop.bus.connect(found)) return desktop.greet();
+        }
+        desktop.hear_access(.blocked);
     }
 
     /// The first questions, once there is somebody to ask.
@@ -656,6 +665,11 @@ pub const Desktop = struct {
         desktop.badge_count = count;
     }
 
+    /// What the desktop says of the notices of the app, for one that wants to know.
+    pub fn hear_access(desktop: *Desktop, access: stdx.NoticeAccess) void {
+        if (desktop.hears_notice_access) desktop.notice_access.hear(access);
+    }
+
     /// A notice does not wait for this answer. Until then it asks for no sound.
     fn ask_capabilities(desktop: *Desktop) void {
         var draft = desktop.bus.start(.{
@@ -852,6 +866,8 @@ pub const Desktop = struct {
         if (std.mem.eql(u8, name, notifier)) {
             if (had_owner) desktop.give_up_notices();
             desktop.notifier_owner.keep(owner);
+            // The next one says it in its answer.
+            if (owner.len == 0) desktop.hear_access(.blocked);
             // The first owner may have started because of the question itself.
             if (owner.len > 0 and desktop.capabilities_asked == null) desktop.ask_capabilities();
         }
@@ -938,10 +954,12 @@ pub const Desktop = struct {
         var body = message.body;
         if (message.head.answers(desktop.capabilities_asked)) {
             desktop.capabilities_asked = null;
+            const owner = &desktop.notifier_owner;
+            if (is_good and owner.size > 0 and !owner.said(&message.head)) return;
+            // One that is there and does not know the question shows notices too.
+            const is_there = is_good or !is_absent(message.head.failure);
+            desktop.hear_access(if (is_there) .allowed else .blocked);
             if (!is_good or !std.mem.eql(u8, message.head.signature, "as")) return;
-            if (desktop.notifier_owner.size > 0 and !desktop.notifier_owner.said(&message.head)) {
-                return;
-            }
             var names = try body.open(.array);
             while (names.has_more()) {
                 if (std.mem.eql(u8, try names.string(), "sound")) desktop.has_sound = true;
@@ -1094,6 +1112,7 @@ pub const Desktop = struct {
         if (desktop.is_scripted) return;
         desktop.give_up_dialogs();
         desktop.give_up_notices();
+        desktop.hear_access(.blocked);
         desktop.secrets.give_up();
         desktop.instance.give_up();
         if (desktop.tray) |*tray| desktop.tray_item.give_up(tray);
@@ -1250,6 +1269,9 @@ pub const Desktop = struct {
         if (power.woke) return .{ .sleeps = false };
         if (power.saving_is_news) return .{ .saves_power = power.is_saving };
         if (desktop.heat_is_news) return .{ .heat = desktop.heat };
+        if (desktop.notice_access.is_news) {
+            return .{ .notice_access = desktop.notice_access.value };
+        }
         const secrets = &desktop.secrets;
         if (secrets.state == .answered) return .{ .secret = .{
             .answer = secrets.answer,
@@ -1324,6 +1346,7 @@ pub const Desktop = struct {
                 if (desktop.is_scripted) desktop.heat = heat;
                 if (desktop.heat == heat) desktop.heat_is_news = false;
             },
+            .notice_access => |access| desktop.notice_access.told(access, desktop.is_scripted),
             // Nothing of them is kept here.
             .keyboard_layout, .menu => {},
             // On a Mac they come from the window, and then there are none here.
@@ -1374,6 +1397,18 @@ pub const Desktop = struct {
         return desktop.dialogs[window.index()].state != .idle;
     }
 };
+
+/// Whether a failure says that nobody has the name that was called, and that nobody can start it.
+fn is_absent(failure: []const u8) bool {
+    const errors = "org.freedesktop.DBus.Error.";
+    if (!std.mem.startsWith(u8, failure, errors)) return false;
+    const why = failure[errors.len..];
+    return std.mem.startsWith(u8, why, "Spawn.") or for ([_][]const u8{
+        "ServiceUnknown", "NameHasNoOwner", "Disconnected", "AccessDenied",
+    }) |name| {
+        if (std.mem.eql(u8, why, name)) break true;
+    } else false;
+}
 
 const text_max = 1 << 10;
 

@@ -876,6 +876,11 @@ pub const Desk = struct {
         desk.capabilities_serial = 0;
     }
 
+    pub fn refuse_capabilities(desk: *Desk, failure: []const u8) void {
+        desk.refuse_with(desk.capabilities_serial, failure);
+        desk.capabilities_serial = 0;
+    }
+
     pub fn show_notice(desk: *Desk, id: u32) void {
         var draft = desk.answer(desk.notice_serial, "u");
         draft.values.number(u32, id);

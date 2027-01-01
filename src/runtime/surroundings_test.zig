@@ -13,6 +13,7 @@ const Seen = struct {
     buttons: stdx.TitleButtons = .{},
     saves: bool = false,
     heat: stdx.Heat = .usual,
+    notices: stdx.NoticeAccess = .unknown,
     layout: stdx.ShortName = .{},
     display: ?stdx.Display = null,
     /// Of a number that no computer has.
@@ -42,6 +43,7 @@ const Page = struct {
             .buttons = context.title_buttons(),
             .saves = context.saves_power(),
             .heat = context.heat(),
+            .notices = context.notice_access(),
             .layout = .of(context.keyboard_layout()),
             .display = context.display(1),
             .beyond = context.display(stdx.displays_max),
@@ -78,6 +80,7 @@ test "surroundings: a view reads them, and is described again when they change" 
         .{ .title_buttons = buttons },
         .{ .saves_power = true },
         .{ .heat = .serious },
+        .{ .notice_access = .blocked },
         .{ .keyboard_layout = "Spanish" },
         .{ .display = .{ .number = 1, .told = told } },
         // One that no computer has. It is dropped.
@@ -95,6 +98,7 @@ test "surroundings: a view reads them, and is described again when they change" 
     try expect_equal(buttons, seen.buttons);
     try expect_equal(true, seen.saves);
     try expect_equal(.serious, seen.heat);
+    try expect_equal(.blocked, seen.notices);
     try std.testing.expectEqualStrings("Spanish", seen.layout.slice());
     try expect_equal(screen, seen.display.?);
     try expect_equal(null, seen.beyond);

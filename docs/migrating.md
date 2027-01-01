@@ -6,6 +6,8 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 
 What an app may notice:
 
+- A recording made with 0.9.0 is not read any more, because the format has one more thing that the desktop says.
+  Make it again.
 - A frame that shows what is on the screen already is not sent. In a test, `HeadlessApp.frame_count` counts the ones
   that are, and `same_count` the others.
 - An absolute element without `inset` at the left nor at the right takes the width from where it starts to the edge of

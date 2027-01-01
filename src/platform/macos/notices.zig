@@ -96,6 +96,18 @@ pub const MacNotices = struct {
         return true;
     }
 
+    /// Asks the system, and never the person, whether the app may show notices. False when there is
+    /// no center, so that it may not.
+    pub fn ask_access(notices: *MacNotices) bool {
+        if (notices.center == null and !notices.connect()) return false;
+        const handler: Handler = .{
+            .invoke = @ptrCast(&on_access),
+            .hearer = objc.retain(notices.hearer),
+        };
+        send(void, notices.center, "getNotificationSettingsWithCompletionHandler:", .{&handler});
+        return true;
+    }
+
     fn connect(notices: *MacNotices) bool {
         const center = notices.find_center() orelse return false;
         notices.center = objc.retain(center);
@@ -276,6 +288,16 @@ fn on_permission(handler: *const Handler, is_given: objc.Bool, _: Id) callconv(.
     pass(handler.hearer, objc.selector("gpuziPermission:"), answer);
 }
 
+/// `UNNotificationSettings`, which is only there during the call.
+fn on_access(handler: *const Handler, said: Id) callconv(.c) void {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    defer objc.release(handler.hearer);
+    const status = send(isize, said, "authorizationStatus", .{});
+    const number = send(Id, objc.class("NSNumber"), "numberWithInteger:", .{status});
+    pass(handler.hearer, objc.selector("gpuziAccess:"), number);
+}
+
 fn on_added(handler: *const Handler, failure: Id) callconv(.c) void {
     const pool: objc.Pool = .start();
     defer pool.end();
@@ -306,6 +328,7 @@ fn hearer_class() objc.Class {
             .function = @ptrCast(&on_present),
         },
         .{ .name = "gpuziPermission:", .types = on_news, .function = @ptrCast(&told_permission) },
+        .{ .name = "gpuziAccess:", .types = on_news, .function = @ptrCast(&told_access) },
         .{ .name = "gpuziNotShown:", .types = on_news, .function = @ptrCast(&told_failure) },
         .{ .name = "gpuziResponse:", .types = on_news, .function = @ptrCast(&told_response) },
     });
@@ -359,6 +382,19 @@ fn told_permission(hearer: Id, _: objc.Selector, answer: Id) callconv(.c) void {
     const desktop = objc.owner_of(MacDesktop, hearer) orelse return;
     const is_given = objc.is_yes(send(objc.Bool, answer, "boolValue", .{}));
     desktop.notices.hear_permission(&desktop.books, is_given);
+    desktop.hear_access(if (is_given) .allowed else .blocked);
+    wake();
+}
+
+fn told_access(hearer: Id, _: objc.Selector, number: Id) callconv(.c) void {
+    const desktop = objc.owner_of(MacDesktop, hearer) orelse return;
+    desktop.hear_access(switch (send(isize, number, "integerValue", .{})) {
+        // `UNAuthorizationStatusNotDetermined` and `UNAuthorizationStatusDenied`. The others are
+        // three ways to say yes.
+        0 => .unknown,
+        1 => .blocked,
+        else => .allowed,
+    });
     wake();
 }
 

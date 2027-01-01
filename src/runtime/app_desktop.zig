@@ -115,7 +115,7 @@ pub const AppDesktop = struct {
                 _ = tell(ui, null, listener.with(scheme), "");
             },
             .reduces_motion, .text_scale, .title_buttons, .saves_power => keep(store, news),
-            .heat, .keyboard_layout, .display => keep(store, news),
+            .heat, .keyboard_layout, .display, .notice_access => keep(store, news),
             .sleeps => |sleeps| {
                 const listener = desktop.sleep_listener orelse return false;
                 return tell(ui, null, listener.with(sleeps), "");
@@ -161,6 +161,7 @@ pub const AppDesktop = struct {
             .title_buttons => |buttons| store.title_buttons = buttons,
             .saves_power => |saves| store.saves_power = saves,
             .heat => |heat| store.heat = heat,
+            .notice_access => |said| store.notice_access = said,
             .keyboard_layout => |name| store.keyboard_layout = .of(name),
             .display => |display| store.displays[display.number] = .parse(display.told),
             else => unreachable,

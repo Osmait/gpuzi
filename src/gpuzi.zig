@@ -282,6 +282,7 @@ pub const AreaAction = elements.AreaAction;
 pub const ColorScheme = core.ColorScheme;
 pub const TitleButtons = core.TitleButtons;
 pub const Heat = core.Heat;
+pub const NoticeAccess = core.NoticeAccess;
 /// The passwords that the desktop keeps: `Context.find_secret`.
 pub const Secret = core.Secret;
 pub const SecretAnswer = core.SecretAnswer;

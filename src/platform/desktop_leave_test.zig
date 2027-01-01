@@ -128,6 +128,26 @@ test "desktop: a dialog is heard of when it ends, whoever shows it" {
     try expect(desktop.start_dialog(.main) != null);
 }
 
+test "desktop: without a bus nobody shows notices, and only who wants to know hears it" {
+    for ([_]bool{ true, false }) |hears| {
+        var desktop: Desktop = try .init(allocator, .{
+            .name = "a",
+            .address = "",
+            .hears_notice_access = hears,
+        });
+        defer desktop.deinit(allocator);
+        var heard: u32 = 0;
+        while (desktop.next_news()) |news| {
+            if (news == .notice_access) {
+                try expect_equal(.blocked, news.notice_access);
+                heard += 1;
+            }
+            try expect(desktop.hears(news));
+        }
+        try expect_equal(@intFromBool(hears), heard);
+    }
+}
+
 test "desktop: the badge gives the dock each change once, even the largest count and zero" {
     var case: Case = undefined;
     try case.init();

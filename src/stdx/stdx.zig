@@ -15,6 +15,7 @@ pub const stroke_of_action = @import("app_menu.zig").stroke_of_action;
 pub const BoundedHeap = @import("bounded_heap.zig").BoundedHeap;
 pub const ColorScheme = @import("desktop.zig").ColorScheme;
 pub const Heat = @import("desktop.zig").Heat;
+pub const NoticeAccess = @import("desktop.zig").NoticeAccess;
 pub const TitleButtons = @import("desktop.zig").TitleButtons;
 pub const Secret = @import("desktop.zig").Secret;
 pub const SecretAsked = @import("desktop.zig").SecretAsked;
