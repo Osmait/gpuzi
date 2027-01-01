@@ -703,6 +703,11 @@ pub const Frame = struct {
         for (update.described()) |view| {
             frame.add_repaint(view.slot);
             frame.repeated_keys.look(tree, view.slot);
+            // What it was described with is the size of something that is not there any more.
+            if (!tree.views[view.slot].lost_size) continue;
+            tree.views[view.slot].lost_size = false;
+            frame.has_same_rows = false;
+            frame.mark_again(view.handle);
         }
         frame.light();
         const described_count = frame.repaints_count;
@@ -1769,9 +1774,7 @@ pub const Frame = struct {
     /// A view that measures this element lays itself out by its size, which changed.
     fn mark_measured(frame: *Frame, node: u32) void {
         const tree = &frame.tree;
-        const keyed = tree.nodes.items(.keys)[node];
-        if (keyed == none) return;
-        if (!tree.few.keys.items[keyed].keys.measures_size) return;
+        if (!tree.measures_size(node)) return;
         const owner = tree.nodes.items(.owner)[node];
         frame.has_same_rows = false;
         frame.mark_again(tree.views[owner].handle);

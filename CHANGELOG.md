@@ -76,6 +76,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Fixed**
 
+- A view that measured an element is described again when that element is gone, and not only when it has another size.
 - An image that moves is seen one whole frame after another, when `limits.glyphs.pictures_side` has room for two. On a
   busy computer, parts of two frames were seen at once.
 - An app with more than 256 KB of new shapes in each frame, such as twelve charts that move, shows all of them. The last

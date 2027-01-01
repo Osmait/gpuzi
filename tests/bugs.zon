@@ -3077,6 +3077,15 @@
             .elsewhere = "The tests of the desktop left out only the first thing that the person prefers too. Those of the tray and of the shortcuts already left out all. An app never asks for those rows: a video is refused before, with what the graphics card says",
             .general = .{ .none = "only another Mac knows what is not in every Mac; the job of GitHub is one, with another version and another graphics card" },
         },
+        .{
+            .what = "A view that measured an element with `measures_size` was not described again when that element was gone: what it had placed by that size stayed where it was until something else changed. An app had a notice over the field of a chat, and it stayed at the top of the window when the field closed",
+            .class = .missing,
+            .checks = .{
+                "test.measure_test.measure: a view that measured a box is described again without it once the box is gone",
+            },
+            .elsewhere = "An element that another view measures goes with it. One that is new with no size at all is still not told, and its size is then zero instead of none",
+            .general = .{ .none = "a simulation does not know what an app places by a size; the random test of that app, which describes all again and compares, found it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

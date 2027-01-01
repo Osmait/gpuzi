@@ -371,6 +371,8 @@ pub const View = struct {
     block_count: u32 = 0,
     shape_count: u32 = 0,
     is_marked: bool = false,
+    /// An element that it measured is gone, and nobody has told it yet.
+    lost_size: bool = false,
     /// How many of its own elements say something about keys.
     keyed_count: u32 = 0,
     stops: StopPlace = .{},
@@ -859,6 +861,10 @@ pub const Tree = struct {
             if (mounted != none) tree.close_view(mounted);
             const text = tree.nodes.items(.text)[node];
             if (text != none) tree.texts.release(text);
+            // One that closes too forgets it when its slot is taken.
+            if (tree.measures_size(node)) {
+                tree.views[tree.nodes.items(.owner)[node]].lost_size = true;
+            }
             inline for (Few.kinds) |kind| {
                 const place = tree.nodes.items(comptime Few.field_of(kind))[node];
                 if (place != none) tree.few.release(kind, place);
@@ -874,6 +880,12 @@ pub const Tree = struct {
             if (tree.pressed == node) tree.pressed = tree.nodes.items(.parent)[root];
             tree.node_slots.release(node);
         }
+    }
+
+    /// Whether its view asked to be described again when this element has another size.
+    pub fn measures_size(tree: *const Tree, node: u32) bool {
+        const keyed = tree.nodes.items(.keys)[node];
+        return keyed != none and tree.few.keys.items[keyed].keys.measures_size;
     }
 
     pub fn close_view(tree: *Tree, slot: u32) void {

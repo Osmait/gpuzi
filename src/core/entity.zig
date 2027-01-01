@@ -815,8 +815,8 @@ pub fn Context(comptime T: type) type {
         }
 
         /// Width and height of the element of this view with that key, as the last layout gave
-        /// them. Null before the first one. Its `Keys.measures_size` describes the view again
-        /// when they change.
+        /// them. Null before the first one, and when it was not there. Its `Keys.measures_size`
+        /// describes the view again when they change.
         pub fn size_of(context: *const Self, key: u64) ?[2]f32 {
             const measure = context.inner.measure orelse return null;
             return measure.size_of(measure.context, .{ .view = context.entity.handle, .key = key });

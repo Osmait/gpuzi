@@ -54,6 +54,62 @@ test "measure: a view that measures a box is described again when the box change
     try expect_equal(3, items.len);
 }
 
+/// A box that may not be there, and a mark above it that is as far up as the box is tall.
+const Lift = struct {
+    const Context = core.Context(Lift);
+
+    state: struct { has_box: bool = true },
+    data: struct { seen: *std.ArrayList(?[2]f32) },
+
+    pub fn deinit(_: *Lift) void {}
+
+    pub fn take_out(lift: *Lift, context: *Context) void {
+        lift.state.has_box = false;
+        context.notify();
+    }
+
+    pub fn describe(lift: *const Lift, context: *const Context, builder: *core.Builder) !void {
+        lift.data.seen.appendAssumeCapacity(context.size_of(1));
+        try builder.open(.{});
+        if (lift.state.has_box) {
+            // The one that is measured goes with the one around it.
+            try builder.open(.{ .key = 2 });
+            try builder.leaf(.{
+                .key = 1,
+                .style = .{ .height = .{ .points = 30 } },
+                .keys = &.{ .measures_size = true },
+            });
+            builder.close();
+        }
+        builder.close();
+    }
+};
+
+test "measure: a view that measured a box is described again without it once the box is gone" {
+    const allocator = std.testing.allocator;
+    var seen: std.ArrayList(?[2]f32) = try .initCapacity(allocator, 16);
+    defer seen.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Lift, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    const lift = try ui.store.create(Lift, .{ .state = .{}, .data = .{ .seen = &seen } });
+    ui.show(lift);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 60 } });
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 }, .{ .time_ns = 3 } });
+    try expect_equal([2]f32{ 100, 30 }, seen.getLast().?);
+    const before = seen.items.len;
+    {
+        var lease = ui.store.lease(lift).?;
+        defer lease.release();
+        lease.value.take_out(&lease.context);
+    }
+    try app.run(ui.view(), &.{ .{ .time_ns = 4 }, .{ .time_ns = 5 }, .{ .time_ns = 6 } });
+    // Once to take it out, as tall as it was, and once more, without it. Then it rests.
+    try expect_equal(before + 2, seen.items.len);
+    try expect_equal([2]f32{ 100, 30 }, seen.items[before].?);
+    try expect_equal(null, seen.getLast());
+}
+
 /// Ten rows of 10 in a list that shows three.
 const Rows = struct {
     const Context = core.Context(Rows);

@@ -42,8 +42,9 @@ pub const Keys = struct {
     /// is done. The element needs a `key` of its own.
     is_leaving: bool = false,
     /// Its view is described again when the layout gives it another size, and reads that size
-    /// with `Context.size_of`. For what lays itself out by its size, such as a chart. That size
-    /// must not depend on what the view describes inside it, or it would never rest.
+    /// with `Context.size_of`. Also once the element is gone, and then there is no size. For what
+    /// lays itself out by its size, such as a chart. That size must not depend on what the view
+    /// describes inside it, nor whether the element is there on its size, or it would never rest.
     measures_size: bool = false,
     /// Gets what is written while the element has the focus: a function that takes a `Typed`.
     on_text: ?HandlerOf(Typed) = null,
