@@ -95,12 +95,13 @@ pub const Offscreen = struct {
     ) !void {
         assert(slot == offscreen.slot_next);
         const picture = &offscreen.pictures[slot].?;
-        try offscreen.renderer.make_room(slot, content.len);
+        const to_draw = offscreen.glyphs.to_draw(background, content);
+        try offscreen.renderer.make_room(slot, to_draw);
         try offscreen.renderer.draw(slot, .{
             .texture = picture.texture,
             .size = offscreen.size,
             .after = .{ .copy_to = picture.pixels.handle },
-        }, offscreen.glyphs.to_draw(background, content));
+        }, to_draw);
         offscreen.glyphs.submitted(slot);
         offscreen.slot_next = (slot + 1) % frames_in_flight;
     }

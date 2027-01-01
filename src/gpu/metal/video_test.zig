@@ -576,3 +576,64 @@ test "metal: a video comes and goes, and what is beside it stays as it was" {
         try std.testing.expectEqual(has_video, is_seen);
     }
 }
+
+test "metal: a small frame in a large room takes staging for the frame, and a decoded one none" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const room: stdx.VideoRoom = .{ .width_max = 1_024, .height_max = 4_096, .kind = .pixels };
+    var videos: Videos = try .init(allocator, .{ room, null, null, null });
+    defer videos.deinit(allocator);
+
+    var stage: Stage = try .init(&device);
+    defer stage.deinit();
+    const buffer = try create(packed_kind, with_surface());
+    defer objc.release(@ptrCast(buffer));
+    const picture: Picture = .init();
+    picture.put_in(buffer, packed_kind);
+    try videos.show(0, .{ .width = 0, .height = 0, .what = .{ .mac_buffer = buffer } });
+    var seen: [side * side * 4]u8 = undefined;
+    try stage.draw(&videos, &seen);
+    for (&stage.offscreen.renderer.videos.?.staging) |*each| {
+        try std.testing.expectEqual(0, each.bytes.len);
+    }
+
+    try videos.show(0, .{
+        .width = side,
+        .height = side,
+        .what = picture.what(packed_kind),
+    });
+    var copied: [side * side * 4]u8 = undefined;
+    try stage.draw(&videos, &copied);
+    try expect_same(&seen, &copied);
+    const staging = &stage.offscreen.renderer.videos.?.staging;
+    // Slot 1 copied the small frame; slot 0 only saw the decoded buffer.
+    try std.testing.expectEqual(0, staging[0].bytes.len);
+    try std.testing.expectEqual(1 << 20, staging[1].bytes.len);
+
+    // Growing beyond one step works and copies the whole frame.
+    const tall = 512;
+    const pixels = try allocator.alloc(u8, 1_024 * tall * 4);
+    defer allocator.free(pixels);
+    @memset(pixels, 0);
+    for (0..1_024 * tall) |index| {
+        pixels[index * 4 + 0] = 40;
+        pixels[index * 4 + 1] = 180;
+        pixels[index * 4 + 2] = 90;
+        pixels[index * 4 + 3] = 255;
+    }
+    try videos.show(0, .{
+        .width = 1_024,
+        .height = tall,
+        .what = .{ .rgba = .{ .bytes = pixels, .row_bytes = 1_024 * 4 } },
+    });
+    try stage.draw(&videos, &copied);
+    try std.testing.expectEqual(2 << 20, staging[0].bytes.len);
+    try std.testing.expectEqualSlices(u8, &.{ 40, 180, 90, 255 }, copied[0..4]);
+}

@@ -240,7 +240,7 @@ pub const Window = struct {
             window.options.colors,
         );
         const to_draw = window.glyphs.to_draw(background, content);
-        try renderer.make_room(frame.slot, content.len);
+        try renderer.make_room(frame.slot, to_draw);
         window.schedule.submitted(frame);
         const damage = window.images.set.draw(image.index, frame.slot, change);
         renderer.draw(frame.slot, .{

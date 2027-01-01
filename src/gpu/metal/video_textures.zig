@@ -46,11 +46,14 @@ pub fn release_held(held: *Held) void {
     };
 }
 
+/// What it grows by, at least.
+const staging_step = 1 << 20;
+
 pub const VideoTextures = struct {
     planes: [videos_max][2]Id = none_held,
-    /// For each slot, with a place for each video.
+    /// For each slot, as large as the most that it had to copy at once, and not as the rooms: the
+    /// driver keeps all of it in memory, and most videos are smaller than what they may become.
     staging: [frames_in_flight]Buffer = @splat(.{}),
-    starts: [videos_max]u32 = @splat(0),
     /// What is in the textures, as `Video.version`.
     versions: [videos_max]u32 = @splat(0),
     cache: Id = null,
@@ -59,11 +62,8 @@ pub const VideoTextures = struct {
         var textures: VideoTextures = .{};
         errdefer textures.deinit();
         textures.cache = try create_cache(device);
-        var size: u32 = 0;
-        for (rooms, &textures.planes, &textures.starts) |maybe, *planes, *start| {
+        for (rooms, &textures.planes) |maybe, *planes| {
             const room = maybe orelse continue;
-            start.* = size;
-            size += std.mem.alignForward(u32, room.bytes_max(), 4);
             const width = room.width_max;
             const height = room.height_max;
             const first: Format = if (room.kind == .pixels) .rgba8 else .r8;
@@ -80,8 +80,6 @@ pub const VideoTextures = struct {
                 usage_read,
             );
         }
-        if (size == 0) return textures;
-        for (&textures.staging) |*buffer| buffer.* = try device.create_buffer(size);
         return textures;
     }
 
@@ -111,6 +109,37 @@ pub const VideoTextures = struct {
         textures.* = undefined;
     }
 
+    fn needs_copy(
+        textures: *const VideoTextures,
+        video: *const Videos.Video,
+        named: VideoSet,
+        index: usize,
+    ) bool {
+        if (!named.isSet(index) or !video.is_live()) return false;
+        return video.buffer == null and video.version != textures.versions[index];
+    }
+
+    /// Before `record_copies` for the same slot, which must be free: nobody reads what it had.
+    pub fn make_room(
+        textures: *VideoTextures,
+        device: *const Device,
+        slot: u32,
+        videos: *const Videos,
+        named: VideoSet,
+    ) Device.Error!void {
+        var size: u32 = 0;
+        for (&videos.all, 0..) |*video, index| {
+            if (textures.needs_copy(video, named, index)) size += staged_size(videos, video, index);
+        }
+        const buffer = &textures.staging[slot];
+        if (size <= buffer.bytes.len) return;
+        // In steps, so that one that grows with its window does not ask for memory each time.
+        const whole = std.mem.alignForward(u32, size, staging_step);
+        const larger = try device.create_buffer(whole);
+        buffer.deinit();
+        buffer.* = larger;
+    }
+
     /// Metal makes what is drawn later wait for these copies, and them for what was drawn before.
     pub fn record_copies(
         textures: *VideoTextures,
@@ -120,16 +149,15 @@ pub const VideoTextures = struct {
         named: VideoSet,
     ) void {
         var encoder: Id = null;
+        var start: u32 = 0;
         for (&videos.all, &textures.versions, 0..) |*video, *version, index| {
-            if (!named.isSet(index) or !video.is_live()) continue;
-            if (video.buffer != null or video.version == version.*) continue;
+            if (!textures.needs_copy(video, named, index)) continue;
             version.* = video.version;
             if (encoder == null) encoder = send(Id, command, "blitCommandEncoder", .{});
             const kind = videos.rooms[index].?.kind;
             const width = video.width;
             const height = video.height;
             const size = stdx.VideoRoom.bytes_of(kind, width, height);
-            const start = textures.starts[index];
             const staging = &textures.staging[slot];
             @memcpy(staging.bytes[start..][0..size], video.bytes[0..size]);
             const planes = &textures.planes[index];
@@ -150,6 +178,7 @@ pub const VideoTextures = struct {
                 },
                 .texture = planes[1],
             });
+            start += staged_size(videos, video, index);
         }
         if (encoder != null) send(void, encoder, "endEncoding", .{});
     }
@@ -184,3 +213,9 @@ pub const VideoTextures = struct {
         return CVMetalTextureGetTexture(place.*);
     }
 };
+
+/// Where the next one starts after it: a copy starts at a whole texel.
+fn staged_size(videos: *const Videos, video: *const Videos.Video, index: usize) u32 {
+    const kind = videos.rooms[index].?.kind;
+    return std.mem.alignForward(u32, stdx.VideoRoom.bytes_of(kind, video.width, video.height), 4);
+}

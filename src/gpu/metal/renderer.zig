@@ -161,10 +161,16 @@ pub const Renderer = struct {
         return renderer.device.create_buffer(count * @sizeOf(scene.Primitive));
     }
 
-    /// Room for the shapes of the next frame of a slot, which must be free. Before anything of that
-    /// frame is noted, because there may be no memory.
-    pub fn make_room(renderer: *Renderer, slot: u32, wanted: usize) Error!void {
-        try renderer.make_room_in(&renderer.frames[slot], wanted);
+    /// Room for the shapes and videos of the next frame of a slot, which must be free. Before
+    /// anything of that frame is noted, because there may be no memory.
+    pub fn make_room(renderer: *Renderer, slot: u32, content: Content) Error!void {
+        try renderer.make_room_in(&renderer.frames[slot], content.primitives.len);
+        const videos = content.videos orelse return;
+        if (content.videos_named.eql(.empty)) return;
+        if (renderer.videos == null) {
+            renderer.videos = try .init(renderer.device, &videos.rooms);
+        }
+        try renderer.videos.?.make_room(renderer.device, slot, videos, content.videos_named);
     }
 
     fn make_room_in(renderer: *const Renderer, frame: *FrameResources, wanted: usize) Error!void {
@@ -257,9 +263,6 @@ pub const Renderer = struct {
 
     /// The slot must be free: its last frame was seen finished by `wait` or `is_finished`.
     pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) Error!void {
-        if (content.videos) |videos| if (renderer.videos == null) {
-            renderer.videos = try .init(renderer.device, &videos.rooms);
-        };
         try renderer.draw_with(&renderer.frames[slot], slot, target, content);
     }
 
@@ -318,7 +321,7 @@ pub const Renderer = struct {
                 renderer.record_uploads(command, frame, content.uploads);
             } else renderer.write_uploads(frame, content.uploads);
         }
-        if (slot) |own| if (content.videos) |videos| {
+        if (slot) |own| if (content.videos) |videos| if (!content.videos_named.eql(.empty)) {
             renderer.videos.?.record_copies(command, own, videos, content.videos_named);
         };
         errdefer release_held(&frame.held);

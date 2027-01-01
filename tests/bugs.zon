@@ -3095,6 +3095,15 @@
             .elsewhere = "An entry that scrolls and is made again takes what the view was told from the one before with the same name. What an element measured, and who has the focus, are kept by name and not by entry",
             .general = .{ .none = "a simulation does not know what an app says of a place; the random test of that app, which describes all again and compares, found it" },
         },
+        .{
+            .what = "On a Mac, the staging buffers of videos were allocated for the largest rooms of all videos at once instead of for the frames that were copied, taking tens of MB even for a small frame or a decoded CVPixelBuffer",
+            .class = .speed,
+            .checks = .{
+                "mac_test.metal: a small frame in a large room takes staging for the frame, and a decoded one none",
+            },
+            .elsewhere = "Vulkan already grew video staging per slot in 1 MB steps; glyph staging and shape buffers on Metal already start small and grow as needed",
+            .general = .{ .none = "no check reads how much staging memory the Metal backend allocates for videos" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
