@@ -127,3 +127,41 @@ test "desktop: a dialog is heard of when it ends, whoever shows it" {
     try expect(desktop.hears(news));
     try expect(desktop.start_dialog(.main) != null);
 }
+
+test "desktop: the badge gives the dock each change once, even the largest count and zero" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const desktop = &case.desktop;
+    // Without a desktop file there is no icon to change.
+    desktop.set_badge(1);
+    desktop.id = "org.example.Chat";
+    desktop.set_badge(0);
+    try expect(!desktop.bus.has_more_to_say());
+    for ([_]u32{ 1, std.math.maxInt(u32), 0 }) |count| {
+        desktop.set_badge(count);
+        desktop.set_badge(count);
+        desktop.bus.flush();
+        case.ends.far.receive();
+        var message = case.ends.far.next() orelse return error.NoBadge;
+        try expect(message.is_signal("com.canonical.Unity.LauncherEntry", "Update"));
+        try expect_text("", message.head.destination);
+        try expect_text("/com/canonical/Unity/LauncherEntry", message.head.path);
+        try expect_text("sa{sv}", message.head.signature);
+        try expect_text("application://org.example.Chat.desktop", try message.body.string());
+        var properties = try message.body.open(.array);
+        var number = try properties.open(.entry);
+        try expect_text("count", try number.string());
+        var held = try number.open(.variant);
+        try expect_equal(@as(i64, count), try held.number(i64));
+        var visible = try properties.open(.entry);
+        try expect_text("count-visible", try visible.string());
+        var flag = try visible.open(.variant);
+        try expect_equal(count != 0, try flag.boolean());
+        try expect(!properties.has_more());
+        try expect(!message.body.has_more());
+        try expect_equal(null, case.ends.far.next());
+    }
+    // There is no reply to wait for.
+    try expect(!case.is_owed());
+}

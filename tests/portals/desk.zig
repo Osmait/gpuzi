@@ -190,12 +190,21 @@ pub const Desk = struct {
         {
             desk.secret_serial = head.serial;
             try desk.note_secret(head.member, head.path, &body);
-        } else if (message.is_call(notifier, "GetCapabilities")) {
-            try std.testing.expectEqualStrings("/org/freedesktop/Notifications", head.path);
-            try std.testing.expectEqualStrings(notifier, head.destination);
+        } else if (std.mem.eql(u8, head.interface, notifier)) {
+            try desk.hear_notifier(message);
+        } else return error.UnknownCall;
+    }
+
+    fn hear_notifier(desk: *Desk, message: *const platform.BusMessage) !void {
+        const head = &message.head;
+        try std.testing.expectEqualStrings("/org/freedesktop/Notifications", head.path);
+        try std.testing.expectEqualStrings(notifier, head.destination);
+        var body = message.body;
+        if (message.is_call(notifier, "GetCapabilities")) {
             try std.testing.expectEqualStrings("", head.signature);
             desk.capabilities_serial = head.serial;
         } else if (message.is_call(notifier, "Notify")) {
+            try std.testing.expectEqualStrings("susssasa{sv}i", head.signature);
             desk.notice_serial = head.serial;
             try desk.note_notice(&body);
             if (desk.answers_at_once) desk.show_notice(notice_at_once);

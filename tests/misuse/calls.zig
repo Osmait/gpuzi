@@ -53,6 +53,7 @@ pub fn ask(comptime Asker: type, context: *gpuzi.Context(Asker), absurd: Generat
         .notice => {
             const told = context.on(.told_notice);
             context.close_notice(context.show_notice(absurd.any(gpuzi.Notice), told));
+            context.set_badge(absurd.any(u32));
         },
         .files => context.choose_files(absurd.any(gpuzi.FilesAsked), context.on(.told_files)),
         .secret => context.find_secret(words, context.on(.told_secret)),

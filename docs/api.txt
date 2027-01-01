@@ -98,6 +98,7 @@ gpuzi.Context(T): struct, used through its functions
   fn add_recent_file(*Context(T), []const u8) void
   fn preview_file(*Context(T), []const u8) void
   fn tell_document(*Context(T), []const u8) void
+  fn set_badge(*Context(T), u32) void
   fn show_notice(*Context(T), Notice, HandlerOf(NoticeNews)) u32
   fn show_tray(*Context(T), Tray, HandlerOf(TrayNews)) error{TrayFull}!void
   fn hide_tray(*Context(T)) void

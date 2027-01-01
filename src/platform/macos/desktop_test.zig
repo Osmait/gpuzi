@@ -404,3 +404,26 @@ test "mac desktop: a password is kept, found and forgotten, one question at a ti
     // It closes with a question on its way.
     try expect(case.desktop.ask_secret(steps[0][0]));
 }
+
+test "mac desktop: the Dock gets a decimal badge, and no label for zero" {
+    const Dock = struct {
+        var label: Id = null;
+        var calls: u32 = 0;
+
+        fn set_label(value: Id) void {
+            objc.release(label);
+            label = objc.retain(value);
+            calls += 1;
+        }
+    };
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    case.desktop.calls.set_badge = &Dock.set_label;
+    case.desktop.set_badge(std.math.maxInt(u32));
+    case.desktop.set_badge(std.math.maxInt(u32));
+    try expect_text("4294967295", objc.bytes_of(Dock.label));
+    case.desktop.set_badge(0);
+    try expect_equal(null, Dock.label);
+    try expect_equal(2, Dock.calls);
+}

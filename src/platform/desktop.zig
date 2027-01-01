@@ -172,6 +172,7 @@ pub const Desktop = struct {
     dialogs_unwanted: [2 * windows_max]?Serial = @splat(null),
     notices: [notices_max]Shown = @splat(.{}),
     ticket_last: u32 = 0,
+    badge_count: u32 = 0,
     /// The links and files that were given to be opened and have no answer yet, the last ones.
     openings: [openings_max]?Serial = @splat(null),
     /// The app ends, so it takes nothing more from others.
@@ -620,6 +621,39 @@ pub const Desktop = struct {
         draft.values.file();
         draft.values.close_array(draft.values.open_array("{sv}"));
         desktop.keep_opening(draft.send() catch return);
+    }
+
+    /// The docks that know Unity listen for this signal. There may be none.
+    pub fn set_badge(desktop: *Desktop, count: u32) void {
+        if (desktop.badge_count == count or desktop.is_scripted) return;
+        const id = desktop.id;
+        if (id.len == 0 or id.len > 255) return;
+        for (id) |letter| switch (letter) {
+            'a'...'z', 'A'...'Z', '0'...'9', '_', '-', '.' => {},
+            else => return,
+        };
+        var room: ["application://".len + 255 + ".desktop".len]u8 = undefined;
+        const address = std.fmt.bufPrint(&room, "application://{s}.desktop", .{id}) catch
+            unreachable;
+        var draft = desktop.bus.start(.{
+            .kind = .signal,
+            .path = "/com/canonical/Unity/LauncherEntry",
+            .interface = "com.canonical.Unity.LauncherEntry",
+            .member = "Update",
+            .signature = "sa{sv}",
+        });
+        const values = &draft.values;
+        values.string(address);
+        const properties = values.open_array("{sv}");
+        values.structure();
+        values.string("count");
+        values.variant("x");
+        values.number(i64, count);
+        values.option("count-visible", .{ .boolean = count != 0 });
+        values.close_array(properties);
+        // With no room, a later call with the same count can still send it.
+        _ = draft.send() catch return;
+        desktop.badge_count = count;
     }
 
     /// A notice does not wait for this answer. Until then it asks for no sound.

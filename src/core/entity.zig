@@ -686,6 +686,13 @@ pub fn Context(comptime T: type) type {
             desktop.tell_file(desktop.context, .document, path);
         }
 
+        /// Asks the desktop to show a count on the icon of the app. Zero takes it away.
+        /// All windows share the count. A desktop without badges ignores it.
+        pub fn set_badge(context: *Self, count: u32) void {
+            const desktop = context.desktop_for("badge");
+            desktop.set_badge(desktop.context, count);
+        }
+
         /// Shows a notice of the desktop. `handler` hears what the person does with it. Pressing
         /// the notice itself also brings the window to the front, where the desktop allows it.
         /// Returns the number of the notice.
@@ -1012,6 +1019,7 @@ pub const DesktopAccess = struct {
     show_in_folder: *const fn (*anyopaque, []const u8) void,
     tell_file: *const fn (*anyopaque, stdx.FileWish, []const u8) void,
     show_notice: *const fn (*anyopaque, stdx.Notice, HandlerOf(stdx.NoticeNews)) u32,
+    set_badge: *const fn (*anyopaque, u32) void,
     close_notice: *const fn (*anyopaque, u32) void,
     show_tray: *const fn (
         *anyopaque,

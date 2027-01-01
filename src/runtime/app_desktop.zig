@@ -75,6 +75,7 @@ pub const AppDesktop = struct {
             .show_in_folder = &show_in_folder,
             .tell_file = &tell_file,
             .show_notice = &show_notice,
+            .set_badge = &set_badge,
             .close_notice = &close_notice,
             .show_tray = &show_tray,
             .hide_tray = &hide_tray,
@@ -372,6 +373,11 @@ pub const AppDesktop = struct {
         };
         free.* = .{ .ticket = ticket, .asked = .{ .handler = listener, .window = ui.at } };
         return ticket;
+    }
+
+    fn set_badge(context: *anyopaque, count: u32) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.sources.desktop.?.set_badge(count);
     }
 
     fn close_notice(context: *anyopaque, ticket: u32) void {

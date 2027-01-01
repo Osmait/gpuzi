@@ -43,6 +43,7 @@ const observed = "effectiveAppearance";
 pub const Calls = struct {
     /// Also a file, which is a link to it.
     open_link: *const fn (Id) void = &open_in_workspace,
+    set_badge: *const fn (Id) void = &MacDesktop.set_dock_label,
     show_in_folder: *const fn (Id) void = &show_in_finder,
     /// The window and the file may be null: nowhere, and none.
     tell_file: *const fn (window: Id, stdx.FileWish, url: Id) void = &tell_system_of_file,
@@ -104,6 +105,7 @@ pub const MacDesktop = struct {
             objc.set_owner(listener, null);
             objc.release(listener);
         }
+        if (desktop.is_own) desktop.set_badge(0);
         desktop.notices.deinit();
         desktop.screens.deinit();
         desktop.tray.deinit();
@@ -245,6 +247,23 @@ pub const MacDesktop = struct {
         const url = place_of(path);
         if (url == null and (path.len > 0 or wish == .recent)) return;
         desktop.calls.tell_file(window_of(parent), wish, url);
+    }
+
+    /// All windows have the same tile in the Dock.
+    pub fn set_badge(desktop: *MacDesktop, count: u32) void {
+        if (!desktop.is_own) return desktop.books.set_badge(count);
+        if (desktop.books.badge_count == count) return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        var room: [10]u8 = undefined;
+        const label = std.fmt.bufPrint(&room, "{d}", .{count}) catch unreachable;
+        desktop.calls.set_badge(if (count == 0) null else text_of(label));
+        desktop.books.badge_count = count;
+    }
+
+    fn set_dock_label(label: Id) void {
+        const tile = send(Id, shared_application(), "dockTile", .{});
+        send(void, tile, "setBadgeLabel:", .{label});
     }
 
     /// Without a bundle it closes at once, as on a Linux without notices.

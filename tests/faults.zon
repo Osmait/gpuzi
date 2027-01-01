@@ -3650,6 +3650,15 @@
         .failure = "misuse: to do it again",
     },
     .{
+        .name = "badge_count_narrowed_to_a_signed_word",
+        .layer = "core",
+        .file = "entity.zig",
+        .find = "desktop.set_badge(desktop.context, count);",
+        .replace = "desktop.set_badge(desktop.context, @intCast(@as(i32, @intCast(count))));",
+        .system = "misuse",
+        .failure = "misuse: to do it again",
+    },
+    .{
         .name = "bounce_as_the_app_says",
         .layer = "core",
         .file = "spring.zig",

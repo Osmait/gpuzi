@@ -216,6 +216,16 @@ The person can turn sounds off.
   `.system` asks for the default sound, also when the app is in front.
 - On Windows, `.system` plays the system information sound. The notice itself still closes at once.
 
+### A number on the icon
+
+A chat app can call `context.set_badge(unread)` with a `u32` count and `context.set_badge(0)` when
+all messages have been read. All windows share the number. Repeating the same count does nothing.
+
+On a Mac the number goes on the Dock tile. On Linux, set `.sources.desktop.id` to the name of your
+desktop file without `.desktop`, such as `org.example.Chat`. Docks that understand Unity's
+`LauncherEntry.Update` signal can show the number. If none listens, the app goes on as usual.
+Windows has no taskbar badge in gpuzi yet.
+
 ## Passwords
 
 `context.keep_secret(place, .{ .account = …, .secret = … }, handler)` gives a password to whoever keeps those

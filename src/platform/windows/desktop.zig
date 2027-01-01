@@ -136,6 +136,11 @@ pub const WinDesktop = struct {
         return desktop.books.show_notice(notice);
     }
 
+    /// Only a test with a bus has a dock that takes a count.
+    pub fn set_badge(desktop: *WinDesktop, count: u32) void {
+        if (!desktop.is_own) desktop.books.set_badge(count);
+    }
+
     pub fn close_notice(desktop: *WinDesktop, ticket: u32) void {
         desktop.books.close_notice(ticket);
     }
