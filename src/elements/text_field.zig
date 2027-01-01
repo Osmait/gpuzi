@@ -167,6 +167,9 @@ fn Writable(comptime has_lines: bool) type {
             /// Run after the text changed, and after `enter`.
             on_change: ?core.Handler = null,
             on_submit: ?core.Handler = null,
+            /// Run when what was written or pasted does not fit in `Options.bytes_max`. All of it
+            /// was left out.
+            on_too_long: ?core.Handler = null,
         } = .{},
         data: Data,
 
@@ -348,25 +351,23 @@ fn Writable(comptime has_lines: bool) type {
 
         pub fn write(field: *Self, context: *Context, typed: core.Typed) void {
             var storage: [core.Typed.size_max]u8 = undefined;
-            // There is nobody to tell that a letter does not fit.
-            field.insert(context, typed.slice(&storage)) catch return;
+            field.insert(context, typed.slice(&storage)) catch return field.refuse(context);
         }
 
         /// What a key or an input method wrote, whole. Half of it would be another text.
         pub fn hear_written(field: *Self, context: *Context, typed: core.Typed) void {
             const is_step = typed == core.Typed.by_input_method;
             if (is_step) field.data.editor.history.close();
-            // There is nobody to tell that it does not fit.
-            field.insert(context, context.told()) catch return;
+            field.insert(context, context.told()) catch return field.refuse(context);
             if (is_step) field.data.editor.history.close();
         }
 
         /// What the clipboard had, if it had a text.
         pub fn pasted(field: *Self, context: *Context, answer: core.PasteAnswer) void {
+            if (answer == .too_long) return field.refuse(context);
             if (answer != .pasted) return;
             field.data.editor.history.close();
-            // The same for what does not fit whole.
-            field.insert(context, context.told()) catch {};
+            field.insert(context, context.told()) catch return field.refuse(context);
             field.data.editor.history.close();
         }
 
@@ -421,6 +422,10 @@ fn Writable(comptime has_lines: bool) type {
             if (field.data.editor.leaves_nothing(given)) return;
             try field.data.editor.insert(given);
             field.changed(context);
+        }
+
+        fn refuse(field: *const Self, context: *Context) void {
+            if (field.state.on_too_long) |handler| context.tell(handler);
         }
 
         fn changed(field: *Self, context: *Context) void {
@@ -500,7 +505,7 @@ fn Writable(comptime has_lines: bool) type {
                     return field.move_rows(context, action, field.page_rows(context));
                 },
                 // A full field stays as it is, as when a letter does not fit.
-                .new_line => return field.insert(context, "\n") catch {},
+                .new_line => return field.insert(context, "\n") catch field.refuse(context),
                 .submit => {
                     if (field.state.on_submit) |handler| context.tell(handler);
                     return;

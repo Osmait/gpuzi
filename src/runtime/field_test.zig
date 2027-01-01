@@ -27,6 +27,7 @@ const Page = struct {
         field: core.Entity(TextField),
         changed: u32 = 0,
         submitted: u32 = 0,
+        refused: u32 = 0,
         went_home: u32 = 0,
         size_seen: u32 = 0,
     },
@@ -38,6 +39,10 @@ const Page = struct {
 
     pub fn submitted(page: *Page, _: *Context) void {
         page.state.submitted += 1;
+    }
+
+    pub fn refused(page: *Page, _: *Context) void {
+        page.state.refused += 1;
     }
 
     pub fn go_home(page: *Page, _: *Context, _: Action) void {
@@ -199,6 +204,36 @@ test "field: copy, cut and paste" {
     // It does not fit, so none of it is pasted.
     try case.run(&.{key("primary+v")});
     try expect_text("twoone two", case.text());
+}
+
+test "field: the app hears that something did not fit, each time" {
+    var case: Case = try .init(8);
+    defer case.deinit();
+    {
+        var lease = case.ui.store.lease(case.field).?;
+        defer lease.release();
+        lease.value.state.on_too_long = case.page.on(.refused);
+    }
+    const state = &case.ui.store.read(case.page).?.state;
+    try case.type_text("12345");
+    try case.run(&.{ key("primary+a"), key("primary+c"), key("end") });
+    try expect_equal(0, state.refused);
+    const changed = state.changed;
+    try case.run(&.{key("primary+v")});
+    try expect_equal(1, state.refused);
+    try case.type_text("678");
+    try expect_equal(1, state.refused);
+    try case.type_text("9");
+    try expect_equal(2, state.refused);
+    try expect_text("12345678", case.text());
+    // Nothing changed when it did not fit.
+    try expect_equal(changed + 3, state.changed);
+    // The clipboard may have more than the app takes from it. An empty one is another thing.
+    for ([_]core.PasteAnswer{ .too_long, .nothing, .failed }) |answer| {
+        _ = case.ui.store.dispatch(case.field.on(.pasted).with(answer));
+    }
+    try expect_equal(3, state.refused);
+    try expect_text("12345678", case.text());
 }
 
 test "field: what could not be copied is not cut" {

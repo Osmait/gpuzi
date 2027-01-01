@@ -2482,6 +2482,7 @@ gpuzi.TextField.Options: struct
 gpuzi.TextField.state: struct
   on_change: ?Handler
   on_submit: ?Handler
+  on_too_long: ?Handler
 
 gpuzi.TextField.data: struct
   allocator: mem.Allocator

@@ -139,8 +139,8 @@ fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextF
   and not something made on the way.
 - `text` and `caret_color` are black by default, so give both.
 - With `.hides_pointer = true` in `Ui.Options` the pointer goes away while somebody writes, until it moves.
-- What does not fit in `bytes_max` is left out, and nobody is told. It is 4 KiB by default, and 16 KiB is the
-  most that a `TextField` may have.
+- What does not fit in `bytes_max` is left out whole, and `on_too_long`, in the state of the field, hears of it.
+  Without that handler nobody is told. It is 4 KiB by default, and 16 KiB is the most that a `TextField` may have.
 - `field.text()` is what is written. It stays until the field changes.
 - `set_text` changes it from the code. It does not call `on_change`, and it clears what undo knows.
 - `is_private` keeps what is written out of recordings. **It is still shown in the window**: there is no field
