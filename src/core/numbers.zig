@@ -114,10 +114,11 @@ fn is_pattern_length(length: f32) bool {
 
 fn is_right_text(text: Text) bool {
     const style = text.style;
-    comptime expect_fields(Text.Style, 7);
+    comptime expect_fields(Text.Style, 8);
     if (!std.math.isFinite(style.size) or style.size < text_size_min) return false;
     // Cut to the size of the atlas, a larger letter would look as a mistake of ours.
     if (style.size > texts.size_max) return false;
+    if (!(@abs(style.letter_spacing) <= texts.size_max)) return false;
     if (!is_amount(style.line_height) or style.line_height > line_height_max) return false;
     // Where a part is may come from a file too, such as the changes of color of some code.
     comptime expect_fields(Text.Part, 12);

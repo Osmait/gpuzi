@@ -111,6 +111,8 @@ pub const Feature = struct {
 
 /// More than any font needs at once.
 pub const features_max = 16;
+/// And the ones that the letters of a text with space between them cannot have.
+pub const piece_features_max = features_max + 3;
 
 pub const Glyph = struct {
     /// Inside its font. Zero is the box that says that something is missing.
@@ -236,7 +238,7 @@ const KeyHead = extern struct {
     size: u16,
 
     const neighbours_size_max = 4 * neighbours_max;
-    const size_max_all = @sizeOf(KeyHead) + features_max * feature_size +
+    const size_max_all = @sizeOf(KeyHead) + piece_features_max * feature_size +
         neighbours_size_max + piece_size_max + neighbours_size_max;
     const feature_size = 8;
 
@@ -246,7 +248,7 @@ const KeyHead = extern struct {
     }
 
     fn write(storage: *[size_max_all]u8, id: FontId, piece: Piece) []const u8 {
-        assert(piece.features.len <= features_max);
+        assert(piece.features.len <= piece_features_max);
         const start = neighbours_before(piece.text, piece.offset);
         const end = neighbours_after(piece.text, piece.offset + piece.size);
         const head: KeyHead = .{
@@ -568,8 +570,8 @@ pub const Fonts = struct {
         const tag = std.mem.readInt(u32, &piece.script, .big);
         c.hb_buffer_set_script(buffer, c.hb_script_from_iso15924_tag(tag));
         const font = fonts.get(id);
-        assert(piece.features.len <= features_max);
-        var features: [features_max]c.hb_feature_t = undefined;
+        assert(piece.features.len <= piece_features_max);
+        var features: [piece_features_max]c.hb_feature_t = undefined;
         for (piece.features, features[0..piece.features.len]) |feature, *wanted| {
             wanted.* = .{
                 .tag = std.mem.readInt(u32, &feature.tag, .big),

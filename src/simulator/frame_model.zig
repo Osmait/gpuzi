@@ -1482,7 +1482,7 @@ pub const Picture = struct {
                 // The family that PlainText writes as the font, above the glyph.
                 .name = @as(u32, family) << 24 | text.bytes[at],
             });
-            x += 0.5 * scale * size;
+            x += 0.5 * scale * size + text.style.letter_spacing;
         }
     }
 

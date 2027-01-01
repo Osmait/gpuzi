@@ -9,6 +9,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Added**
 
+- `Text.Style.letter_spacing` puts space between the letters of a text, or takes some away.
 - `Context.notice_access` says whether the desktop shows the notices of the app, so that it can tell a person who
   waits for one that will not come. The app asks for it with `.hears_notice_access = true`.
 - `Context.set_badge` shows a count on the app icon on macOS and on Linux docks that support it.

@@ -407,6 +407,7 @@ pub const Update = struct {
                 .family = written.family,
                 .spans = sections_zig.spans_in(written.spans, start, end),
                 .base = start,
+                .spacing = written.spacing,
             }, room);
             // Then there are never more sections than blocks of glyphs.
             assert(count > 0 and count <= room.len);
@@ -447,6 +448,7 @@ pub const Update = struct {
             .bytes = text.bytes,
             .family = family,
             .spans = update.spans[0..count],
+            .spacing = texts_zig.spacing_of(text.style),
         };
     }
 

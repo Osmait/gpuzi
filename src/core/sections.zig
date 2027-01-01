@@ -273,6 +273,9 @@ pub fn key_of(written: text.Written, start: u32, end: u32) u64 {
         };
         key = std.hash.Wyhash.hash(key, std.mem.asBytes(&said));
     }
+    if (written.spacing != 0) {
+        key = std.hash.Wyhash.hash(key, std.mem.asBytes(&written.spacing));
+    }
     return key;
 }
 

@@ -10,6 +10,7 @@ const FontFile = @import("fonts.zig").FontFile;
 const FontSource = @import("composer.zig").FontSource;
 const Glyph = glyph_store.Glyph;
 const Graphemes = @import("grapheme.zig").Graphemes;
+const Written = @import("composer.zig").Written;
 const LineBreaks = @import("line_break.zig").LineBreaks;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -61,8 +62,19 @@ const Case = struct {
     }
 
     fn compose(case: *Case, text: []const u8) []Glyph {
-        const count = case.composer.compose(.{ .bytes = text }, &case.storage) catch unreachable;
+        return case.compose_apart(text, 0);
+    }
+
+    fn compose_apart(case: *Case, text: []const u8, spacing: f32) []Glyph {
+        const written: Written = .{ .bytes = text, .spacing = spacing };
+        const count = case.composer.compose(written, &case.storage) catch unreachable;
         return case.storage[0..count];
+    }
+
+    fn width_of(case: *Case, text: []const u8, spacing: f32) f32 {
+        var width: f32 = 0;
+        for (case.compose_apart(text, spacing)) |glyph| width += glyph.advance;
+        return width;
     }
 
     /// The fonts of the glyphs of one line, as they are seen, each change once.
@@ -99,6 +111,40 @@ test "composer: vietnamese is one glyph for each letter, and none is missing" {
     // Written with the accents apart it is the same.
     const apart = case.compose("tie\u{302}\u{301}ng Vie\u{323}\u{302}t");
     try expect_equal(10, apart.len);
+}
+
+test "composer: the space between letters goes once after each one, and nowhere else" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const Sample = struct { text: []const u8, letters: f32 };
+    const samples = [_]Sample{
+        .{ .text = "abc", .letters = 3 },
+        .{ .text = "a b", .letters = 3 },
+        // Each with its accents apart, and with one that no letter of the font has.
+        .{ .text = "e\u{302}\u{301}x\u{323}\u{30a}", .letters = 2 },
+        // From right to left, also with a mark.
+        .{ .text = "אב\u{5b0}", .letters = 2 },
+        .{ .text = "👨‍👩‍👧a", .letters = 2 },
+        // The end of a line, and what nobody sees.
+        .{ .text = "a\nb", .letters = 2 },
+        .{ .text = "a\u{200b}b", .letters = 2 },
+        .{ .text = "a\u{ad}b", .letters = 2 },
+        // Its letters are joined.
+        .{ .text = "مرحبا", .letters = 0 },
+    };
+    for ([_]bool{ false, true }) |avoids_plain| {
+        case.composer.avoids_plain = avoids_plain;
+        for (samples) |sample| for ([_]f32{ 0.5, -0.125 }) |spacing| {
+            errdefer std.debug.print("{s} {d}\n", .{ sample.text, spacing });
+            const more = case.width_of(sample.text, spacing) - case.width_of(sample.text, 0);
+            try std.testing.expectApproxEqAbs(sample.letters * spacing, more, 0.001);
+        };
+    }
+    // Letters that would be one shape are as many as were written.
+    try expect_equal("office fjord ->".len, case.compose_apart("office fjord ->", 0.1).len);
+    // However close they are asked to be, none goes back.
+    for (case.compose_apart("abc", -9)) |glyph| try expect_equal(0, glyph.advance);
 }
 
 test "composer: arabic finds its font, goes from right to left and has no box" {

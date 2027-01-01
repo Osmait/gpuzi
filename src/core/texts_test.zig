@@ -148,6 +148,41 @@ test "texts: only a text that changed is turned into glyphs again" {
     try expect_equal(4, window.plain.count);
 }
 
+test "texts: the space between letters counts for the lines, the caret and the mouse" {
+    var window: Window = .{};
+    try window.init(28);
+    defer window.deinit();
+    var element = written("ab cd");
+    element.text.?.style.letter_spacing = 2;
+    try expect_equal(null, window.build(&.{element}));
+    // Without it all of them fit in 28.
+    try window.expect_letters(&.{
+        .{ 'a', 0, 7.5 }, .{ 'b', 7, 7.5 }, .{ 'c', 0, 17.5 }, .{ 'd', 7, 17.5 },
+    });
+    try expect_equal(1, window.plain.count);
+    try expect_equal(null, window.build(&.{element}));
+    try expect_equal(1, window.plain.count);
+    const texts = &window.frame.tree.texts;
+    const slot = window.frame.tree.nodes.items(.text)[
+        window.frame.tree.nodes.items(.first_child)[window.frame.tree.views[0].root]
+    ];
+    const box: scene.Rect = .{ .x = 0, .y = 0, .width = 28, .height = 20 };
+    try expect_equal(0, texts.offset_at(slot, box, 3, 5));
+    try expect_equal(1, texts.offset_at(slot, box, 4, 5));
+    // It changes alone, and with the size, so that it is as long as before.
+    for ([_][2]f32{ .{ 10, -1 }, .{ 20, -1 }, .{ 20, 0 } }, 2..) |look, count| {
+        element.text.?.style.size, element.text.?.style.letter_spacing = look;
+        try expect_equal(null, window.build(&.{element}));
+        try expect_equal(count, window.plain.count);
+        const second = window.frame.scene.items()[1];
+        try expect_equal(look[0] / 2 + look[1], second.bounds[0]);
+    }
+    var long = field("ab", &caret_at(2));
+    long.text.?.style.letter_spacing = 3;
+    try expect_equal(null, window.build(&.{long}));
+    try expect_equal(16, box_of(&window, blue).?[0]);
+}
+
 test "texts: it goes to the middle or to the end, inside its padding" {
     var window: Window = .{};
     try window.init(40);
@@ -353,6 +388,8 @@ test "texts: a size that makes no sense refuses the frame" {
         .{ .size = 0 },
         .{ .size = std.math.nan(f32) },
         .{ .size = 1e9 },
+        .{ .letter_spacing = std.math.nan(f32) },
+        .{ .letter_spacing = -1e9 },
         .{ .line_height = -1 },
         .{ .line_height = std.math.inf(f32) },
     }) |style| {

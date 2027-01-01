@@ -103,6 +103,9 @@ pub fn random(prng: *stdx.Prng) core.Text {
     if (red % 16 == 9) random_text.marks = &.{ .keeps_line = true };
     if (red % 16 == 1) random_text.marks = &.{ .cuts_start = true };
     if (red % 16 == 2) random_text.marks = &.{ .cuts_start = true, .lines_max = 1 };
+    // A part of an em that has no rounding.
+    if (red % 32 == 10) random_text.style.letter_spacing = random_text.style.size / 8;
+    if (red % 32 == 11) random_text.style.letter_spacing = -random_text.style.size / 8;
     return random_text;
 }
 
@@ -148,7 +151,8 @@ fn scale_at(text: core.Text, at: usize) f32 {
 
 pub fn width_between(text: core.Text, first: usize, end: usize) f32 {
     var width: f32 = 0;
-    for (first..end) |at| width += advance * scale_at(text, at);
+    const spacing = text.style.letter_spacing / text.style.size;
+    for (first..end) |at| width += advance * scale_at(text, at) + spacing;
     return width;
 }
 

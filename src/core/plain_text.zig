@@ -37,7 +37,7 @@ pub const PlainText = struct {
         if (bytes.len > storage.len) return error.GlyphsFull;
         for (bytes, storage[0..bytes.len], 0..) |byte, *glyph, offset| glyph.* = .{
             .name = .{ .index = byte, .font = look_at(written, offset)[0] },
-            .advance = advance * look_at(written, offset)[1],
+            .advance = advance * look_at(written, offset)[1] + written.spacing,
             .x = 0,
             .y = 0,
             .flags = .{

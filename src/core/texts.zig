@@ -108,6 +108,9 @@ pub const Text = struct {
         family: u8 = 0,
         /// Of the letters, in the same units as everything else.
         size: f32 = 14,
+        /// After each letter, in the same units. Less than zero brings them together, as large
+        /// titles often want. Letters that are joined, as the ones of Arabic, stay as they are.
+        letter_spacing: f32 = 0,
         /// From one line to the next, in times the size.
         line_height: f32 = 1.4,
         color: scene.Color = .{ .red = 0, .green = 0, .blue = 0 },
@@ -120,6 +123,11 @@ pub const Text = struct {
         has_ellipsis: bool = false,
     };
 };
+
+/// Between the letters, in em, as the glyphs are kept.
+pub fn spacing_of(style: Text.Style) f32 {
+    return if (style.letter_spacing == 0) 0 else style.letter_spacing / style.size;
+}
 
 /// Turns bytes into glyphs. Any bytes: they may come from outside and not even be text.
 pub const TextMaker = struct {
@@ -140,7 +148,7 @@ pub const Fingerprint = struct {
     hash: u64,
     size: u32,
     family: u8,
-    /// Of the parts with other glyphs. Zero without any.
+    /// Of the parts with other glyphs, and of the space between letters. Zero without any.
     looks: u64 = 0,
 
     pub fn hash_of(bytes: []const u8) u64 {
@@ -156,6 +164,8 @@ pub const Fingerprint = struct {
             const said = [_]u32{ part.start, part.end, family, @bitCast(part.scale) };
             looks = std.hash.Wyhash.hash(looks, std.mem.asBytes(&said));
         }
+        const spacing = spacing_of(written.style);
+        if (spacing != 0) looks = std.hash.Wyhash.hash(looks, std.mem.asBytes(&spacing));
         return .{
             .hash = hash_of(written.bytes),
             .looks = looks,

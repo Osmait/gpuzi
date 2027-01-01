@@ -77,6 +77,8 @@ pub const Written = struct {
     spans: []const Span = &.{},
     /// Where the bytes start in the text that the spans are about.
     base: u32 = 0,
+    /// After each letter, in em. Less than zero brings them together.
+    spacing: f32 = 0,
 };
 
 const Look = struct { family: u8, scale: f32 = 1 };
@@ -218,6 +220,7 @@ pub const Composer = struct {
     ) error{GlyphsFull}!u32 {
         assert(written.bytes.len <= std.math.maxInt(u32));
         var writer: Writer = .init(written.bytes, storage);
+        writer.spacing = written.spacing;
         var looks: Looks = .{
             .plain = .{ .family = written.family },
             .spans = written.spans,
@@ -403,6 +406,11 @@ pub const Composer = struct {
         piece: Piece,
         writer: *Writer,
     ) error{GlyphsFull}!void {
+        // Letters that are joined as they are written would be cut from each other.
+        const spacing = if (is_joined(piece.script)) 0 else writer.spacing;
+        const wanted = composer.features_of(piece.look.family);
+        var room: [fonts_zig.piece_features_max]Feature = undefined;
+        const features = if (spacing == 0) wanted else apart(&room, wanted);
         var offset = piece.offset;
         const end = piece.offset + piece.size;
         while (offset < end) {
@@ -415,7 +423,7 @@ pub const Composer = struct {
                 .size = size,
                 .direction = if (is_right_to_left) .right_to_left else .left_to_right,
                 .script = piece.script,
-                .features = composer.features_of(piece.look.family),
+                .features = features,
             });
             const count = shaped.count();
             if (count == 0) {
@@ -427,7 +435,12 @@ pub const Composer = struct {
                 const position: u32 = @intCast(index);
                 // They come as they are seen, and are kept as they are read.
                 const seen = if (is_right_to_left) count - 1 - position else position;
-                const glyph = shaped.glyph(seen);
+                var glyph = shaped.glyph(seen);
+                glyph.advance *= piece.look.scale;
+                if (spacing != 0) if (width_of_letter(&shaped, seen)) |width| {
+                    // None goes back to before the one that it follows.
+                    glyph.advance += @max(spacing, -width * piece.look.scale);
+                };
                 try writer.add(glyph, piece);
             }
             offset += size;
@@ -562,6 +575,44 @@ fn whole_characters(bytes: []const u8, limit: u32) u32 {
     return if (bytes[size] & 0xc0 != 0x80) size else limit;
 }
 
+/// What makes one shape of several letters, or changes one because of the next one.
+fn apart(room: *[fonts_zig.piece_features_max]Feature, wanted: []const Feature) []const Feature {
+    const off = [_]Feature{
+        .{ .tag = "liga".*, .value = 0 },
+        .{ .tag = "clig".*, .value = 0 },
+        .{ .tag = "calt".*, .value = 0 },
+    };
+    @memcpy(room[0..wanted.len], wanted);
+    // The last ones are the ones that count.
+    room[wanted.len..][0..off.len].* = off;
+    return room[0 .. wanted.len + off.len];
+}
+
+fn is_joined(script: [4]u8) bool {
+    const joined = [_]*const [4]u8{
+        "Arab", "Syrc", "Mong", "Mand", "Nkoo", "Phag", "Adlm", "Rohg",
+    };
+    return for (joined) |one| {
+        if (std.mem.eql(u8, one, &script)) break true;
+    } else false;
+}
+
+/// Of the letter that ends in this glyph, the last one of it from the left. The space goes there,
+/// as its marks are placed from where its other glyphs end. Null for any other glyph, and for what
+/// takes no room.
+fn width_of_letter(shaped: *const fonts_zig.Shaped, last: u32) ?f32 {
+    const cluster = shaped.glyph(last).cluster;
+    if (last + 1 < shaped.count() and shaped.glyph(last + 1).cluster == cluster) return null;
+    var width: f32 = 0;
+    var index = last + 1;
+    while (index > 0) : (index -= 1) {
+        const glyph = shaped.glyph(index - 1);
+        if (glyph.cluster != cluster) break;
+        width += glyph.advance;
+    }
+    return if (width > 0) width else null;
+}
+
 const Control = enum { tab, line_break, invisible };
 
 /// What has no shape: the end of a line, a tab, and marks that only give orders.
@@ -689,6 +740,7 @@ const Writer = struct {
     cluster: u32 = 0,
     cluster_glyph: u32 = 0,
     has_soft_hyphens: bool = false,
+    spacing: f32 = 0,
 
     fn init(text: []const u8, storage: []Glyph) Writer {
         var breaks: LineBreaks = .init(text);
@@ -703,6 +755,7 @@ const Writer = struct {
         writer.is_right_to_left = level % 2 == 1;
     }
 
+    /// Its advance has the size of the piece already.
     fn add(writer: *Writer, shaped: fonts_zig.Glyph, piece: Piece) error{GlyphsFull}!void {
         assert(shaped.cluster < writer.paragraph.len);
         const is_first = writer.count == writer.first or shaped.cluster > writer.cluster;
@@ -722,7 +775,7 @@ const Writer = struct {
         }
         try writer.put(shaped.cluster, .{
             .name = .{ .index = @intCast(shaped.index), .font = @backingInt(piece.font) },
-            .advance = shaped.advance * piece.look.scale,
+            .advance = shaped.advance,
             .x = to_parts(shaped.x * piece.look.scale),
             .y = to_parts(shaped.y * piece.look.scale),
             .flags = .{ .is_space = is_empty(writer.paragraph[shaped.cluster..]) },

@@ -276,6 +276,10 @@ fn add_file_name(builder: *gpuzi.Builder) !void {
 With `marks = &.{ .cuts_start = true }` the "…" goes at the start instead, as with a path, where the last
 name says the most. `cuts_middle` keeps both ends, as with a long name and its extension.
 
+`letter_spacing` is the space after each letter, in points. A large title is often closer with a little less than
+zero, as `-0.02 * style.size`. Letters that become one shape, as `fi` in some fonts, stay apart with it, and the ones
+of a script whose letters are joined, as Arabic, do not change.
+
 A part also says how its lines look, and how pale it is:
 
 <!-- from examples/guide/texts.zig -->
