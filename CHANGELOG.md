@@ -9,6 +9,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 
 **Added**
 
+- `Notice.sound` lets an app ask for a short system sound or for silence.
 - The guide has a whole window without a strip for its title, with the three buttons of a Mac inside of its side bar.
 - `Pen.box` paints a box of one color in a drawing, for thousands of them (ADR 0156). A heat map of 14,400 tiles takes
   0.7 ms for a frame, and 3.1 with an element for each one.

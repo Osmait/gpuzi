@@ -36,6 +36,7 @@ pub const WinDesktop = struct {
     text_size: RegistryWatch = .{},
     /// Another one is for a test, which leaves this computer as the person has it.
     wants_motion: *const fn () bool = &system_moves,
+    play_sound: *const fn () void = &system_sound,
 
     pub const Options = Books.Options;
 
@@ -130,6 +131,8 @@ pub const WinDesktop = struct {
     }
 
     pub fn show_notice(desktop: *WinDesktop, notice: stdx.Notice) u32 {
+        // Windows has the sound even though it cannot show the notice here yet.
+        if (desktop.is_own and notice.sound == .system) desktop.play_sound();
         return desktop.books.show_notice(notice);
     }
 
@@ -241,6 +244,11 @@ fn open(parent: []const u8, what: []const u8, arguments: ?[]const u8) void {
     const window: ?win32.Window = @ptrFromInt(number);
     const verb = literal("open");
     _ = ShellExecuteW(window, verb, win32.wide(what, &room), said, null, shown);
+}
+
+fn system_sound() void {
+    // MB_ICONINFORMATION uses the sound the person chose for a notice.
+    _ = win32.MessageBeep(0x40);
 }
 
 /// "Animation effects" in the settings of the system.
@@ -360,4 +368,21 @@ test "windows desktop: the size of the texts goes from the percents of the syste
     for ([_]u32{ 0, 100, 150, 225, 900 }, [_]f32{ 1, 1, 1.5, 2.25, 2.25 }) |percent, scale| {
         try std.testing.expectEqual(scale, text_scale_of(percent));
     }
+}
+
+test "windows desktop: only a notice that asks for a sound gets one" {
+    const Heard = struct {
+        var count: u32 = 0;
+        fn sound() void {
+            count += 1;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var desktop: WinDesktop = try .init(allocator, .{ .name = "test" });
+    defer desktop.deinit(allocator);
+    desktop.play_sound = &Heard.sound;
+    for ([_]stdx.Notice.Sound{ .automatic, .system, .silent }) |sound| {
+        _ = desktop.show_notice(.{ .title = "News", .sound = sound });
+    }
+    try std.testing.expectEqual(1, Heard.count);
 }

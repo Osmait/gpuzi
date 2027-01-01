@@ -34,6 +34,7 @@ const notifier_name = "org.freedesktop.Notifications";
 
 /// Whether the app takes its last notice away when one closes.
 var tidies = false;
+var sound: gpuzi.Notice.Sound = .automatic;
 
 /// Whether the app asks for some things and ends, as a launcher does.
 var leaves = false;
@@ -149,6 +150,7 @@ const Asker = struct {
                 .body = "1 < 2 & more",
                 .buttons = &.{ "Again", "Never" },
                 .urgency = .critical,
+                .sound = sound,
             }, context.on(.noticed)),
             .take_away => context.close_notice(asker.state.ticket),
             // One that every computer has.
@@ -812,6 +814,42 @@ fn openings(case: *Case) !void {
     try std.testing.expectEqualStrings("OpenDirectory || 1 |", desk.asked());
 }
 
+fn sounds(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    defer sound = .automatic;
+    sound = .system;
+    // A slow server must not hold up a notice.
+    try case.click(.notice);
+    const prefix = "Notify Asker 0 org.example.Asker | It is <done> | " ++
+        "1 &lt; 2 &amp; more | default= 0=Again 1=Never | desktop-entry=org.example.Asker " ++
+        "urgency=2";
+    try std.testing.expectEqualStrings(prefix ++ " | -1", desk.asked());
+    try desk.capabilities(&.{ "body", "sound", "actions" });
+    try case.hear();
+    try case.click(.notice);
+    const with_sound = prefix ++ " sound-name=message-new-instant | -1";
+    try std.testing.expectEqualStrings(with_sound, desk.asked());
+    sound = .silent;
+    try case.click(.notice);
+    try std.testing.expectEqualStrings(prefix ++ " suppress-sound=true | -1", desk.asked());
+    sound = .automatic;
+    try case.click(.notice);
+    try std.testing.expectEqualStrings(prefix ++ " | -1", desk.asked());
+    // A new server knows nothing of the old one.
+    desk.change_owner(notifier_name, "");
+    desk.start_owner(notifier_name, Desk.portal_sender);
+    try case.hear();
+    try case.hear();
+    try desk.capabilities(&.{ "sounds", "body" });
+    try case.hear();
+    sound = .system;
+    try case.click(.notice);
+    try std.testing.expectEqualStrings(prefix ++ " | -1", desk.asked());
+}
+
 fn notices(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
     try case.init(gpa);
@@ -1211,6 +1249,7 @@ pub fn main(init: std.process.Init) !void {
     try dialogs(gpa);
     try dialogs_given_up(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
+    try sounds(gpa);
     try notices(gpa);
     try closes_too_late(gpa);
     std.debug.print("portals: notices are shown, pressed, taken away and closed\n", .{});

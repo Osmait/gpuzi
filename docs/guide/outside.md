@@ -204,6 +204,18 @@ from outside. Neither says whether it worked, and `open_link` does not either.
 An app may ask for any of them, or show a notice, and close at once, as a launcher does. In Linux `app.run` then
 returns when the desktop has taken it, or after one second.
 
+### A sound with a notice
+
+For one short sound, add `.sound = .system` to the notice you pass to `context.show_notice`.
+Choose `.silent` to ask for silence. Leaving it out (`.automatic`) leaves the choice to the desktop.
+The person can turn sounds off.
+
+- On Linux, both Wayland and X11 ask for `message-new-instant` from the sound theme. Only a server that
+  has answered that it supports sound gets this request. A notice sent earlier goes out at once without it.
+- On a Mac, an app with a bundle asks for permission for alerts and sounds together. Only a notice with
+  `.system` asks for the default sound, also when the app is in front.
+- On Windows, `.system` plays the system information sound. The notice itself still closes at once.
+
 ## Passwords
 
 `context.keep_secret(place, .{ .account = …, .secret = … }, handler)` gives a password to whoever keeps those

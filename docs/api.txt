@@ -1387,6 +1387,7 @@ gpuzi.Notice: struct
   body: []const u8
   buttons: []const []const u8
   urgency: Notice.Urgency
+  sound: Notice.Sound
   const buttons_max
 
 gpuzi.NoticeNews: struct
@@ -2633,6 +2634,11 @@ gpuzi.FilesAsked.Kind: enum
 gpuzi.FilesAsked.Filter: struct
   name: []const u8
   patterns: []const []const u8
+
+gpuzi.Notice.Sound: enum
+  .automatic
+  .system
+  .silent
 
 gpuzi.Notice.Urgency: enum
   .low

@@ -293,7 +293,7 @@ test "mac notices: the person is asked with the first one, and it is shown as it
     _ = desktop.show_notice(.{ .title = "Quiet", .urgency = .low });
     // Once for both, and nothing is shown before the answer.
     try expect_equal(1, Center.asked_count);
-    try expect_equal(4, Center.options);
+    try expect_equal(4 | 2, Center.options);
     try expect_equal(null, case.news());
     try expect_equal(0, Center.count());
     try Center.answer(true);
@@ -316,6 +316,32 @@ test "mac notices: the person is asked with the first one, and it is shown as it
     const name = "userNotificationCenter:willPresentNotification:withCompletionHandler:";
     send(void, Center.delegate, name, .{ Center.object, @as(Id, null), &block });
     try expect_equal(8 | 16, Response.options);
+}
+
+test "mac notices: only the one that asks for a sound gets it, also in front" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const sounds = [_]stdx.Notice.Sound{ .automatic, .system, .silent };
+    for (sounds) |sound| _ = case.desktop.show_notice(.{ .title = "News", .sound = sound });
+    try expect_equal(4 | 2, Center.options);
+    try Center.answer(true);
+    try expect_equal(null, case.news());
+    try expect_equal(sounds.len, Center.count());
+    for (sounds, 0..) |sound, index| {
+        const request = Center.request(index);
+        const content = send(Id, request, "content", .{});
+        try expect_equal(sound == .system, send(Id, content, "sound", .{}) != null);
+        var response: Response = .{ .request = request, .what = null };
+        const object = send(Id, send(Id, Response.class(), "alloc", .{}), "init", .{});
+        defer objc.release(object);
+        objc.set_owner(object, &response);
+        const block: Response.Block = .{ .invoke = @ptrCast(&Response.present) };
+        const name = "userNotificationCenter:willPresentNotification:withCompletionHandler:";
+        send(void, Center.delegate, name, .{ Center.object, object, &block });
+        const wanted: usize = if (sound == .system) 2 else 0;
+        try expect_equal(8 | 16 | wanted, Response.options);
+    }
 }
 
 test "mac notices: the person says no, the app hears it and goes on" {

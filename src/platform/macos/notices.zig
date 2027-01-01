@@ -22,7 +22,8 @@ const assert = stdx.assert;
 extern const UNNotificationDefaultActionIdentifier: Id;
 extern const _NSConcreteStackBlock: opaque {};
 
-/// `UNAuthorizationOptionAlert`. Neither sounds nor a number over the icon.
+/// The first question covers later notices too, even when the first one is quiet.
+const wants_sound: usize = 1 << 1;
 const wants_alerts: usize = 1 << 2;
 /// `UNNotificationCategoryOptionCustomDismissAction`: it is told when the person takes it away.
 const tells_end: usize = 1 << 0;
@@ -90,7 +91,7 @@ pub const MacNotices = struct {
                 .hearer = objc.retain(notices.hearer),
             };
             const name = "requestAuthorizationWithOptions:completionHandler:";
-            send(void, notices.center, name, .{ wants_alerts, &handler });
+            send(void, notices.center, name, .{ wants_alerts | wants_sound, &handler });
         }
         return true;
     }
@@ -205,6 +206,10 @@ fn request_for(ticket: u32, notice: stdx.Notice) Id {
     // Only the desktops of Linux read marks here.
     send(void, content, "setBody:", .{text_of(clean(&room, notice.body, .as_it_is))});
     send(void, content, "setCategoryIdentifier:", .{name_of(ticket)});
+    if (notice.sound == .system) {
+        const sound = send(Id, objc.class("UNNotificationSound"), "defaultSound", .{});
+        send(void, content, "setSound:", .{sound});
+    }
     // More than that needs a permission that Apple gives.
     const level = if (notice.urgency == .low) level_passive else level_active;
     send(void, content, "setInterruptionLevel:", .{level});
@@ -340,10 +345,14 @@ fn on_present(
     _: Id,
     _: objc.Selector,
     _: Id,
-    _: Id,
+    notification: Id,
     answer: *const Present,
 ) callconv(.c) void {
-    answer.invoke(answer, show_always);
+    const request = send(Id, notification, "request", .{});
+    const content = send(Id, request, "content", .{});
+    // UNNotificationPresentationOptionSound applies only to the notice being shown.
+    const plays: usize = if (send(Id, content, "sound", .{}) != null) 1 << 1 else 0;
+    answer.invoke(answer, show_always | plays);
 }
 
 fn told_permission(hearer: Id, _: objc.Selector, answer: Id) callconv(.c) void {

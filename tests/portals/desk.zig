@@ -34,6 +34,7 @@ pub const Desk = struct {
     scheme_asked_before: u32 = 0,
     dialog_serial: u32 = 0,
     dialog_count: u32 = 0,
+    capabilities_serial: u32 = 0,
     notice_serial: u32 = 0,
     /// The last call about a screen.
     screen_serial: u32 = 0,
@@ -189,6 +190,11 @@ pub const Desk = struct {
         {
             desk.secret_serial = head.serial;
             try desk.note_secret(head.member, head.path, &body);
+        } else if (message.is_call(notifier, "GetCapabilities")) {
+            try std.testing.expectEqualStrings("/org/freedesktop/Notifications", head.path);
+            try std.testing.expectEqualStrings(notifier, head.destination);
+            try std.testing.expectEqualStrings("", head.signature);
+            desk.capabilities_serial = head.serial;
         } else if (message.is_call(notifier, "Notify")) {
             desk.notice_serial = head.serial;
             try desk.note_notice(&body);
@@ -381,6 +387,8 @@ pub const Desk = struct {
             var held = try pair.open(.variant);
             if (std.mem.eql(u8, hint, "urgency")) {
                 try desk.note(" {s}={d}", .{ hint, try held.number(u8) });
+            } else if (std.mem.eql(u8, hint, "suppress-sound")) {
+                try desk.note(" {s}={}", .{ hint, try held.boolean() });
             } else try desk.note(" {s}={s}", .{ hint, try held.string() });
         }
         try desk.note(" | {d}", .{try body.number(i32)});
@@ -847,6 +855,16 @@ pub const Desk = struct {
         draft.values.string(before);
         draft.values.string(owner);
         _ = draft.send() catch unreachable;
+    }
+
+    pub fn capabilities(desk: *Desk, names: []const []const u8) !void {
+        try std.testing.expect(desk.capabilities_serial != 0);
+        var draft = desk.answer(desk.capabilities_serial, "as");
+        const list = draft.values.open_array("s");
+        for (names) |name| draft.values.string(name);
+        draft.values.close_array(list);
+        _ = try draft.send();
+        desk.capabilities_serial = 0;
     }
 
     pub fn show_notice(desk: *Desk, id: u32) void {

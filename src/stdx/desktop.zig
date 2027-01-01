@@ -223,6 +223,17 @@ pub const Notice = struct {
     /// What its buttons say: up to 8 of them.
     buttons: []const []const u8 = &.{},
     urgency: Urgency = .normal,
+    /// What to ask of the desktop. The person may have turned sounds off.
+    sound: Sound = .automatic,
+
+    pub const Sound = enum(u8) {
+        /// Leave it to the desktop, as for a notice without this option.
+        automatic,
+        /// Ask for one short sound of the system.
+        system,
+        /// Ask the desktop to stay quiet.
+        silent,
+    };
 
     pub const Urgency = enum(u8) { low, normal, critical };
     pub const buttons_max = 8;

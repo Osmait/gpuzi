@@ -162,6 +162,8 @@ pub const Desktop = struct {
     screens: [stdx.videos_max]ScreenCast = @splat(.{}),
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
+    capabilities_asked: ?Serial = null,
+    has_sound: bool = false,
     dialogs: [windows_max]Dialog,
     /// Whether any of them was, so that nobody looks at them before. See `start_dialog`.
     dialogs_were_asked: bool = false,
@@ -336,6 +338,7 @@ pub const Desktop = struct {
         desktop.reduces_motion.asked = desktop.ask_setting(appearance, "reduced-motion");
         desktop.text_scale.asked = desktop.ask_setting(texts_of_gnome, text_scale_key);
         desktop.title_buttons.asked = desktop.ask_setting(windows_of_gnome, buttons_key);
+        desktop.ask_capabilities();
     }
 
     const setting_changed = "type='signal',sender='" ++ portal ++ "',interface='" ++ settings ++
@@ -619,6 +622,18 @@ pub const Desktop = struct {
         desktop.keep_opening(draft.send() catch return);
     }
 
+    /// A notice does not wait for this answer. Until then it asks for no sound.
+    fn ask_capabilities(desktop: *Desktop) void {
+        var draft = desktop.bus.start(.{
+            .kind = .call,
+            .destination = notifier,
+            .path = "/org/freedesktop/Notifications",
+            .interface = notifier,
+            .member = "GetCapabilities",
+        });
+        desktop.capabilities_asked = draft.send() catch null;
+    }
+
     /// Returns how to call it from here on. With too many of them the oldest one is not heard
     /// any more, and stays on the screen as long as the desktop likes.
     pub fn show_notice(desktop: *Desktop, notice: stdx.Notice) u32 {
@@ -643,15 +658,16 @@ pub const Desktop = struct {
             .member = "Notify",
             .signature = "susssasa{sv}i",
         });
-        write_notice(&draft.values, desktop.name, desktop.id, notice);
+        desktop.write_notice(&draft.values, notice);
         const serial = draft.send() catch return ticket;
         shown.state = .{ .asked = serial };
         return ticket;
     }
 
-    fn write_notice(values: *Writer, name: []const u8, id: []const u8, notice: stdx.Notice) void {
+    fn write_notice(desktop: *const Desktop, values: *Writer, notice: stdx.Notice) void {
+        const id = desktop.id;
         var room: [text_max]u8 = undefined;
-        values.string(clean(&room, name, .as_it_is));
+        values.string(clean(&room, desktop.name, .as_it_is));
         values.number(u32, 0);
         values.string(id);
         values.string(clean(&room, notice.title, .as_it_is));
@@ -672,6 +688,13 @@ pub const Desktop = struct {
         values.string("urgency");
         values.variant("y");
         values.number(u8, @backingInt(notice.urgency));
+        switch (notice.sound) {
+            .automatic => {},
+            .system => if (desktop.has_sound) {
+                values.option("sound-name", .{ .string = "message-new-instant" });
+            },
+            .silent => values.option("suppress-sound", .{ .boolean = true }),
+        }
         values.close_array(hints);
         // The desktop knows how long.
         values.number(i32, -1);
@@ -795,6 +818,8 @@ pub const Desktop = struct {
         if (std.mem.eql(u8, name, notifier)) {
             if (had_owner) desktop.give_up_notices();
             desktop.notifier_owner.keep(owner);
+            // The first owner may have started because of the question itself.
+            if (owner.len > 0 and desktop.capabilities_asked == null) desktop.ask_capabilities();
         }
     }
 
@@ -877,6 +902,18 @@ pub const Desktop = struct {
     fn hear_answer(desktop: *Desktop, message: *const Message) Reader.Error!void {
         const is_good = message.head.kind == .reply;
         var body = message.body;
+        if (message.head.answers(desktop.capabilities_asked)) {
+            desktop.capabilities_asked = null;
+            if (!is_good or !std.mem.eql(u8, message.head.signature, "as")) return;
+            if (desktop.notifier_owner.size > 0 and !desktop.notifier_owner.said(&message.head)) {
+                return;
+            }
+            var names = try body.open(.array);
+            while (names.has_more()) {
+                if (std.mem.eql(u8, try names.string(), "sound")) desktop.has_sound = true;
+            }
+            return;
+        }
         if (desktop.scheme.takes(&message.head)) {
             desktop.portal_owner.keep(message.head.sender);
             switch (desktop.scheme_asked_with) {
@@ -1109,6 +1146,8 @@ pub const Desktop = struct {
     }
 
     fn give_up_notices(desktop: *Desktop) void {
+        desktop.capabilities_asked = null;
+        desktop.has_sound = false;
         for (&desktop.notices) |*shown| {
             if (shown.ticket != 0) shown.close();
         }
