@@ -74,8 +74,8 @@ const Case = struct {
         case.queue.want(.{ .desktop = true });
         case.desktop = try .init(allocator, .{ .name = "test" });
         case.desktop.calls = Asked.calls;
-        // What the person prefers comes first, and most of the tests are not about it.
-        _ = case.news();
+        // All that the person prefers comes first, and most of the tests are not about it.
+        while (case.news() != null) {}
     }
 
     fn deinit(case: *Case) void {

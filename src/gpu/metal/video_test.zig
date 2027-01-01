@@ -249,6 +249,12 @@ const Picture = struct {
     }
 };
 
+/// The graphics card of a virtual Mac, as those of GitHub. When it is asked to read rows that it
+/// cannot, the system ends the program there, and in any other Mac it says no.
+fn is_virtual(device: *const Device) bool {
+    return std.mem.indexOf(u8, &device.name, "Paravirtual") != null;
+}
+
 /// As if `show` had taken it without looking at its rows.
 fn show_anyway(videos: *Videos, buffer: *anyopaque, kind: u32) !void {
     try videos.show(0, null);
@@ -298,13 +304,15 @@ test "metal: a video is taken when the graphics card reads its rows as they are,
                 .height = 0,
                 .what = .{ .mac_buffer = buffer },
             })) true else |failure| failure != error.Unsupported;
+            counts[@intFromBool(is_taken)] += 1;
+            // What is taken is always drawn, so one taken by mistake is still found there.
+            if (!is_taken and is_virtual(&device)) continue;
             try show_anyway(&videos, buffer, kind);
             var seen: [side * side * 4]u8 = undefined;
             // It does not end anything, whatever its rows are.
             try stage.draw(&videos, &seen);
             const is_right = if (expect_same(&copied, &seen)) true else |_| false;
             try std.testing.expectEqual(is_right, is_taken);
-            counts[@intFromBool(is_taken)] += 1;
         }
     }
     // Both happened, or this test says nothing.
@@ -319,6 +327,8 @@ test "metal: a video that cannot be drawn is left out, and all the rest is seen"
         else => return failure,
     };
     defer device.deinit();
+    // There nobody hears a no, so there is nothing to leave out.
+    if (is_virtual(&device)) return;
     const pool: objc.Pool = .start();
     defer pool.end();
     var stage: Stage = try .init(&device);

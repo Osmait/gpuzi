@@ -238,8 +238,8 @@ const Case = struct {
         case.desktop = try .init(allocator, .{ .name = "test" });
         Center.start();
         case.desktop.notices.find_center = &Center.find;
-        // What the person prefers comes first, and it is of another test.
-        _ = case.news();
+        // All that the person prefers comes first, and it is of another test.
+        while (case.news() != null) {}
     }
 
     fn deinit(case: *Case) void {

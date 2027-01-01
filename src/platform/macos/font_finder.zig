@@ -553,7 +553,8 @@ test "font finder: a file that is broken has no font" {
 }
 
 test "font finder: on a Mac a file with all its weights is opened with the one that is asked for" {
-    // They come with every Mac, each one with all its weights in one file.
+    // Each one has all its weights in one file. Not every version of macOS brings both.
+    var found: u32 = 0;
     for ([_][:0]const u8{ "STIX Two Text", "Kefa III" }) |name| {
         const families = [_]Family{ .{ .name = name }, .{ .name = name, .weight = 700 } };
         var finder: FontFinder = try .init(std.testing.allocator, .{
@@ -561,6 +562,10 @@ test "font finder: on a Mac a file with all its weights is opened with the one t
             .files_max = 2,
         });
         defer finder.deinit(std.testing.allocator);
+        var room: [name_size_max]u8 = undefined;
+        const used = (CoreText{}).used_by(&finder.inner.lists[0].fonts[0], &room).?;
+        if (families[0].is_replaced_by(used)) continue;
+        found += 1;
         var instances: [2]u32 = undefined;
         for (&instances, 0..) |*instance, index| {
             const family: u32 = @intCast(index);
@@ -571,6 +576,7 @@ test "font finder: on a Mac a file with all its weights is opened with the one t
         try std.testing.expectEqual(0, instances[0]);
         try std.testing.expect(instances[1] != 0);
     }
+    try std.testing.expect(found > 0);
 }
 
 test "font finder: on a Mac whatever the system can write has a font that can be opened" {
