@@ -671,7 +671,8 @@ pub const ScrollSystem = struct {
         system.needs_rows = false;
         const id: core.ElementId = .{ .view = handle_of(1), .key = list_key };
         const entry = system.frame.tree.scrolls.find(id);
-        system.is_told = if (entry) |some| some.told != null else false;
+        // What is gone took nothing back: its view hears of it once the list is there again.
+        if (entry) |some| system.is_told = some.told != null;
     }
 
     /// After frames that were laid out, if there was any.
