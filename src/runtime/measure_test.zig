@@ -241,7 +241,8 @@ fn change(ui: *Ui, app: *HeadlessApp, chats: core.Entity(Chats), second: u64) !v
 const Index = struct {
     const Context = core.Context(Index);
 
-    state: struct { count: u32 = 2, jumps: bool = false } = .{},
+    /// `is_inside`: the list is in another element, so it is made again.
+    state: struct { count: u32 = 2, jumps: bool = false, is_inside: bool = false } = .{},
     data: struct { said: *?core.RowPlace, described: *u32 },
 
     /// Both are of the test.
@@ -253,6 +254,10 @@ const Index = struct {
         index.data.described.* += 1;
         const is_at_end = place != null and place.?.is_at_end;
         const more: u32 = @intFromBool(index.state.jumps and is_at_end);
+        try builder.open(.{ .style = .{ .direction = .column } });
+        defer builder.close();
+        if (index.state.is_inside) try builder.open(.{ .style = .{ .direction = .column } });
+        defer if (index.state.is_inside) builder.close();
         const rows = try builder.open_measured_rows(.{
             .key = 1,
             .style = .{ .height = .{ .points = 45 } },
@@ -304,6 +309,32 @@ test "measure: a view that reads the place of its list is described again when i
     moments[2].event = .{ .input = .{ .scrolled = .{ .x = 0, .y = -5 } } };
     try app.run(ui.view(), &moments);
     try expect_equal(1, described);
+}
+
+test "measure: a view is told the place of its list when that list is made again" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Index, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    var said: ?core.RowPlace = null;
+    var described: u32 = 0;
+    const index = try ui.store.create(Index, .{ .state = .{ .count = 9 }, .data = .{
+        .said = &said,
+        .described = &described,
+    } });
+    ui.show(index);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 45 } });
+    defer app.deinit(allocator);
+    var moments = moments_at(1);
+    moments[0].event = .{ .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } } };
+    moments[1].event = .{ .input = .{ .scrolled = .{ .x = 0, .y = 65 } } };
+    try app.run(ui.view(), &moments);
+    try expect_equal(3, said.?.number);
+    // It starts at its first row, as any other list that is new.
+    try set_index(&ui, index, .{ .count = 9, .is_inside = true });
+    try app.run(ui.view(), &moments_at(2));
+    const id: core.ElementId = .{ .view = index.handle, .key = 1 };
+    try expect_equal(0, ui.frame_of(.main).row_place(id).?.number);
+    try expect_equal(0, said.?.number);
 }
 
 test "measure: a view that moves the end because of where it is comes to rest" {

@@ -3086,6 +3086,15 @@
             .elsewhere = "An element that another view measures goes with it. One that is new with no size at all is still not told, and its size is then zero instead of none",
             .general = .{ .none = "a simulation does not know what an app places by a size; the random test of that app, which describes all again and compares, found it" },
         },
+        .{
+            .what = "A view that says which row of its list is the first one was not told when that list was made again, as when it goes inside of another element: the new one starts at its first row, and the view went on saying the row of the one that was gone. An app marked the wrong section of its settings once their panel got narrow",
+            .class = .missing,
+            .checks = .{
+                "test.measure_test.measure: a view is told the place of its list when that list is made again",
+            },
+            .elsewhere = "An entry that scrolls and is made again takes what the view was told from the one before with the same name. What an element measured, and who has the focus, are kept by name and not by entry",
+            .general = .{ .none = "a simulation does not know what an app says of a place; the random test of that app, which describes all again and compares, found it" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },

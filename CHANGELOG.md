@@ -174,6 +174,7 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - A caret that was seen is still seen after the window, or what scrolls around it, gets smaller.
 - A text in a cell of a grid that gets wider does not lay out the other cells again, unless the columns or the rows change.
 - When what has the focus goes away or turns itself off, Tab goes on from where it was. It started again from the first element.
+- A view that says which row of its list is the first one is described again when that list is made again, and starts at its first row. It went on saying the row of the one that was gone.
 
 ## 0.9.0, 2026-12-27
 

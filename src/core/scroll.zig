@@ -473,11 +473,24 @@ pub const Scrolls = struct {
         for (scrolls.entries, 0..) |*entry, slot| {
             if (entry.is_live) continue;
             const generation = entry.generation +% 1;
+            const told = scrolls.take_told(id);
             entry.* = .{ .is_live = true, .generation = generation, .id = id, .node = node };
+            entry.told = told;
             scrolls.used_count += 1;
             return @intCast(slot);
         }
         unreachable;
+    }
+
+    /// What the view was told of the same element before it was made again, as when it goes inside
+    /// of another one. It is somewhere else now, and the view has to hear it.
+    fn take_told(scrolls: *Scrolls, id: ElementId) ?Entry.Told {
+        for (scrolls.entries) |*gone| {
+            if (gone.is_live or gone.told == null or !std.meta.eql(gone.id, id)) continue;
+            defer gone.told = null;
+            return gone.told;
+        }
+        return null;
     }
 
     pub fn release(scrolls: *Scrolls, slot: u32) void {
