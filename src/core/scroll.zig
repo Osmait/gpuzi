@@ -419,6 +419,10 @@ pub const Track = struct {
         return target != track.offset;
     }
 
+    fn can_move(track: *const Track, by: f64) bool {
+        return std.math.clamp(track.offset + by, track.start, track.last()) != track.offset;
+    }
+
     /// Moves as little as possible to show what is between two places of the content. False when it
     /// could already be seen.
     pub fn reveal(track: *Track, start: f64, end: f64) bool {
@@ -516,6 +520,18 @@ pub const Scrolls = struct {
             if (entry.is_live and std.meta.eql(entry.id, id)) return entry;
         }
         return null;
+    }
+
+    /// Whether `move` would move one.
+    pub fn can_move(scrolls: *Scrolls, innermost: Ref, end: Ref, axis: Axis, distance: f64) bool {
+        var at = innermost;
+        for (0..scrolls.entries.len) |_| {
+            if (at == end) return false;
+            const entry = scrolls.get(at) orelse return false;
+            if (entry.track(axis).can_move(distance)) return true;
+            at = entry.outer;
+        }
+        return false;
     }
 
     /// From the innermost one outwards, the first one that can still move that way.

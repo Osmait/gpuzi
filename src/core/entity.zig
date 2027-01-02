@@ -231,6 +231,12 @@ pub fn Context(comptime T: type) type {
             return context.reads_desktop() and context.inner.has_caps_lock;
         }
 
+        /// The first key of a shortcut of two, while the second one is waited for. A view that
+        /// reads it is described again when it changes. To say that the app waits, and for what.
+        pub fn first_key(context: *const Self) ?stdx.Stroke {
+            return if (context.reads_desktop()) context.inner.first_key else null;
+        }
+
         /// Describes this view again in the next frame, for something that moves (ADR 0039). It is
         /// asked while describing, for as long as it moves.
         pub fn next_frame(context: *const Self) void {
@@ -1132,6 +1138,7 @@ pub const Store = struct {
     /// Held during the input that is being answered, as the window says.
     modifiers: stdx.Modifiers = .{},
     has_caps_lock: bool = false,
+    first_key: ?stdx.Stroke = null,
     /// Of the windows after the first one, in the order asked. Few are asked at once.
     window_wishes: [window_wishes_max]WindowWish = undefined,
     /// What the wishes say of a title or the name of an icon, which may be gone when they are

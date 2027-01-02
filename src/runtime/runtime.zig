@@ -63,6 +63,7 @@ pub const Message = platform.Message;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Pinch = platform.Pinch;
+pub const Slide = @import("stdx").Slide;
 pub const Push = platform.Push;
 pub const Point = platform.Point;
 pub const Opener = @import("loop.zig").Opener;
@@ -614,6 +615,7 @@ test {
     _ = @import("push_test.zig");
     _ = @import("video_test.zig");
     _ = @import("struck_test.zig");
+    _ = @import("swipe_test.zig");
     _ = @import("surroundings_test.zig");
     _ = @import("reading_test.zig");
     _ = @import("recording_test.zig");

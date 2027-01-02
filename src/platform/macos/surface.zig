@@ -793,8 +793,16 @@ pub const Surface = struct {
     fn scrolled(surface: *Surface, view: Id, event: Id) void {
         // The system goes on after the fingers went away. With other keys held that would be
         // something else, as to make larger what was going down, and nobody asked for it.
-        const is_inertia = send(usize, event, "momentumPhase", .{}) != 0;
+        const inertia = send(usize, event, "momentumPhase", .{});
+        const slide = keys.slide_of(send(usize, event, "phase", .{}));
+        const is_inertia = inertia != 0;
         if (!is_inertia) surface.owner.ends_inertia = false;
+        // Another wheel turns, or what went on by itself is over.
+        const has_phase = is_inertia or send(usize, event, "phase", .{}) != 0;
+        const ends = !has_phase or keys.slide_of(inertia) == .lift;
+        if (slide == .begin) surface.slid(view, event, .begin);
+        defer if (slide != null and slide != .begin) surface.slid(view, event, slide.?);
+        if (ends) surface.slid(view, event, .rest);
         if (surface.owner.ends_inertia) return;
         const is_exact = objc.is_yes(send(objc.Bool, event, "hasPreciseScrollingDeltas", .{}));
         const unit: f64 = if (is_exact) 1 else wheel_line;
@@ -804,6 +812,14 @@ pub const Surface = struct {
         if (x == 0 and y == 0) return;
         surface.pointer_at(surface.point_of(view, event));
         surface.push_input(.{ .scrolled = .{ .x = @floatCast(x), .y = @floatCast(y) } });
+    }
+
+    /// Nobody hears an end of what did not begin.
+    fn slid(surface: *Surface, view: Id, event: Id, what: stdx.Slide) void {
+        if (what != .begin and !surface.owner.has_slid) return;
+        surface.owner.has_slid = what == .begin or what == .lift;
+        surface.pointer_at(surface.point_of(view, event));
+        surface.push_input(.{ .slid = what });
     }
 
     fn pinched(surface: *Surface, view: Id, event: Id) void {

@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 14;
+pub const version = 15;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const hidden_shift = 2;
@@ -62,6 +62,7 @@ const Kind = enum(u8) {
     caps_lock_changed = 35,
     pushed = 36,
     quit_requested = 37,
+    slid = 38,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -320,6 +321,7 @@ pub const Recording = struct {
                 recording.put(u8, @backingInt(pinch.what));
                 recording.put(u32, @bitCast(pinch.scale));
             },
+            .slid => |what| recording.put(u8, @backingInt(what)),
             .pushed => |push| {
                 recording.put(u8, @backingInt(push.depth));
                 recording.put(u32, @bitCast(push.amount));
@@ -679,6 +681,7 @@ pub const Reader = struct {
                 .what = try reader.option(platform.Pinch.What),
                 .scale = @bitCast(try reader.int(u32)),
             } },
+            .slid => .{ .slid = try reader.option(stdx.Slide) },
             .pushed => .{ .pushed = .{
                 .depth = try reader.option(platform.Push.Depth),
                 .amount = @bitCast(try reader.int(u32)),

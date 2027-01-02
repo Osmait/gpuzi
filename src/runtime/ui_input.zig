@@ -95,17 +95,18 @@ pub fn let_go(ui: *Ui, modifiers: stdx.Modifiers) void {
     ui.keyboard.let_go(ui, modifiers);
     push_nothing(ui, null);
     ui.gesture.hold_nothing(ui);
-    cancel_pinches(ui);
+    cancel_fingers(ui);
     ui.finger = .{};
 }
 
 /// Who heard two fingers begin hears that nothing else comes, because the pointer left or something
 /// was lost.
-pub fn cancel_pinches(ui: *Ui) void {
-    ui.is_pinch_lost = false;
+pub fn cancel_fingers(ui: *Ui) void {
+    ui.are_fingers_lost = false;
     for (ui.windows, 0..) |*some, window| {
-        const handler = some.frame.cancel_pinch() orelse continue;
-        answering.run_in(ui, .of(window), handler, "");
+        for ([_]?core.Handler{ some.frame.cancel_pinch(), some.frame.cancel_swipe() }) |handler| {
+            answering.run_in(ui, .of(window), handler orelse continue, "");
+        }
     }
 }
 
@@ -117,7 +118,7 @@ fn place_pointer(ui: *Ui, event: InputEvent) void {
         .pointer_entered, .pointer_moved, .button_pressed, .button_released => {
             ui.lost_pointers.unset(event.window.index());
         },
-        .scrolled, .pinched, .pushed => ui.lost_pointers.unset(event.window.index()),
+        .scrolled, .pinched, .slid, .pushed => ui.lost_pointers.unset(event.window.index()),
         // What was lost may be that it left another window, or that a button went up there.
         .reset => return for (ui.windows, 0..) |*window, index| {
             window.frame.hover(pointer_in(ui, .of(index), state));
@@ -157,6 +158,7 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
     const is_of_finger = ui.finger.is_holding(&ui.gesture);
     switch (event.input) {
         .button_pressed => |button| if (hear_button(ui, button, event, is_of_finger)) {
+            AppKeyboard.tell_first_key(ui);
             return ui.look();
         },
         .button_released => |button| {
@@ -170,7 +172,7 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
         },
         .pointer_left => {
             ui.here().hold(false);
-            cancel_pinches(ui);
+            cancel_fingers(ui);
             if (ui.pushed_window == event.window) push_nothing(ui, null);
             if (!is_of_finger) ui.gesture.hold_nothing(ui);
         },
@@ -191,12 +193,14 @@ pub fn receive(context: *anyopaque, event: InputEvent) Reaction {
         .key_pressed => |press| AppKeyboard.press_in_chord(ui, press, event.time_ns),
         // The first key of a shortcut of two is held while the second one is looked for.
         .key_repeated => |press| AppKeyboard.repeat_key(ui, press),
-        .scrolled => |distance| wheel(ui, distance, event.state),
+        .scrolled => |distance| scroll(ui, distance, event),
+        .slid => |what| slide(ui, what, event),
         .pinched => |change| if (event.state.pointer) |point| pinch(ui, point, change),
         .pushed => |force| hear_push(ui, force, event.state.pointer),
         else => {},
     }
     if (ui.hides_pointer) AppKeyboard.hide_pointer(ui, event.input);
+    AppKeyboard.tell_first_key(ui);
     ui.keyboard.tell_modifiers(ui, modifiers);
     return ui.look();
 }
@@ -220,6 +224,26 @@ fn hear_button(
         ui.gesture.press(ui, event);
     }
     return false;
+}
+
+/// Two fingers that slide may be of who hears `on_swipe`, and the rest is of the wheel.
+fn scroll(ui: *Ui, distance: platform.Point, event: InputEvent) void {
+    const point = event.state.pointer orelse return;
+    const moved: core.Distance = .{ .x = distance.x, .y = distance.y };
+    hear_fingers(ui, ui.here().slid(point.x, point.y, moved, event.time_ns), event.state);
+}
+
+fn slide(ui: *Ui, what: stdx.Slide, event: InputEvent) void {
+    const point = event.state.pointer orelse return;
+    const held = event.state.modifiers;
+    const slid = ui.here().slide(point.x, point.y, what, held, event.time_ns);
+    hear_fingers(ui, slid, event.state);
+}
+
+fn hear_fingers(ui: *Ui, slid: core.Slid, state: *const platform.InputState) void {
+    if (slid.handler) |handler| _ = ui.store.dispatch(handler);
+    if (slid.rest.x == 0 and slid.rest.y == 0) return;
+    wheel(ui, .{ .x = slid.rest.x, .y = slid.rest.y }, state);
 }
 
 fn wheel(ui: *Ui, distance: platform.Point, state: *const platform.InputState) void {

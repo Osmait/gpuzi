@@ -115,7 +115,7 @@ pub const Person = struct {
             86...87 => person.input(.main, .pointer_left),
             88...91 => person.waits(20 * (1 + prng.uintLessThan(u32, 24))),
             92...94 => person.drops(),
-            95 => person.pinches(),
+            95 => if (person.prng.boolean()) person.pinches() else person.slides(),
             96 => person.input(.main, .{ .modifiers_changed = .{
                 .ctrl = prng.boolean(),
                 .shift = prng.boolean(),
@@ -228,6 +228,18 @@ pub const Person = struct {
         person.input(.main, .{ .pinched = .{ .what = .begin } });
         person.input(.main, .{ .pinched = .{ .what = .change, .scale = 1.3 } });
         person.input(.main, .{ .pinched = .{ .what = .end } });
+    }
+
+    /// Two fingers, which do not always say how they end.
+    fn slides(person: *Person) void {
+        person.points();
+        person.input(.main, .{ .slid = .begin });
+        for (0..person.prng.uintLessThan(u32, 5)) |_| {
+            const x: f32 = @floatFromInt(person.prng.intRangeAtMost(i32, -60, 60));
+            const y: f32 = @floatFromInt(person.prng.intRangeAtMost(i32, -20, 20));
+            person.input(.main, .{ .scrolled = .{ .x = x, .y = y } });
+        }
+        person.input(.main, .{ .slid = person.prng.enumValue(gpuzi.testing.Slide) });
     }
 
     /// Each window after the first one, so that no luck is needed for it to be open and of another

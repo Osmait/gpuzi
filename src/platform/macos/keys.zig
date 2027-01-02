@@ -55,6 +55,16 @@ pub fn pinch_of(phase: usize) ?Pinch.What {
     };
 }
 
+/// What an `NSEventPhase` of the wheel says of the fingers. Null while they only move.
+pub fn slide_of(phase: usize) ?stdx.Slide {
+    return switch (phase) {
+        1 << 0 => .begin,
+        1 << 3 => .lift,
+        1 << 4 => .cancel,
+        else => null,
+    };
+}
+
 /// What the system calls the stage of a press. It may have more of them one day.
 pub fn depth_of(stage: isize) Push.Depth {
     if (stage <= 0) return .none;
@@ -66,6 +76,13 @@ test "keys: how deep a press is" {
     for (depths, 0..) |depth, index| {
         try std.testing.expectEqual(depth, depth_of(@as(isize, @intCast(index)) - 1));
     }
+}
+
+test "keys: the phases of two fingers that slide" {
+    for ([_]?stdx.Slide{ .begin, null, null, .lift, .cancel, null }, 0..) |expected, bit| {
+        try std.testing.expectEqual(expected, slide_of(@as(usize, 1) << @intCast(bit)));
+    }
+    try std.testing.expectEqual(null, slide_of(0));
 }
 
 test "keys: the phases of a pinch" {

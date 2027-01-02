@@ -81,6 +81,13 @@ pub const Keys = struct {
     /// element, or over something inside it that does not hear them: a function that takes a
     /// `Pinched`. To make something larger. The element needs a `key` of its own.
     on_pinch: ?HandlerOf(Pinched) = null,
+    /// Gets two fingers that slide to a side over a touchpad while the pointer is over the element,
+    /// or over something inside it that does not hear them: a function that takes a `Swiped`. For
+    /// what opens from a side and follows the fingers. What scrolls that way inside the element
+    /// goes first if it can move when they begin, and up and down scrolls as always. Only Wayland
+    /// and a Mac say when the fingers go up, so what it does needs another way too. The element
+    /// needs a `key` of its own.
+    on_swipe: ?HandlerOf(Swiped) = null,
     /// Gets how hard the trackpad is pressed while the pointer is over the element, or over
     /// something inside it that does not hear it: a function that takes a `Pushed`. Only a Mac says
     /// it, so what it does needs another way too. After a press that got to `deep`, letting go is
@@ -138,7 +145,7 @@ pub const Keys = struct {
         return keys.is_modal or keys.on_other_press != null or keys.on_hover != null or
             keys.on_inside != null or keys.moves_window or keys.on_drop != null or
             keys.on_drag_out != null or keys.on_pinch != null or keys.on_wheel != null or
-            keys.on_move != null or keys.on_push != null;
+            keys.on_move != null or keys.on_push != null or keys.on_swipe != null;
     }
 };
 
@@ -230,6 +237,26 @@ pub const Pinched = packed struct(u64) {
 
     pub fn fraction_y(pinched: Pinched) f32 {
         return @as(f32, @floatFromInt(pinched.y)) / whole;
+    }
+};
+
+/// How far two fingers went to a side, which goes on until they go up.
+pub const Swiped = packed struct(u64) {
+    /// In points since they came down. Positive is to the right, as what is under them would go.
+    x: f32,
+    /// How fast they go, in points each second. At the end, how fast they let it go: 0 for who
+    /// stopped before.
+    speed: f16,
+    what: What,
+    _: u14 = 0,
+
+    /// Who hears `begin` hears one `end` or `cancel`. After a `cancel` nothing that it did is
+    /// meant.
+    pub const What = enum(u2) { begin, change, end, cancel };
+
+    pub fn of(x: f32, speed: f32, what: What) Swiped {
+        const fast = std.math.floatMax(f16);
+        return .{ .x = x, .speed = @floatCast(std.math.clamp(speed, -fast, fast)), .what = what };
     }
 };
 

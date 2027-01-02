@@ -365,3 +365,35 @@ test "chords: a first key that the mouse forgot does nothing while it is still h
     });
     try case.expect(.{ 0, 0, 0 }, 0);
 }
+
+test "chords: a first key with nothing to do alone waits, and takes whatever comes after it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var room: [8]core.Shortcut = undefined;
+    const own = "ctrl+k -\nctrl+k ctrl+s save\nctrl+k c comment";
+    const read = try core.read_shortcuts(Action, own, case.ui.store.shortcuts, &room);
+    case.ui.store.shortcuts = read.list;
+    try case.run(&.{ key("tab"), key("ctrl+k") }, 60_000);
+    try expect_equal(stdx.Stroke.parse("ctrl+k") catch unreachable, case.ui.store.first_key.?);
+    try case.run(&.{letter("c")}, 0);
+    try case.expect(.{ 0, 1, 0 }, 0);
+    try expect_equal(null, case.ui.store.first_key);
+    // It goes with none, and it is no letter of a text. The one after it is.
+    try case.run(&.{ key("ctrl+k"), letter("x"), letter("y") }, 0);
+    try case.expect(.{ 0, 1, 0 }, 1);
+    // Nor is a letter that a dead key made.
+    var made = letter("x");
+    made.key_pressed.stroke = null;
+    try case.run(&.{ key("ctrl+k"), made, letter("y") }, 0);
+    try case.expect(.{ 0, 1, 0 }, 2);
+    // A press of the mouse ends the wait too.
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 5, .y = 5 } },
+        key("ctrl+k"),
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+        letter("c"),
+    }, 0);
+    try case.expect(.{ 0, 1, 0 }, 3);
+    try expect_equal(null, case.ui.store.first_key);
+}

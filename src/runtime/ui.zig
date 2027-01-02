@@ -93,8 +93,9 @@ pub const Ui = struct {
     aimed_window: WindowIndex = .main,
     /// That window closed, and who is aimed at has to hear that nothing is over it.
     is_aim_lost: bool = false,
-    /// A window closed in the middle of a pinch, and who hears it has not heard of the end.
-    is_pinch_lost: bool = false,
+    /// A window closed in the middle of a pinch or a swipe, and who hears it has not heard of the
+    /// end.
+    are_fingers_lost: bool = false,
     /// From where somebody asked for what was copied. The answer comes later.
     pasted_in: WindowIndex = .main,
     /// The windows that closed since the pointer was in them. Nobody says that it left those.
@@ -425,7 +426,8 @@ pub const Ui = struct {
         ui.window_at(window).lose_picture();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
-        if (ui.window_at(window).frame.pinching != null) ui.is_pinch_lost = true;
+        const frame = &ui.window_at(window).frame;
+        if (frame.pinching != null or frame.swipe.id != null) ui.are_fingers_lost = true;
         if (ui.pushed != null and ui.pushed_window == window) ui.is_push_lost = true;
         if (ui.pasted_in == window) ui.pasted_in = .main;
         ui.desktop.forget_window(window);
@@ -1496,7 +1498,7 @@ pub const Ui = struct {
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
         if (ui.is_aim_lost or ui.keyboard.is_lost or ui.gesture.is_lost) return true;
-        if (ui.is_pinch_lost or ui.is_push_lost) return true;
+        if (ui.are_fingers_lost or ui.is_push_lost) return true;
         for (ui.windows) |*some| {
             if (some.is_unheard or some.is_picture_lost) return true;
         }
@@ -1512,7 +1514,7 @@ pub const Ui = struct {
             ui.gesture.hold_nothing(ui);
         }
         ui_input.lose_aim(ui);
-        if (ui.is_pinch_lost) ui_input.cancel_pinches(ui);
+        if (ui.are_fingers_lost) ui_input.cancel_fingers(ui);
         if (ui.is_push_lost) ui_input.push_nothing(ui, null);
         for (ui.windows, 0..) |*some, window| {
             if (some.is_picture_lost) ui.tell_painted(.of(window), .{}, "");
@@ -1611,7 +1613,9 @@ pub const Ui = struct {
     fn deadline(context: *anyopaque) ?u64 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         var first = if (ui.is_stopped()) null else ui.store.timers.deadline();
-        if (ui.chord) |chord| first = @min(first orelse chord.due_ns, chord.due_ns);
+        if (ui.chord) |chord| if (chord.due_ns) |due_ns| {
+            first = @min(first orelse due_ns, due_ns);
+        };
         if (ui.gesture.turning) |turning| first = @min(first orelse turning.due_ns, turning.due_ns);
         for (ui.windows) |*some| {
             const due_ns = some.now.images_due_ns orelse continue;
@@ -1646,10 +1650,11 @@ pub const Ui = struct {
                 ui.do_wishes();
             },
         };
-        if (ui.chord) |chord| if (chord.due_ns <= time_ns) {
+        if (ui.chord) |chord| if (chord.due_ns != null and chord.due_ns.? <= time_ns) {
             AppKeyboard.end_chord(ui);
             has_run = true;
         };
+        AppKeyboard.tell_first_key(ui);
         if (ui.gesture.turning) |turning| {
             const before = ui.at;
             ui.turn_to(turning.window);

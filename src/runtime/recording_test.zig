@@ -82,6 +82,7 @@ const everything = [_]platform.Event{
     .{ .input = .{ .pointer_moved = .{ .x = 3, .y = 4 } } },
     .{ .input = .{ .scrolled = .{ .x = 0, .y = 15 } } },
     .{ .input = .{ .pinched = .{ .what = .change, .scale = 1.25 } } },
+    .{ .input = .{ .slid = .lift } },
     .{ .input = .{ .pushed = .{ .depth = .deep, .amount = 0.75 } } },
     .{ .input = .{ .caps_lock_changed = true } },
     .{ .input = .{ .button_pressed = .middle } },
@@ -209,9 +210,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(14, version);
+    try expect_equal(15, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(6672654979057319495, digest);
+    try expect_equal(3940250590729744386, digest);
 }
 
 test "recording: the clipboard is left out" {

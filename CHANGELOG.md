@@ -18,6 +18,10 @@ Until 1.0, a new middle number may break an app and a new last number never does
 - `Pen.box` paints a box of one color in a drawing, for thousands of them (ADR 0156). A heat map of 14,400 tiles takes
   0.7 ms for a frame, and 3.1 with an element for each one.
 - `on_too_long` of a `TextField` and a `TextArea`: the app hears that what was written or pasted did not fit.
+- `on_swipe` hears two fingers that slide to a side on a touchpad, with how far and how fast, until they go up. For a side
+  bar that follows them (ADR 0163).
+- A shortcut of two keys whose first one does nothing alone waits for the second one without a limit, as the prefix of a
+  terminal multiplexer does. `Context.first_key` says which one waits.
 - `reserve`, `reserve_aligned` and `release`: what an app reserves for its own limits takes memory only when it is
   used, also in a `safe` build.
 

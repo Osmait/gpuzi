@@ -307,6 +307,14 @@ pub fn wheel(
     return found.keys.on_wheel.?.with(.of(box, x, y, .{ rest.x, rest.y }));
 }
 
+/// Whether something from this point outwards, inside of the element, can move that far across.
+pub fn scrolls_across(frame: *Frame, x: f32, y: f32, id: ElementId, distance: f32) bool {
+    const area = frame.area_at(x, y) orelse return false;
+    const node = frame.node_of(id) orelse return false;
+    const end = scroll_outside(frame, area.scroll, node);
+    return frame.tree.scrolls.can_move(area.scroll, end, .across, distance);
+}
+
 /// The innermost one that is around the element, and is not the element itself.
 fn scroll_outside(frame: *Frame, innermost: ScrollRef, node: u32) ScrollRef {
     var ref = innermost;

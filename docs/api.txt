@@ -40,6 +40,7 @@ gpuzi.Context(T): struct, used through its functions
   fn now_ns(*const Context(T)) u64
   fn modifiers(*const Context(T)) Modifiers
   fn has_caps_lock(*const Context(T)) bool
+  fn first_key(*const Context(T)) ?Stroke
   fn next_frame(*const Context(T)) void
   fn ask_focus(*Context(T), u64) void
   fn ask_focus_of(*Context(T), anytype, u64) void
@@ -833,6 +834,7 @@ gpuzi.Keys: struct
   on_other_press: ?HandlerOf(Pressed)
   presses: Presses
   on_pinch: ?HandlerOf(Pinched)
+  on_swipe: ?HandlerOf(Swiped)
   on_push: ?HandlerOf(Pushed)
   on_wheel: ?HandlerOf(Wheeled)
   wheel_modifiers: ?Modifiers
@@ -966,6 +968,13 @@ gpuzi.Pinched: struct
   fn of(Rect, f32, f32, Pinched.What, f32) Pinched
   fn fraction_x(Pinched) f32
   fn fraction_y(Pinched) f32
+
+gpuzi.Swiped: struct
+  x: f32
+  speed: f16
+  what: Swiped.What
+  _: u14
+  fn of(f32, f32, Swiped.What) Swiped
 
 gpuzi.Pushed: struct
   amount: f32
@@ -1748,6 +1757,7 @@ gpuzi.testing.Input: union
   button_released: testing.MouseButton
   scrolled: testing.Point
   pinched: testing.Pinch
+  slid: testing.Slide
   pushed: testing.Push
   finger_pressed: testing.Point
   finger_moved: testing.Point
@@ -1808,6 +1818,12 @@ gpuzi.testing.Pinch: struct
   what: testing.Pinch.What
   scale: f32
   const scale_max
+
+gpuzi.testing.Slide: enum
+  .begin
+  .lift
+  .rest
+  .cancel
 
 gpuzi.testing.Push: struct
   depth: testing.Push.Depth
@@ -2396,6 +2412,12 @@ gpuzi.Pressed.Button: enum
   .other
 
 gpuzi.Pinched.What: enum
+  .begin
+  .change
+  .end
+  .cancel
+
+gpuzi.Swiped.What: enum
   .begin
   .change
   .end

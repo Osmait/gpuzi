@@ -144,6 +144,8 @@ const Offer = union(enum) {
     caps_lock: bool,
     /// A step of two fingers over a touchpad, with one of `pinch_scales`.
     pinch: Pinch,
+    /// Two fingers that come down or go up.
+    slide: stdx.Slide,
     /// With one of `push_amounts`.
     push: Push,
     reset: Place,
@@ -717,8 +719,9 @@ pub const QueueSystem = struct {
 
     fn random_offer(system: *const QueueSystem, prng: *stdx.Prng) Offer {
         if (prng.chance(system.options.messages_percent)) return random_message(prng);
-        return switch (prng.below(147)) {
+        return switch (prng.below(150)) {
             146 => .quit,
+            147...149 => .{ .slide = @fromBackingInt(@intCast(prng.below(4))) },
             134...137 => .{ .pinch = .{
                 .what = @fromBackingInt(@intCast(prng.below(4))),
                 .scale = @intCast(prng.below(pinch_scales.len)),
@@ -1072,6 +1075,7 @@ pub const QueueSystem = struct {
             .modifiers => |bits| .{ .modifiers_changed = @bitCast(bits) },
             .caps_lock => |is_on| .{ .caps_lock_changed = is_on },
             .pinch => |pinch| .{ .pinched = pinch.event() },
+            .slide => |what| .{ .slid = what },
             .push => |push| .{ .pushed = push.event() },
             .reset => |place| .{ .reset = .{
                 .lost_count = 1,
@@ -1115,6 +1119,7 @@ pub const QueueSystem = struct {
                 return .{ .caps_lock_changed = is_on };
             },
             .pinch => |pinch| return if (inside) system.understand_pinch(pinch) else null,
+            .slide => return if (inside) to_event(offer, 0).input else null,
             .push => |push| return if (inside) system.understand_push(push) else null,
             .button_down, .key_down => {
                 const is_key = offer == .key_down;
@@ -1398,7 +1403,7 @@ pub const QueueSystem = struct {
         return switch (input) {
             .pointer_entered, .pointer_moved, .pointer_left => held.pointer_window,
             .button_pressed, .button_released, .scrolled, .pinched => held.pointer_window,
-            .pushed => held.pointer_window,
+            .slid, .pushed => held.pointer_window,
             .finger_pressed, .finger_moved => held.finger_window,
             .finger_released, .finger_cancelled => held.finger_window,
             .reset => |reset| reset.focus_window.index(),
@@ -1441,7 +1446,7 @@ pub const QueueSystem = struct {
                 const index = position_of(held.buttons.items, @backingInt(button));
                 _ = held.buttons.swapRemove(index orelse return error.ReleasedWithoutPress);
             },
-            .scrolled, .pinched, .pushed => {},
+            .scrolled, .pinched, .slid, .pushed => {},
             .finger_pressed => |point| {
                 if (held.finger != null) return error.PressedTwice;
                 held.finger = point;
@@ -1590,7 +1595,7 @@ pub const QueueSystem = struct {
             .finger_moved, .finger_cancelled => false,
             .pointer_entered, .pointer_moved, .pointer_left, .scrolled, .pinched => false,
             .focus_gained, .focus_lost, .key_repeated, .modifiers_changed, .reset => false,
-            .caps_lock_changed, .pushed => false,
+            .caps_lock_changed, .slid, .pushed => false,
         };
     }
 

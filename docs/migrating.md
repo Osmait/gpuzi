@@ -6,8 +6,11 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 
 What an app may notice:
 
-- A recording made with 0.9.0 is not read any more, because the format has one more thing that the desktop says.
-  Make it again.
+- A recording made with 0.9.0 is not read any more, because the format has one more thing that the desktop says
+  and how two fingers begin and end. Make it again.
+- `testing.Input` has `.slid` too, so a `switch` over all of it needs one more case.
+- The first key of a shortcut of two that does nothing alone no longer gives up after one second, and the key after it is
+  not written when it goes with none.
 - A frame that shows what is on the screen already is not sent. In a test, `HeadlessApp.frame_count` counts the ones
   that are, and `same_count` the others.
 - An absolute element without `inset` at the left nor at the right takes the width from where it starts to the edge of

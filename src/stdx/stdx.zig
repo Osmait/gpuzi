@@ -56,6 +56,7 @@ pub const Prng = @import("prng.zig").Prng;
 pub const release = @import("reserve.zig").release;
 pub const reserve = @import("reserve.zig").reserve;
 pub const reserve_aligned = @import("reserve.zig").reserve_aligned;
+pub const Slide = @import("slide.zig").Slide;
 pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
 pub const small_of = @import("stroke.zig").small_of;

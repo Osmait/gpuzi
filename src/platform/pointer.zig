@@ -52,6 +52,10 @@ pub const Pointer = struct {
     scrolled: Point = .{ .x = 0, .y = 0 },
     /// Whether that was a wheel with steps, and not fingers over a surface.
     is_wheel: bool = false,
+    is_finger: bool = false,
+    /// The ways that the fingers slide now. They went up when there is none.
+    slides: struct { x: bool = false, y: bool = false } = .{},
+    has_slid: bool = false,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
@@ -99,6 +103,8 @@ pub const Pointer = struct {
             },
             .leave => {
                 pointer.entered = null;
+                pointer.slides = .{};
+                pointer.has_slid = false;
                 pointer.let_go();
                 pointer.push(.pointer_left);
             },
@@ -120,13 +126,18 @@ pub const Pointer = struct {
                 .horizontal_scroll => pointer.scrolled.x += length_of(axis.value),
                 _ => {},
             },
-            .frame => {
-                const scrolled = pointer.take_scrolled();
-                if (scrolled.x != 0 or scrolled.y != 0) pointer.push(.{ .scrolled = scrolled });
+            .frame => pointer.end_frame(),
+            .axis_source => |source| {
+                pointer.is_wheel = source.axis_source == .wheel;
+                pointer.is_finger = source.axis_source == .finger;
             },
-            .axis_source => |source| pointer.is_wheel = source.axis_source == .wheel,
-            // Only useful for inertia, and to move by whole steps.
-            .axis_stop, .axis_discrete => {},
+            .axis_stop => |stop| switch (stop.axis) {
+                .vertical_scroll => pointer.slides.y = false,
+                .horizontal_scroll => pointer.slides.x = false,
+                _ => {},
+            },
+            // Only useful to move by whole steps.
+            .axis_discrete => {},
         }
     }
 
@@ -154,12 +165,32 @@ pub const Pointer = struct {
         }
     }
 
+    /// What came since the last `frame` is one thing. Where the fingers came down is not said, only
+    /// what they move and when each way ends.
+    fn end_frame(pointer: *Pointer) void {
+        const is_finger = pointer.is_finger;
+        const scrolled = pointer.take_scrolled();
+        const has_moved = scrolled.x != 0 or scrolled.y != 0;
+        if (is_finger and scrolled.x != 0) pointer.slides.x = true;
+        if (is_finger and scrolled.y != 0) pointer.slides.y = true;
+        // Another wheel turns, or both ways ended.
+        const is_sliding = (pointer.slides.x or pointer.slides.y) and (is_finger or !has_moved);
+        if (is_sliding and !pointer.has_slid) pointer.push(.{ .slid = .begin });
+        if (!is_sliding and pointer.has_slid) {
+            pointer.slides = .{};
+            pointer.push(.{ .slid = .rest });
+        }
+        pointer.has_slid = is_sliding;
+        if (has_moved) pointer.push(.{ .scrolled = scrolled });
+    }
+
     /// What the last `frame` moved, in units of the app. The source may come after the axes.
     fn take_scrolled(pointer: *Pointer) Point {
         const times: f32 = if (pointer.is_wheel) wheel_times else 1;
         const scrolled = pointer.scrolled;
         pointer.scrolled = .{ .x = 0, .y = 0 };
         pointer.is_wheel = false;
+        pointer.is_finger = false;
         return .{ .x = scrolled.x * times, .y = scrolled.y * times };
     }
 
@@ -259,6 +290,61 @@ test "pointer: a step of a wheel moves three lines, and fingers what they move" 
         try std.testing.expect(!pointer.is_wheel);
         try std.testing.expectEqual(Point{ .x = 0, .y = 0 }, pointer.take_scrolled());
     };
+}
+
+test "pointer: fingers that slide begin and end, and a wheel does neither" {
+    var held: ?u32 = null;
+    var serial: ?u32 = null;
+    var queue: EventQueue = try .init(std.testing.allocator, 32);
+    defer queue.deinit(std.testing.allocator);
+    var pointer: Pointer = .{ .queue = &queue, .serial = &serial, .held = &held, .shapes = null };
+    pointer.push(.{ .pointer_entered = .{ .x = 1, .y = 1 } });
+    _ = queue.pop().?;
+    const nobody: *wl.Pointer = @ptrFromInt(0x1000);
+    const Step = struct {
+        source: wl.Pointer.AxisSource,
+        x: i24 = 0,
+        y: i24 = 0,
+        stops: []const u8 = "",
+    };
+    for ([_]Step{
+        .{ .source = .wheel, .y = 1 },
+        .{ .source = .finger, .x = 2, .y = 1 },
+        .{ .source = .finger, .x = 3, .stops = "y" },
+        .{ .source = .finger, .x = 4 },
+        .{ .source = .finger, .stops = "x" },
+        // A wheel that turns while the fingers are down is not of them.
+        .{ .source = .finger, .y = 5 },
+        .{ .source = .wheel, .y = 1 },
+        .{ .source = .finger, .stops = "y" },
+    }) |step| {
+        Pointer.on_pointer(nobody, .{
+            .axis_source = .{ .axis_source = step.source },
+        }, &pointer);
+        for ([_]i24{ step.x, step.y }, [_]wl.Pointer.Axis{
+            .horizontal_scroll, .vertical_scroll,
+        }) |far, axis| if (far != 0) Pointer.on_pointer(nobody, .{
+            .axis = .{ .time = 0, .axis = axis, .value = .fromInt(far) },
+        }, &pointer);
+        for (step.stops) |way| Pointer.on_pointer(nobody, .{ .axis_stop = .{
+            .time = 0,
+            .axis = if (way == 'x') .horizontal_scroll else .vertical_scroll,
+        } }, &pointer);
+        Pointer.on_pointer(nobody, .frame, &pointer);
+    }
+    for ([_]@import("input.zig").Input{
+        .{ .scrolled = .{ .x = 0, .y = 3 } },
+        .{ .slid = .begin },
+        .{ .scrolled = .{ .x = 2, .y = 1 } },
+        .{ .scrolled = .{ .x = 3, .y = 0 } },
+        .{ .scrolled = .{ .x = 4, .y = 0 } },
+        .{ .slid = .rest },
+        .{ .slid = .begin },
+        .{ .scrolled = .{ .x = 0, .y = 5 } },
+        .{ .slid = .rest },
+        .{ .scrolled = .{ .x = 0, .y = 3 } },
+    }) |expected| try std.testing.expectEqual(expected, queue.pop().?.event.input);
+    try std.testing.expectEqual(null, queue.pop());
 }
 
 test "pointer: a pinch says each step, and the compositor counts from the start" {

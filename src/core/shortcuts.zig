@@ -47,6 +47,8 @@ pub fn stroke_of(comptime text: []const u8) Stroke {
 
 fn action_of(comptime Actions: type, comptime text: []const u8, comptime literal: anytype) Action {
     const name = @tagName(literal);
+    // As a person leaves a key without what it does. The first one of two then waits for the next.
+    if (literal == .nothing and !@hasField(Actions, name)) return .nothing;
     if (!@hasField(Actions, name)) @compileError("the shortcut \"" ++ text ++ "\" is for " ++
         @typeName(Actions) ++ "." ++ name ++ ", which does not exist");
     return .of(@field(Actions, name));
@@ -76,6 +78,11 @@ test "shortcuts: one of two keys is not the one of its first key" {
     const list = shortcuts(Sample, .{ .{ "ctrl+k ctrl+o", .open }, .{ "ctrl+k", .close } });
     try std.testing.expectEqual(stroke_of("ctrl+o"), list[0].then.?);
     try std.testing.expectEqual(.close, find(list, stroke_of("ctrl+k")).?.as(Sample).?);
+}
+
+test "shortcuts: a key may be there to do nothing alone" {
+    const list = shortcuts(Sample, .{ .{ "ctrl+b", .nothing }, .{ "ctrl+b o", .open } });
+    try std.testing.expectEqual(Action.nothing, find(list, stroke_of("ctrl+b")).?);
 }
 
 test "shortcuts: the same name in another enum is another action" {

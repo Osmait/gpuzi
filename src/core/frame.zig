@@ -26,6 +26,7 @@ const Pointed = @import("keys.zig").Pointed;
 const Fingerprint = @import("texts.zig").Fingerprint;
 const HitArea = paint.HitArea;
 const mouse = @import("frame_mouse.zig");
+const swiping = @import("swipe.zig");
 const KeyIndex = @import("key_index.zig").KeyIndex;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
@@ -395,6 +396,8 @@ pub const Frame = struct {
     pinching: ?ElementId = null,
     /// What that one was told last, to cancel it when it is gone before the fingers are.
     pinched: ?Heard(Pinched) = null,
+    /// Two fingers that slide.
+    swipe: swiping.Swipe = .{},
     /// Who has to be told that what it floats is not reached any more, after the last `present`.
     cut_off: Outside = .{},
     /// Who knows that the pointer is inside, from the inside out.
@@ -1734,6 +1737,9 @@ pub const Frame = struct {
     pub const press = mouse.press;
     pub const cancel_pinch = mouse.cancel_pinch;
     pub const pinch = mouse.pinch;
+    pub const cancel_swipe = swiping.cancel_swipe;
+    pub const slide = swiping.slide;
+    pub const slid = swiping.slid;
     pub const pushed_at = mouse.pushed_at;
     pub const push = mouse.push;
     pub const move_over = mouse.move_over;

@@ -199,6 +199,18 @@ the first element of the view that fills it. That one is asked too when nothing 
 A shortcut may have two keys, with a space between them: `"primary+k primary+s"`. The first one waits one second
 for the second one. If that one does not come, or is another, the first one does what it does alone.
 
+A first key that does nothing alone waits for as long as it takes, as the prefix of a terminal multiplexer does, and
+a second key that goes with none is not written anywhere. An app says so with `.nothing`:
+
+```text
+.{ "ctrl+b", .nothing },
+.{ "ctrl+b c", .new_page },
+.{ "ctrl+b %", .split },
+```
+
+`Context.first_key` is the key that waits, and who reads it is described again when that changes, to show what may come
+after it.
+
 Copying, pasting, undo, the arrows and the pages in a control and the keys of a menu work without doing anything.
 
 ### Shortcuts of the person
@@ -216,7 +228,7 @@ primary+down -
 The last line leaves those keys without what they usually do, in the app and in its controls: with `primary+z -`
 no field undoes any more. The usual ones that the text does not name stay as they were. A key alone also takes
 away the usual ones of two that begin with it, because it would wait one second for them. Whoever wants both
-writes both.
+writes both. A first key that only waits is written `ctrl+b -`, with the ones of two after it.
 
 A capital letter is the small one: `ctrl+Ñ` is `ctrl+ñ`, and with shift it is `ctrl+shift+ñ`. A sign that needs
 shift is named by what it writes, without the shift: `ctrl++`, `ctrl+?`.
@@ -312,6 +324,10 @@ For a game, a map or a chart, an element can hear more than clicks and shortcuts
   Without saying it, it takes the wheel with no key held, and with `null` it takes both.
 - `on_move` hears each move of the pointer. `on_inside` says when it left.
 - `on_pinch` hears two fingers that open or close on a touchpad. Who hears them begin hears them to the end.
+- `on_swipe` hears two fingers that slide to a side on a touchpad, for what opens from a side and follows them. Who
+  hears them begin hears them to the end, which says how fast they let it go. What scrolls that way under the pointer
+  goes first if it can move when they begin, and up and down scrolls as always. Only Wayland and a Mac say when the
+  fingers go up, so give what it does another way too: a button and a shortcut.
 - `on_push` hears how hard the trackpad of a Mac is pressed, and when it gets to the second click, which is
   `.deep`. After that, letting go is no click. Nothing else says it, so give what it does another way too.
 

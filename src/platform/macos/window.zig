@@ -80,6 +80,8 @@ pub const MacWindow = struct {
     held: stdx.Modifiers = .{},
     /// They are not the ones of when the fingers last turned the wheel.
     ends_inertia: bool = false,
+    /// Two fingers slide, or went up and nobody said yet that nothing moves any more.
+    has_slid: bool = false,
     /// What a title bar of the app asks of the system.
     title_bar: TitleBar = .{},
     around: MacSurroundings = .{},

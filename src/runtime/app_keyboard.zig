@@ -32,7 +32,8 @@ pub const AppKeyboard = struct {
         press: platform.KeyPress,
         /// Where it was pressed.
         window: WindowIndex,
-        due_ns: u64,
+        /// Null for a key that does nothing alone, which waits for the next one.
+        due_ns: ?u64,
 
         /// Long enough for whoever looks for the second key, and as other editors wait.
         const wait_ns = std.time.ns_per_s;
@@ -89,13 +90,24 @@ pub const AppKeyboard = struct {
         }
     }
 
+    /// Who reads `Context.first_key` is described again when another one waits, or none.
+    pub fn tell_first_key(ui: *Ui) void {
+        const now = if (ui.chord) |chord| chord.press.stroke else null;
+        if (std.meta.eql(ui.store.first_key, now)) return;
+        ui.store.first_key = now;
+        ui.store.wake_desktop_readers();
+    }
+
     /// The first key of a shortcut of two only waits. If the second one is none that goes with it,
     /// or takes too long, it does what it does alone (ADR 0109).
     pub fn press_in_chord(ui: *Ui, press: platform.KeyPress, time_ns: u64) void {
         // A modifier alone, which the second key may need.
         if (ui.keyboard.spent == press.key) ui.keyboard.spent = null;
         const stroke = press.stroke orelse {
-            if (press.text.size > 0) end_chord(ui);
+            if (press.text.size > 0) {
+                if (drop_after(ui, press.key)) return;
+                end_chord(ui);
+            }
             return press_key(ui, press, .first);
         };
         if (ui.chord) |chord| {
@@ -104,6 +116,7 @@ pub const AppKeyboard = struct {
                 ui.keyboard.spent = press.key;
                 return;
             }
+            if (drop_after(ui, press.key)) return;
             end_chord(ui);
         }
         const starts = for (ui.store.shortcuts) |shortcut| {
@@ -114,8 +127,18 @@ pub const AppKeyboard = struct {
         ui.chord = .{
             .press = press,
             .window = ui.at,
-            .due_ns = time_ns + Chord.wait_ns,
+            .due_ns = if (does_nothing(ui, stroke)) null else time_ns + Chord.wait_ns,
         };
+    }
+
+    /// What comes after a key that does nothing alone is said to the app, and is no letter of a
+    /// text when it goes with none (ADR 0163).
+    fn drop_after(ui: *Ui, key: platform.Key) bool {
+        const chord = ui.chord orelse return false;
+        if (chord.due_ns != null) return false;
+        ui.chord = null;
+        ui.keyboard.spent = key;
+        return true;
     }
 
     /// The first key of a shortcut of two is held while the second one is looked for, and the

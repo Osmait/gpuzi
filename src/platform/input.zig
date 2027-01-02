@@ -169,6 +169,8 @@ pub const Input = union(enum) {
     scrolled: Point,
     /// Where the pointer is, which stays there meanwhile.
     pinched: Pinch,
+    /// Two fingers over a touchpad. What `scrolled` says between `begin` and the end is of them.
+    slid: stdx.Slide,
     /// Where the pointer is.
     pushed: Push,
     /// A finger on the screen. It is no pointer: before it comes down nobody knows where it is, and
@@ -245,6 +247,7 @@ pub const InputState = struct {
                 if (state.pointer == null) return null;
                 return .{ .pinched = pinch.bounded_scale() orelse return null };
             },
+            .slid => if (state.pointer == null) return null,
             .pushed => |push| {
                 if (state.pointer == null) return null;
                 return .{ .pushed = push.bounded_amount() orelse return null };
@@ -320,7 +323,7 @@ pub const InputState = struct {
                 state.buttons.unset(button_index(button).?);
                 state.held_count -= 1;
             },
-            .scrolled, .pinched, .pushed => assert(state.pointer != null),
+            .scrolled, .pinched, .slid, .pushed => assert(state.pointer != null),
             .finger_pressed => |point| {
                 assert(state.finger == null);
                 state.finger = point;
