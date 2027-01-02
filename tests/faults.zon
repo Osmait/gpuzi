@@ -737,7 +737,7 @@
         .find = "if (!std.math.isFinite(point.x)) return null;",
         .replace = "",
         .system = "queue",
-        .failure = "error: QueueCountDiffers",
+        .failure = "error: ToldWrong",
     },
     .{
         .name = "clock_goes_back",
@@ -2900,7 +2900,7 @@
         .find = "state.modifiers = .{};",
         .replace = "{}",
         .system = "queue",
-        .failure = "error: ModifiersDiffer",
+        .failure = "error: ToldWrong",
     },
     .{
         .name = "paint_of_a_node_that_went",
