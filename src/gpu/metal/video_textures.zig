@@ -119,6 +119,19 @@ pub const VideoTextures = struct {
         return video.buffer == null and video.version != textures.versions[index];
     }
 
+    /// How many bytes `record_copies` would write for this frame, or zero when none are copied.
+    pub fn copy_bytes_needed(
+        textures: *const VideoTextures,
+        videos: *const Videos,
+        named: VideoSet,
+    ) u32 {
+        var size: u32 = 0;
+        for (&videos.all, 0..) |*video, index| {
+            if (textures.needs_copy(video, named, index)) size += staged_size(videos, video, index);
+        }
+        return size;
+    }
+
     /// Before `record_copies` for the same slot, which must be free: nobody reads what it had.
     pub fn make_room(
         textures: *VideoTextures,
@@ -127,10 +140,7 @@ pub const VideoTextures = struct {
         videos: *const Videos,
         named: VideoSet,
     ) Device.Error!void {
-        var size: u32 = 0;
-        for (&videos.all, 0..) |*video, index| {
-            if (textures.needs_copy(video, named, index)) size += staged_size(videos, video, index);
-        }
+        const size = textures.copy_bytes_needed(videos, named);
         const buffer = &textures.staging[slot];
         if (size <= buffer.bytes.len) return;
         // In steps, so that one that grows with its window does not ask for memory each time.
@@ -148,6 +158,17 @@ pub const VideoTextures = struct {
         videos: *const Videos,
         named: VideoSet,
     ) void {
+        textures.record_copies_with(command, &textures.staging[slot], videos, named);
+    }
+
+    /// Copies into the textures using `staging`, which has room for `copy_bytes_needed`.
+    pub fn record_copies_with(
+        textures: *VideoTextures,
+        command: Id,
+        staging: *const Buffer,
+        videos: *const Videos,
+        named: VideoSet,
+    ) void {
         var encoder: Id = null;
         var start: u32 = 0;
         for (&videos.all, &textures.versions, 0..) |*video, *version, index| {
@@ -158,7 +179,6 @@ pub const VideoTextures = struct {
             const width = video.width;
             const height = video.height;
             const size = stdx.VideoRoom.bytes_of(kind, width, height);
-            const staging = &textures.staging[slot];
             @memcpy(staging.bytes[start..][0..size], video.bytes[0..size]);
             const planes = &textures.planes[index];
             copy_to_texture(encoder, .{

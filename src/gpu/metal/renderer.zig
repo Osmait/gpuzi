@@ -87,6 +87,10 @@ const shapes_first = 1_024;
 /// How many rows of an atlas are copied in one call, when it becomes taller. On the stack.
 const rows_at_once = 8;
 
+/// How long video textures stay after no frame names a video: long enough not to blink while
+/// scrolling, and short enough that a window at rest gives them back.
+pub const videos_rest_after_ns = 10 * std.time.ns_per_s;
+
 const FrameResources = struct {
     /// The shapes, and at its end one more for what is behind, when only a part is painted.
     instances: Buffer = .{},
@@ -107,8 +111,10 @@ pub const Renderer = struct {
     /// The one that paints videos too. Null until the window shows one (ADR 0130).
     pipeline_with_videos: Id = null,
     textures: std.EnumArray(Kind, Id) = .initFill(null),
-    /// Null until the window shows a video.
+    /// Null until the window shows a video, and again after none is named for a while.
     videos: ?VideoTextures = null,
+    /// When the window first drew without naming a video while `videos` was kept.
+    videos_unused_since_ns: ?u64 = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
     /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
     /// drawn for the first time, because most windows never show that many. The last one is of the
@@ -263,7 +269,7 @@ pub const Renderer = struct {
 
     /// The slot must be free: its last frame was seen finished by `wait` or `is_finished`.
     pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) Error!void {
-        try renderer.draw_with(&renderer.frames[slot], slot, target, content);
+        try renderer.draw_with(&renderer.frames[slot], slot, null, target, content);
     }
 
     /// After the frame of the window, whose glyphs it uses. The slot must be free.
@@ -277,7 +283,17 @@ pub const Renderer = struct {
     ) Error!void {
         const frame = &renderer.popup_frames[slot];
         try renderer.make_room_in(frame, primitives.len);
-        try renderer.draw_with(frame, null, target, .{
+        var popup_staging: Buffer = .{};
+        defer popup_staging.deinit();
+        if (videos.all) |all| if (!videos.named.eql(.empty)) {
+            if (renderer.videos == null) {
+                renderer.videos = try .init(renderer.device, &all.rooms);
+            }
+            const needed = renderer.videos.?.copy_bytes_needed(all, videos.named);
+            if (needed > 0) popup_staging = try renderer.device.create_buffer(needed);
+        };
+        const staging_buffer = if (popup_staging.handle != null) &popup_staging else null;
+        try renderer.draw_with(frame, null, staging_buffer, target, .{
             .background = background,
             .primitives = primitives,
             .uploads = &.{},
@@ -286,17 +302,45 @@ pub const Renderer = struct {
         });
     }
 
+    /// When `videos` can be let go of if no frame names one before then. Null when there are none
+    /// or the last frame still used them.
+    pub fn videos_deadline_ns(renderer: *const Renderer) ?u64 {
+        if (renderer.videos == null) return null;
+        const since = renderer.videos_unused_since_ns orelse return null;
+        return since +| videos_rest_after_ns;
+    }
+
+    /// Lets go of `videos` once no frame has named one for `videos_rest_after_ns` and the graphics
+    /// card is done with every frame and popup.
+    pub fn rest_videos(renderer: *Renderer, now: u64) void {
+        const videos = &(renderer.videos orelse return);
+        const since = renderer.videos_unused_since_ns orelse return;
+        if (now < since +| videos_rest_after_ns) return;
+        for (&renderer.frames) |*frame| {
+            if (frame.command != null) return;
+        }
+        for (&renderer.popup_frames) |*frame| {
+            if (frame.command == null) continue;
+            if (send(usize, frame.command, "status", .{}) < status_completed) return;
+            renderer.end(frame);
+        }
+        videos.deinit();
+        renderer.videos = null;
+        renderer.videos_unused_since_ns = null;
+    }
+
     /// Blocks until the last frame of a slot of a popup left the graphics card, if there was one.
     pub fn wait_popup(renderer: *Renderer, slot: u32) error{DeviceLost}!void {
         const frame = &renderer.popup_frames[slot];
         if (frame.command != null) try renderer.wait_frame(frame);
     }
 
-    /// `slot` is null for a popup, which brings nothing new.
+    /// `slot` is null for a popup, which brings nothing new unless `popup_staging` has a copy.
     fn draw_with(
         renderer: *Renderer,
         frame: *FrameResources,
         slot: ?u32,
+        popup_staging: ?*const Buffer,
         target: Target,
         content: Content,
     ) Error!void {
@@ -321,8 +365,17 @@ pub const Renderer = struct {
                 renderer.record_uploads(command, frame, content.uploads);
             } else renderer.write_uploads(frame, content.uploads);
         }
-        if (slot) |own| if (content.videos) |videos| if (!content.videos_named.eql(.empty)) {
-            renderer.videos.?.record_copies(command, own, videos, content.videos_named);
+        if (content.videos) |videos| if (!content.videos_named.eql(.empty)) {
+            if (slot) |own| {
+                renderer.videos.?.record_copies(command, own, videos, content.videos_named);
+            } else if (popup_staging) |staging_buffer| {
+                renderer.videos.?.record_copies_with(
+                    command,
+                    staging_buffer,
+                    videos,
+                    content.videos_named,
+                );
+            }
         };
         errdefer release_held(&frame.held);
         renderer.record_shapes(command, frame, target, content);
@@ -333,6 +386,13 @@ pub const Renderer = struct {
         }
         send(void, command, "commit", .{});
         frame.command = objc.retain(command);
+        if (!content.videos_named.eql(.empty)) {
+            renderer.videos_unused_since_ns = null;
+        } else if (slot != null and renderer.videos != null and
+            renderer.videos_unused_since_ns == null)
+        {
+            renderer.videos_unused_since_ns = now_ns();
+        }
     }
 
     /// The place of a glyph is only given to another one when no frame of the window reads it, but
@@ -703,4 +763,10 @@ fn function_of(device: *const Device, comptime name: [:0]const u8) Id {
     // The source is ours, and it has them all.
     assert(function != null);
     return function;
+}
+
+pub fn now_ns() u64 {
+    var time: std.c.timespec = undefined;
+    assert(std.c.clock_gettime(.MONOTONIC, &time) == 0);
+    return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
 }

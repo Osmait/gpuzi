@@ -558,6 +558,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         fn turn_window(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
+            if (comptime @hasDecl(Target, "rest_deadline_ns")) {
+                if (part.target.rest_deadline_ns()) |rest| if (loop.now_ns >= rest) {
+                    if (!try part.target.check()) part.ask_now();
+                };
+            }
             if (!loop.takes_frames(window)) return .nothing;
             if (part.pending != .none and !loop.may_replace(part)) return .nothing;
             const waits = loop.due_ns(window, part) != null;
@@ -613,6 +618,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var deadline = if (view.timers) |timers| timers.deadline(view.context) else null;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
+                if (comptime @hasDecl(Target, "rest_deadline_ns")) {
+                    if (part.target.rest_deadline_ns()) |rest| {
+                        deadline = @min(deadline orelse rest, rest);
+                    }
+                }
                 if (part.pending != .none or !loop.takes_frames(.of(index))) continue;
                 const due = loop.due_ns(.of(index), part) orelse continue;
                 deadline = @min(deadline orelse due, due);

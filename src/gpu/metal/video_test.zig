@@ -7,6 +7,7 @@ const Device = @import("device.zig").Device;
 const Id = objc.Id;
 const Offscreen = @import("offscreen.zig").Offscreen;
 const Videos = @import("../videos.zig").Videos;
+const Window = @import("window.zig").Window;
 const bit = @import("../videos.zig").bit;
 const objc = stdx.objc;
 const send = objc.send;
@@ -636,4 +637,155 @@ test "metal: a small frame in a large room takes staging for the frame, and a de
     try stage.draw(&videos, &copied);
     try std.testing.expectEqual(2 << 20, staging[0].bytes.len);
     try std.testing.expectEqualSlices(u8, &.{ 40, 180, 90, 255 }, copied[0..4]);
+}
+
+test "metal: video textures are let go of after no video is named, and a video comes back whole" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const room: stdx.VideoRoom = .{ .width_max = side, .height_max = side, .kind = .pixels };
+    var videos: Videos = try .init(allocator, .{ room, null, null, null });
+    defer videos.deinit(allocator);
+    const picture: Picture = .init();
+    try videos.show(0, .{ .width = side, .height = side, .what = picture.what(packed_kind) });
+
+    var stage: Stage = try .init(&device);
+    defer stage.deinit();
+    var first: [side * side * 4]u8 = undefined;
+    try stage.draw(&videos, &first);
+    const renderer = &stage.offscreen.renderer;
+    try std.testing.expect(renderer.videos != null);
+    try std.testing.expectEqual(null, renderer.videos_deadline_ns());
+
+    const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
+    // A frame without a video starts the countdown, but does not release at once.
+    _ = try stage.offscreen.draw(black, &.{});
+    const deadline = renderer.videos_deadline_ns().?;
+    renderer.rest_videos(deadline - 1);
+    try std.testing.expect(renderer.videos != null);
+
+    // While a frame is still on its way to the graphics card, nothing is released.
+    const slot = stage.offscreen.start();
+    try stage.offscreen.submit(slot, black, &.{});
+    renderer.rest_videos(deadline);
+    try std.testing.expect(renderer.videos != null);
+    _ = try stage.offscreen.wait(slot);
+
+    // Once the graphics card is done and the wait has passed, the textures go.
+    renderer.rest_videos(deadline);
+    try std.testing.expectEqual(null, renderer.videos);
+    try std.testing.expectEqual(null, renderer.videos_deadline_ns());
+
+    // The same video (without a new frame) is copied whole when it comes back.
+    var again: [side * side * 4]u8 = undefined;
+    try stage.draw(&videos, &again);
+    try std.testing.expect(renderer.videos != null);
+    try std.testing.expectEqual(null, renderer.videos_deadline_ns());
+    try std.testing.expectEqualSlices(u8, &first, &again);
+}
+
+test "metal: a popup can show a video after video textures were let go of" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const room: stdx.VideoRoom = .{ .width_max = side, .height_max = side, .kind = .pixels };
+    var videos: Videos = try .init(allocator, .{ room, null, null, null });
+    defer videos.deinit(allocator);
+    const picture: Picture = .init();
+    try videos.show(0, .{ .width = side, .height = side, .what = picture.what(packed_kind) });
+
+    var stage: Stage = try .init(&device);
+    defer stage.deinit();
+    var expected: [side * side * 4]u8 = undefined;
+    try stage.draw(&videos, &expected);
+    const renderer = &stage.offscreen.renderer;
+    const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
+    _ = try stage.offscreen.draw(black, &.{});
+    renderer.rest_videos(renderer.videos_deadline_ns().?);
+    try std.testing.expectEqual(null, renderer.videos);
+
+    // Now a popup names the video while `renderer.videos` is null.
+    const picture_target = &stage.offscreen.pictures[0].?;
+    try renderer.draw_popup(0, .{
+        .texture = picture_target.texture,
+        .size = stage.offscreen.size,
+        .after = .{ .copy_to = picture_target.pixels.handle },
+    }, black, .{ .all = &videos, .named = bit(0) }, stage.content.items());
+    try renderer.wait_popup(0);
+    try std.testing.expect(renderer.videos != null);
+    try std.testing.expectEqual(null, renderer.videos_deadline_ns());
+    try std.testing.expectEqualSlices(u8, &expected, picture_target.bytes());
+}
+
+test "metal: a still window asks for one deadline to let go of videos, without waking before" {
+    const allocator = std.testing.allocator;
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var device: Device = undefined;
+    device.prepare(.{ .loader = &nobody });
+    device.open() catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const layer = objc.new("CALayer");
+    defer objc.release(layer);
+    var window: Window = try .init(allocator, &device, .{
+        .surface = @ptrCast(layer.?),
+        .size = .{ .width = side, .height = side },
+        .primitives_max = 4,
+        .glyphs = .smallest,
+    });
+    defer window.deinit(allocator);
+    const room: stdx.VideoRoom = .{ .width_max = side, .height_max = side, .kind = .pixels };
+    var videos: Videos = try .init(allocator, .{ room, null, null, null });
+    defer videos.deinit(allocator);
+    const picture: Picture = .init();
+    try videos.show(0, .{ .width = side, .height = side, .what = picture.what(packed_kind) });
+    var content: scene.Scene = try .init(allocator, 4);
+    defer content.deinit(allocator);
+    try content.add_video_in(.{
+        .bounds = .{ .x = 0, .y = 0, .width = side, .height = side },
+        .index = 0,
+        .texels = @backingInt(videos.all[0].texels),
+        .size = .{ side, side },
+    }, .everywhere);
+    const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
+
+    const first = (try window.start()).?;
+    window.glyphs.videos = &videos;
+    window.glyphs.videos_named = bit(0);
+    try std.testing.expect(try window.finish(first, black, content.items(), .everything));
+    window.taken();
+    try std.testing.expectEqual(null, window.rest_deadline_ns());
+
+    const second = while (true) {
+        _ = try window.check();
+        if (try window.start()) |started| break started;
+        _ = std.c.nanosleep(&.{ .sec = 0, .nsec = std.time.ns_per_ms }, null);
+    };
+    try std.testing.expect(try window.finish(second, black, &.{}, .everything));
+    window.taken();
+    try std.testing.expect(window.rest_deadline_ns() != null);
+
+    // Wait for frames and layer images to settle; the video deadline stays without polling.
+    while (window.is_rendering()) {
+        _ = try window.check();
+        _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 10 * std.time.ns_per_ms }, null);
+    }
+    try std.testing.expect(!window.is_rendering());
+    try std.testing.expect(window.rest_deadline_ns() != null);
+    try std.testing.expect(window.renderer.?.videos != null);
 }

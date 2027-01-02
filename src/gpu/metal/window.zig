@@ -21,6 +21,7 @@ const Size = @import("../frame_schedule.zig").Size;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
 const picture_slot = @import("renderer.zig").picture_slot;
+const now_ns = @import("renderer.zig").now_ns;
 const popups_max = @import("../popups.zig").popups_max;
 const send = objc.send;
 const swap_red_and_blue = @import("../picture_pixels.zig").swap_red_and_blue;
@@ -322,12 +323,22 @@ pub const Window = struct {
         return window.schedule.is_rendering() or window.images.set.is_restless();
     }
 
-    /// Hears about the frames in progress, and lets the images that are not seen rest when nobody
-    /// draws. Returns false if the device was lost, and with it perhaps what is on the screen.
+    /// When the window wants `check` once to let go of what is no longer used, without waking up
+    /// before then. Null when it can sleep for ever.
+    pub fn rest_deadline_ns(window: *const Window) ?u64 {
+        const renderer = &(window.renderer orelse return null);
+        return renderer.videos_deadline_ns();
+    }
+
+    /// Hears about the frames in progress, and lets the images and videos that are not seen rest
+    /// when nobody draws. Returns false if the device was lost, and with it perhaps what is on the
+    /// screen.
     pub fn check(window: *Window) Renderer.Error!bool {
         if (!try window.hear_finished()) return false;
+        const now = now_ns();
+        if (window.renderer) |*renderer| renderer.rest_videos(now);
         const drawn_ns = window.drawn_ns orelse return true;
-        if (now_ns() - drawn_ns >= rest_after_ns) window.images.rest();
+        if (now - drawn_ns >= rest_after_ns) window.images.rest();
         return true;
     }
 
@@ -364,9 +375,3 @@ pub const Window = struct {
         return null;
     }
 };
-
-fn now_ns() u64 {
-    var time: std.c.timespec = undefined;
-    assert(std.c.clock_gettime(.MONOTONIC, &time) == 0);
-    return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
-}

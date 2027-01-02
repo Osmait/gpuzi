@@ -3104,6 +3104,17 @@
             .elsewhere = "Vulkan already grew video staging per slot in 1 MB steps; glyph staging and shape buffers on Metal already start small and grow as needed",
             .general = .{ .none = "no check reads how much staging memory the Metal backend allocates for videos" },
         },
+        .{
+            .what = "On a Mac, video textures and staging buffers of a window stayed allocated until the window closed even when no video was shown any more",
+            .class = .speed,
+            .checks = .{
+                "mac_test.metal: video textures are let go of after no video is named, and a video comes back whole",
+                "mac_test.metal: a popup can show a video after video textures were let go of",
+                "mac_test.metal: a still window asks for one deadline to let go of videos, without waking before",
+            },
+            .elsewhere = "Vulkan also keeps video textures until Renderer.deinit, and releasing them there needs reusing or freeing its descriptor set (sets_max is 2) and clearing kept command buffers",
+            .general = .{ .none = "no check tracks Metal video texture lifetime across idle windows" },
+        },
     },
     .no_errors = .{
         .{ .issue = 359, .why = "Two letters of India are one only with a linker, as the rules of Unicode 18 ask" },
