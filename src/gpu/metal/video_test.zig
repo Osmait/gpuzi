@@ -670,15 +670,20 @@ test "metal: video textures are let go of after no video is named, and a video c
     renderer.rest_videos(deadline - 1);
     try std.testing.expect(renderer.videos != null);
 
-    // While a frame is still on its way to the graphics card, nothing is released.
+    // While a frame is still on its way to the graphics card, nothing is released, and the next
+    // deadline moves past `now` so the loop does not spin.
     const slot = stage.offscreen.start();
     try stage.offscreen.submit(slot, black, &.{});
     renderer.rest_videos(deadline);
     try std.testing.expect(renderer.videos != null);
+    const retry = renderer.videos_deadline_ns().?;
+    try std.testing.expect(retry > deadline);
     _ = try stage.offscreen.wait(slot);
 
-    // Once the graphics card is done and the wait has passed, the textures go.
-    renderer.rest_videos(deadline);
+    // Once the graphics card is done and the retry time has passed, the textures go.
+    renderer.rest_videos(retry - 1);
+    try std.testing.expect(renderer.videos != null);
+    renderer.rest_videos(retry);
     try std.testing.expectEqual(null, renderer.videos);
     try std.testing.expectEqual(null, renderer.videos_deadline_ns());
 

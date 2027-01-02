@@ -90,6 +90,8 @@ const rows_at_once = 8;
 /// How long video textures stay after no frame names a video: long enough not to blink while
 /// scrolling, and short enough that a window at rest gives them back.
 pub const videos_rest_after_ns = 10 * std.time.ns_per_s;
+/// How long to wait before trying again when the graphics card was still busy at the deadline.
+pub const videos_retry_after_ns = 100 * std.time.ns_per_ms;
 
 const FrameResources = struct {
     /// The shapes, and at its end one more for what is behind, when only a part is painted.
@@ -113,8 +115,8 @@ pub const Renderer = struct {
     textures: std.EnumArray(Kind, Id) = .initFill(null),
     /// Null until the window shows a video, and again after none is named for a while.
     videos: ?VideoTextures = null,
-    /// When the window first drew without naming a video while `videos` was kept.
-    videos_unused_since_ns: ?u64 = null,
+    /// When `videos` can be let go of if no frame names one before then.
+    videos_rest_at_ns: ?u64 = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
     /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
     /// drawn for the first time, because most windows never show that many. The last one is of the
@@ -306,27 +308,33 @@ pub const Renderer = struct {
     /// or the last frame still used them.
     pub fn videos_deadline_ns(renderer: *const Renderer) ?u64 {
         if (renderer.videos == null) return null;
-        const since = renderer.videos_unused_since_ns orelse return null;
-        return since +| videos_rest_after_ns;
+        return renderer.videos_rest_at_ns;
     }
 
-    /// Lets go of `videos` once no frame has named one for `videos_rest_after_ns` and the graphics
-    /// card is done with every frame and popup.
+    /// Lets go of `videos` once `videos_rest_at_ns` has passed and the graphics card is done with
+    /// every frame and popup. If something is still on its way, asks again after
+    /// `videos_retry_after_ns` so the loop does not spin on a past deadline.
     pub fn rest_videos(renderer: *Renderer, now: u64) void {
         const videos = &(renderer.videos orelse return);
-        const since = renderer.videos_unused_since_ns orelse return;
-        if (now < since +| videos_rest_after_ns) return;
+        const deadline = renderer.videos_rest_at_ns orelse return;
+        if (now < deadline) return;
         for (&renderer.frames) |*frame| {
-            if (frame.command != null) return;
+            if (frame.command != null) {
+                renderer.videos_rest_at_ns = now +| videos_retry_after_ns;
+                return;
+            }
         }
         for (&renderer.popup_frames) |*frame| {
             if (frame.command == null) continue;
-            if (send(usize, frame.command, "status", .{}) < status_completed) return;
+            if (send(usize, frame.command, "status", .{}) < status_completed) {
+                renderer.videos_rest_at_ns = now +| videos_retry_after_ns;
+                return;
+            }
             renderer.end(frame);
         }
         videos.deinit();
         renderer.videos = null;
-        renderer.videos_unused_since_ns = null;
+        renderer.videos_rest_at_ns = null;
     }
 
     /// Blocks until the last frame of a slot of a popup left the graphics card, if there was one.
@@ -387,11 +395,11 @@ pub const Renderer = struct {
         send(void, command, "commit", .{});
         frame.command = objc.retain(command);
         if (!content.videos_named.eql(.empty)) {
-            renderer.videos_unused_since_ns = null;
+            renderer.videos_rest_at_ns = null;
         } else if (slot != null and renderer.videos != null and
-            renderer.videos_unused_since_ns == null)
+            renderer.videos_rest_at_ns == null)
         {
-            renderer.videos_unused_since_ns = now_ns();
+            renderer.videos_rest_at_ns = now_ns() +| videos_rest_after_ns;
         }
     }
 
